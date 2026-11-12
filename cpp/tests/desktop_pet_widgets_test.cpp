@@ -120,6 +120,34 @@ class DesktopPetWidgetsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void accountLogicMenuSupportsIndependentChecksAndEmptyState()
+    {
+        FloatingPetWindow pet;
+        std::unique_ptr<QMenu> empty(pet.buildContextMenu());
+        auto* submenu = empty->findChild<QMenu*>(QStringLiteral("desktopPetAccountLogicMenu"));
+        QVERIFY(submenu);
+        QCOMPARE(submenu->title(), QStringLiteral("逻辑分治"));
+        QVERIFY(!submenu->actions().first()->isEnabled());
+        pet.setLogicAccounts({{"EVE - A", "A", true}, {"EVE - B", "B", false}});
+        QSignalSpy changed(&pet, &FloatingPetWindow::accountLogicEnabledChanged);
+        std::unique_ptr<QMenu> menu(pet.buildContextMenu());
+        submenu = menu->findChild<QMenu*>(QStringLiteral("desktopPetAccountLogicMenu"));
+        QCOMPARE(submenu->actions().size(), 2);
+        auto* first = submenu->actions()[0];
+        auto* second = submenu->actions()[1];
+        QVERIFY(first->isChecked()); QVERIFY(!second->isChecked());
+        first->trigger(); second->trigger();
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(changed[0][0].toString(), QStringLiteral("EVE - A"));
+        QCOMPARE(changed[0][1].toBool(), false);
+        QCOMPARE(changed[1][0].toString(), QStringLiteral("EVE - B"));
+        QCOMPARE(changed[1][1].toBool(), true);
+        std::unique_ptr<QMenu> reopened(pet.buildContextMenu());
+        submenu = reopened->findChild<QMenu*>(QStringLiteral("desktopPetAccountLogicMenu"));
+        QVERIFY(!submenu->actions()[0]->isChecked());
+        QVERIFY(submenu->actions()[1]->isChecked());
+    }
+
     void petGeometryChangesAreCoalescedAndSavedOnDestruction()
     {
         QTemporaryDir directory;

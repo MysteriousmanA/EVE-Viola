@@ -11,8 +11,17 @@
 #include "ui/desktop_pet/avatar_crop_widget.h"
 #include "ui/desktop_pet/floating_pet_window.h"
 
+void DesktopPetPage::setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts)
+{
+    petWindow_->setLogicAccounts(accounts);
+}
+
 void DesktopPetPage::connectFloatingPetSignals()
 {
+    connect(petWindow_, &FloatingPetWindow::logicAccountsRequested,
+            this, &DesktopPetPage::logicAccountsRequested);
+    connect(petWindow_, &FloatingPetWindow::accountLogicEnabledChanged,
+            this, &DesktopPetPage::accountLogicEnabledChanged);
     connect(petWindow_, &FloatingPetWindow::sizeChanged, this, [this](int size) {
         sizeSlider_->setValue(size);
         messagePersistTimer_->start();

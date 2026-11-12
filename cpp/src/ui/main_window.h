@@ -135,6 +135,7 @@ private:
     [[nodiscard]] QWidget* buildExpeditionTimingPage();
     [[nodiscard]] QWidget* buildDesktopPetPage();
     void setDesktopPetMode(DesktopPetMode mode);
+    void refreshDesktopPetLogicAccounts();
     void connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row);
     void showSyncReplicasDialog(ReplicaId id);
     void saveRegionPresetFromReplica(ReplicaId id);
@@ -164,6 +165,7 @@ private:
     LogicBindingRuntime* logicBindingRuntime_{};
     LogicListPage* logicListPage_{};
     bool refreshingLogicBindings_{};
+    QStringList disabledColorLogicAccounts_; // Session-only account switches; never serialized.
     ReplicaController replicaController_;
     RuntimePolicy runtimePolicy_;
     JsonConfigStore configStore_;

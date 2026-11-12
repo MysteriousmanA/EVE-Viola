@@ -30,6 +30,7 @@ class AvatarPreviewWidget;
 class FloatingPetWindow;
 class AstrBotNotifier;
 struct AstrBotSettings;
+struct DesktopPetLogicAccount;
 
 class DesktopPetPage final : public QWidget {
     Q_OBJECT
@@ -39,6 +40,7 @@ public:
     ~DesktopPetPage() override;
 
     void setColorRules(const QList<ColorRule>& rules);
+    void setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts);
     void showRuleMessage(int ruleNumber, const QString& sourceWindowTitle);
     DesktopPetMode mode() const { return mode_; }
 
@@ -46,6 +48,8 @@ public slots:
     void setMode(DesktopPetMode mode);
 
 signals:
+    void logicAccountsRequested();
+    void accountLogicEnabledChanged(const QString& windowTitle, bool enabled);
     void modeChanged(DesktopPetMode mode);
     void stopSoftwareRequested();
 

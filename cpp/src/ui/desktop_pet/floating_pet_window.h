@@ -16,6 +16,12 @@ class QContextMenuEvent;
 class QMenu;
 class QTextBrowser;
 
+struct DesktopPetLogicAccount {
+    QString windowTitle;
+    QString displayName;
+    bool enabled{true};
+};
+
 class FloatingPetWindow final : public QWidget {
     Q_OBJECT
 
@@ -33,8 +39,11 @@ public:
     void setMode(DesktopPetMode mode);
     DesktopPetMode mode() const { return mode_; }
     QMenu* buildContextMenu();
+    void setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts);
 
 signals:
+    void logicAccountsRequested();
+    void accountLogicEnabledChanged(const QString& windowTitle, bool enabled);
     void hiddenByUser();
     void modeChanged(DesktopPetMode mode);
     void stopSoftwareRequested();
@@ -64,6 +73,7 @@ private:
     void refreshTriggerHistory();
 
     DesktopPetMode mode_{DesktopPetMode::Resident};
+    QList<DesktopPetLogicAccount> logicAccounts_;
     void keepWindowOnScreen();
 
     void collapseMessageBubble();

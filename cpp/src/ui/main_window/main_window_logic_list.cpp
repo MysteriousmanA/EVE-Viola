@@ -264,7 +264,11 @@ void MainWindow::refreshLogicBindings(bool force)
         const auto config = replicaController_.desiredConfig(id);
         if (window && !config.id.isEmpty()) { replicas.insert(config.id, window); }
     }
-    logicBindingRuntime_->configure(config_.colorRules, config_.logicBindings,
+    auto effectiveBindings = config_.logicBindings;
+    for (auto& binding : effectiveBindings) {
+        if (disabledColorLogicAccounts_.contains(binding.sourceTitle)) { binding.enabled = false; }
+    }
+    logicBindingRuntime_->configure(config_.colorRules, effectiveBindings,
         colorLogicTemplates(), sources, replicas, force);
     logicListPage_->setConfiguration(config_.colorRules, config_.logicBindings, sources,
         logicBindingRuntime_->statuses());

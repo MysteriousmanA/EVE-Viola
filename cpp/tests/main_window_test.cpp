@@ -15,6 +15,8 @@
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QComboBox>
 #include <QLineEdit>
@@ -29,6 +31,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QStackedWidget>
@@ -184,6 +187,121 @@ class MainWindowTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void desktopPetAccountSwitchStopsAllAccountRulesWithoutPersisting()
+    {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        config.regionPresets = {{"Area", QRect(0, 0, 2, 1)}};
+        const auto regionId = logicRegionPresetId("Area");
+        ColorRule red; red.number = 1; red.targetReplicaId = regionId;
+        red.windowConditions = {{QStringLiteral("红色"), ">=2", -1, regionId}};
+        red.postTriggerAction = PostTriggerAction::ReverseWait;
+        auto white = red; white.number = 2;
+        white.windowConditions[0].pixel = QStringLiteral("白色");
+        config.colorRules = {red, white};
+        ReplicaConfig a; a.id = "pet-a"; a.sourceTitle = "EVE - A";
+        a.capturedRegion = QRect(0, 0, 2, 1); a.visible = false;
+        auto b = a; b.id = "pet-b"; b.sourceTitle = "EVE - B";
+        config.replicas = {a, b};
+        for (const auto& replica : config.replicas) {
+            for (int number : {1, 2}) {
+                LogicBindingConfig binding;
+                binding.id = replica.id + QString::number(number);
+                binding.ruleNumber = number;
+                binding.sourceTitle = replica.sourceTitle;
+                binding.windowIds.insert(regionId, replica.id);
+                config.logicBindings.append(binding);
+            }
+        }
+        config.radialAccounts = {{"EVE - A", "Alpha", 1}, {"EVE - Offline", "", 2}};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        setMockWindow(0, 123, L"EVE - A"); setMockWindow(1, 456, L"EVE - B"); mockWindowCount = 2;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        const auto findPet = []() -> FloatingPetWindow* {
+            for (auto* widget : QApplication::topLevelWidgets()) {
+                if (auto* pet = qobject_cast<FloatingPetWindow*>(widget)) { return pet; }
+            }
+            return nullptr;
+        };
+        const auto accountAction = [](QMenu* menu, const QString& title) -> QAction* {
+            auto* accounts = menu->findChild<QMenu*>(QStringLiteral("desktopPetAccountLogicMenu"));
+            if (!accounts) { return nullptr; }
+            for (auto* action : accounts->actions()) {
+                if (action->data().toString() == title) { return action; }
+            }
+            return nullptr;
+        };
+        {
+            MainWindow manager(gateway, directory.path());
+            auto* pet = findPet(); QVERIFY(pet);
+            auto* runtime = manager.findChild<LogicBindingRuntime*>(); QVERIFY(runtime);
+            const auto first = runtime->windowsForBinding("pet-a1");
+            const auto second = runtime->windowsForBinding("pet-b1");
+            QCOMPARE(first.size(), 1); QCOMPARE(second.size(), 1);
+            QSignalSpy aTriggered(first.first(), &ReplicaWindow::colorLogicTriggered);
+            QSignalSpy bTriggered(second.first(), &ReplicaWindow::colorLogicTriggered);
+            std::unique_ptr<QMenu> menu(pet->buildContextMenu());
+            auto* action = accountAction(menu.get(), "EVE - A"); QVERIFY(action);
+            QCOMPARE(action->text(), QStringLiteral("Alpha（A）"));
+            QVERIFY(action->isChecked());
+            QVERIFY(accountAction(menu.get(), "EVE - Offline"));
+            const auto readCache = [&] {
+                QFile file(directory.filePath(QStringLiteral("replicas.json")));
+                if (!file.open(QIODevice::ReadOnly)) { return QByteArray{}; }
+                return file.readAll();
+            };
+            const auto before = readCache();
+            QVERIFY(!before.isEmpty());
+            action->trigger();
+            QCOMPARE(readCache(), before);
+            QVERIFY(runtime->windowsForBinding("pet-a1").isEmpty());
+            QVERIFY(runtime->windowsForBinding("pet-a2").isEmpty());
+            emit first.first()->colorStatisticsChanged({10, 2, 2});
+            QCOMPARE(aTriggered.size(), 0);
+            emit second.first()->colorStatisticsChanged({10, 2, 2});
+            QCOMPARE(bTriggered.size(), 2);
+            menu.reset(pet->buildContextMenu());
+            QVERIFY(!accountAction(menu.get(), "EVE - A")->isChecked());
+            QVERIFY(accountAction(menu.get(), "EVE - B")->isChecked());
+            manager.close();
+        }
+        AppConfig saved;
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        for (const auto& binding : saved.logicBindings) { QVERIFY(binding.enabled); }
+        QFile cache(directory.filePath(QStringLiteral("replicas.json")));
+        QVERIFY(cache.open(QIODevice::ReadOnly));
+        auto object = QJsonDocument::fromJson(cache.readAll()).object();
+        cache.close();
+        QVERIFY(!object.contains(QStringLiteral("disabledColorLogicAccounts")));
+        // Old versions' saved switches must also be ignored on startup.
+        object.insert(QStringLiteral("disabledColorLogicAccounts"), QJsonArray{"EVE - A"});
+        QVERIFY(cache.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        cache.write(QJsonDocument(object).toJson());
+        cache.close();
+        {
+            MainWindow manager(gateway, directory.path());
+            auto* runtime = manager.findChild<LogicBindingRuntime*>(); QVERIFY(runtime);
+            QCOMPARE(runtime->windowsForBinding("pet-a1").size(), 1);
+            auto* pet = findPet(); QVERIFY(pet);
+            std::unique_ptr<QMenu> menu(pet->buildContextMenu());
+            auto* action = accountAction(menu.get(), "EVE - A"); QVERIFY(action);
+            QVERIFY(action->isChecked());
+            const auto first = runtime->windowsForBinding("pet-a1");
+            QCOMPARE(first.size(), 1);
+            QSignalSpy triggered(first.first(), &ReplicaWindow::colorLogicTriggered);
+            emit first.first()->colorStatisticsChanged({10, 2, 2});
+            QCOMPARE(triggered.size(), 2);
+            manager.close();
+        }
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        QVERIFY(cache.open(QIODevice::ReadOnly));
+        QVERIFY(!QJsonDocument::fromJson(cache.readAll()).object()
+            .contains(QStringLiteral("disabledColorLogicAccounts")));
+    }
+
     void radialCandidatesExcludeCurrentRecentAndInactiveAccounts()
     {
         NativeGateway gateway(functions());

@@ -126,8 +126,14 @@ void FloatingPetWindow::wheelEvent(QWheelEvent* event)
     event->accept();
 }
 
+void FloatingPetWindow::setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts)
+{
+    logicAccounts_ = accounts;
+}
+
 QMenu* FloatingPetWindow::buildContextMenu()
 {
+    emit logicAccountsRequested();
     auto* menu = new QMenu(this);
     auto* modes = new QActionGroup(menu);
     modes->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
@@ -138,6 +144,28 @@ QMenu* FloatingPetWindow::buildContextMenu()
         modes->addAction(action);
         action->setChecked(mode_ == mode);
         connect(action, &QAction::triggered, this, [this, mode] { setMode(mode); });
+    }
+    menu->addSeparator();
+    auto* logicMenu = menu->addMenu(QStringLiteral("逻辑分治"));
+    logicMenu->setObjectName(QStringLiteral("desktopPetAccountLogicMenu"));
+    for (const auto& account : logicAccounts_) {
+        auto label = account.displayName;
+        label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        auto* action = logicMenu->addAction(label);
+        action->setData(account.windowTitle);
+        action->setCheckable(true);
+        action->setChecked(account.enabled);
+        action->setToolTip(account.windowTitle);
+        connect(action, &QAction::triggered, this,
+            [this, title = account.windowTitle](bool enabled) {
+                for (auto& entry : logicAccounts_) {
+                    if (entry.windowTitle == title) { entry.enabled = enabled; }
+                }
+                emit accountLogicEnabledChanged(title, enabled);
+            });
+    }
+    if (logicAccounts_.isEmpty()) {
+        logicMenu->addAction(QStringLiteral("暂无账号"))->setEnabled(false);
     }
     menu->addSeparator();
     auto* disable = menu->addAction(QStringLiteral("禁用桌宠"));
