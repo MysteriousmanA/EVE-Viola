@@ -52,27 +52,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     const bool hasColorRulesSection = root.contains(QStringLiteral("colorRules"));
     loaded.colorRules = parseColorRules(root.value(QStringLiteral("colorRules")).toArray(),
                                         &loaded.nextColorRuleNumber);
-    QSet<QString> bindingIds;
-    for (const auto& value : root.value(QStringLiteral("logicBindings")).toArray()) {
-        const auto item = value.toObject();
-        LogicBindingConfig binding;
-        binding.id = item.value(QStringLiteral("id")).toString();
-        if (binding.id.isEmpty() || bindingIds.contains(binding.id)) {
-            binding.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        }
-        bindingIds.insert(binding.id);
-        binding.ruleNumber = item.value(QStringLiteral("ruleNumber")).toInt();
-        binding.sourceTitle = item.value(QStringLiteral("sourceTitle")).toString();
-        // Legacy HWNDs are session-specific and must never influence a new run.
-        binding.sourceProcessName = item.value(QStringLiteral("sourceProcessName"))
-            .toString(QStringLiteral("exefile.exe"));
-        const auto windowIds = item.value(QStringLiteral("windowIds")).toObject();
-        for (auto it = windowIds.begin(); it != windowIds.end(); ++it) {
-            if (!it.value().toString().isEmpty()) { binding.windowIds.insert(it.key(), it.value().toString()); }
-        }
-        binding.enabled = item.value(QStringLiteral("enabled")).toBool(true);
-        if (binding.ruleNumber > 0) { loaded.logicBindings.append(binding); }
-    }
+    loaded.logicBindings = parseLogicBindings(root.value(QStringLiteral("logicBindings")).toArray());
     loaded.nextColorRuleNumber = qMax(loaded.nextColorRuleNumber,
                                       root.value(QStringLiteral("nextColorRuleNumber")).toInt(1));
     if (!readJsonObject(pagePartitionPath, &root, error)) {

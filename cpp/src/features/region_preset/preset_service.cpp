@@ -1,4 +1,55 @@
 #include "features/region_preset/preset_service.h"
+#include "features/color_rule/logic_binding_plan.h"
+#include <QSet>
+
+namespace {
+
+LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const AppConfig& config,
+    const QList<ReplicaConfig>& replicas)
+{
+    const auto plan = planLogicBinding(binding, config.colorRules,
+        logicRegionTemplates(config.regionPresets), 1);
+    bool complete = plan.error.isEmpty() && !plan.windows.isEmpty() && !binding.sourceTitle.isEmpty();
+    QSet<QString> matchedIds;
+    for (const auto& required : plan.windows) {
+        const ReplicaConfig* matched = nullptr;
+        for (const auto& replica : replicas) {
+            if (replica.id == required.id && replica.sourceTitle == binding.sourceTitle) {
+                matched = &replica;
+                break;
+            }
+        }
+        // Old presets may predate explicit template-to-window associations.
+        const auto templateId = [&] {
+            for (const auto& preset : config.regionPresets) {
+                const auto id = logicRegionPresetId(preset.name);
+                if (binding.windowIds.value(id, QStringLiteral("logic:%1:%2").arg(binding.id, id)) == required.id) {
+                    return id;
+                }
+            }
+            return QString{};
+        }();
+        if (!matched && !binding.windowIds.contains(templateId)) {
+            for (const auto& replica : replicas) {
+                if (replica.sourceTitle == binding.sourceTitle && replica.capturedRegion == required.capturedRegion
+                    && !matchedIds.contains(replica.id)) {
+                    if (matched) { matched = nullptr; break; } // Ambiguous ownership.
+                    matched = &replica;
+                }
+            }
+        }
+        if (!matched || matchedIds.contains(matched->id) || templateId.isEmpty()) {
+            complete = false;
+            continue;
+        }
+        matchedIds.insert(matched->id);
+        binding.windowIds.insert(templateId, matched->id);
+    }
+    binding.enabled = binding.enabled && complete;
+    return binding;
+}
+
+} // namespace
 
 const WindowInfo* PresetService::findSource(const QList<WindowInfo>& windows, const QString& title)
 {
@@ -45,12 +96,28 @@ bool PresetService::save(AppConfig& config, int slot, const QList<ReplicaConfig>
     if (preset.name.isEmpty()) { preset.name = QStringLiteral("预设 %1").arg(slot + 1); }
     preset.hasConfig = true;
     preset.replicas = replicas;
+    preset.logicBindings = QList<LogicBindingConfig>{};
+    for (const auto& binding : config.logicBindings) {
+        preset.logicBindings->append(bindingForSnapshot(binding, config, replicas));
+    }
     return true;
 }
 bool PresetService::load(AppConfig& config, int slot)
 {
     if (slot < 0 || slot >= kPresetCount || !config.presets[slot].hasConfig) { return false; }
     config.replicas = config.presets[slot].replicas;
+    const auto& savedBindings = config.presets[slot].logicBindings;
+    for (auto& binding : config.logicBindings) {
+        if (savedBindings) {
+            const LogicBindingConfig* saved = nullptr;
+            for (const auto& candidate : *savedBindings) {
+                if (candidate.id == binding.id) { saved = &candidate; break; }
+            }
+            if (!saved) { binding.enabled = false; continue; }
+            binding = *saved;
+        }
+        binding = bindingForSnapshot(binding, config, config.replicas);
+    }
     return true;
 }
 bool PresetService::remove(AppConfig& config, int slot)

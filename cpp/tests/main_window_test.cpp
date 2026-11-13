@@ -50,6 +50,7 @@
 #include "ui/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "ui/pages/logic_list/logic_list_page.h"
+#include "ui/pages/home/home_page.h"
 #include "features/quick_switch/quick_switch_service.h"
 #include "ui/desktop_pet_page.h"
 #include "ui/desktop_pet/floating_pet_window.h"
@@ -2754,6 +2755,137 @@ private slots:
         QCOMPARE(second->size(), QSize(360, 240));
         QCOMPARE(secondRow->colorLogicSlotRule(1), 0);
         QCOMPARE(secondRow->colorLogicSlotRule(2), 0);
+    }
+
+    void cachedLogicBatchRestoresWithoutDuplicates()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        AppConfig config;
+        config.restoreWindowsWithGame = true;
+        const auto presetId = logicRegionPresetId(QStringLiteral("batch-region"));
+        config.regionPresets = {{QStringLiteral("batch-region"), QRect(0, 0, 2, 1)}};
+        ColorRule rule; rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, presetId}};
+        config.colorRules = {rule};
+        for (int index = 0; index < 2; ++index) {
+            ReplicaConfig replica;
+            replica.id = QStringLiteral("cached-%1").arg(index);
+            replica.sourceTitle = index == 0 ? QStringLiteral("EVE - A") : QStringLiteral("EVE - B");
+            replica.capturedRegion = QRect(0, 0, 1, 1);
+            replica.position = QPoint(210 + index * 200, 220);
+            replica.size = QSize(180, 90);
+            config.replicas.append(replica);
+            LogicBindingConfig binding; binding.ruleNumber = 1;
+            binding.sourceTitle = replica.sourceTitle;
+            binding.windowIds.insert(presetId, replica.id);
+            config.logicBindings.append(binding);
+        }
+        config.presets[0].hasConfig = true;
+        config.presets[0].replicas = config.replicas;
+        JsonConfigStore store(directory.path());
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        mockWindowCount = 0;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        QCOMPARE(manager.activeReplicaCount(), std::size_t{0});
+        setMockWindow(0, 123, L"EVE - A");
+        setMockWindow(1, 456, L"EVE - B");
+        mockWindowCount = 2;
+        auto* page = manager.findChild<LogicListPage*>(); QVERIFY(page);
+        emit page->refreshRequested();
+        QTRY_COMPARE(manager.activeReplicaCount(), std::size_t{2});
+        auto* runtime = manager.findChild<LogicBindingRuntime*>(); QVERIFY(runtime);
+        for (int reload = 0; reload < 3; ++reload) {
+            QVERIFY(QMetaObject::invokeMethod(manager.findChild<HomePage*>(), "loadPresetRequested",
+                Qt::DirectConnection, Q_ARG(int, 0)));
+            emit page->refreshRequested();
+            QCoreApplication::processEvents();
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
+            QCOMPARE(manager.replicaRows().size(), 2);
+            for (const auto& binding : config.logicBindings) {
+                QCOMPARE(runtime->windowsForBinding(binding.id).size(), 1);
+            }
+            for (auto* window : manager.replicaWindows()) {
+                const auto index = window->source()->title == QStringLiteral("EVE - A") ? 0 : 1;
+                QCOMPARE(window->pos(), config.replicas.at(index).position);
+                QCOMPARE(window->capturedRegion(), std::optional<QRect>(QRect(0, 0, 1, 1)));
+            }
+        }
+        manager.close();
+        AppConfig saved;
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        QCOMPARE(saved.replicas.size(), 2);
+        for (int index = 0; index < 2; ++index) {
+            QCOMPARE(saved.logicBindings.at(index).windowIds, config.logicBindings.at(index).windowIds);
+        }
+    }
+
+    void loadingPresetDisablesLogicAndDoesNotAddItsWindows()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        AppConfig config;
+        ReplicaConfig saved;
+        saved.id = QStringLiteral("preset-window");
+        saved.sourceTitle = QStringLiteral("EVE - A");
+        saved.capturedRegion = QRect(0, 0, 1, 1);
+        config.presets[0].hasConfig = true;
+        config.presets[0].replicas = {saved};
+        const auto regionId = logicRegionPresetId(QStringLiteral("extra-region"));
+        config.regionPresets = {{QStringLiteral("extra-region"), QRect(2, 0, 2, 1)}};
+        ColorRule rule; rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, regionId}};
+        config.colorRules = {rule};
+        LogicBindingConfig binding; binding.ruleNumber = 1; binding.sourceTitle = saved.sourceTitle;
+        config.logicBindings = {binding};
+        JsonConfigStore store(directory.path()); QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        setMockWindow(0, 123, L"EVE - A"); mockWindowCount = 1;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        {
+            MainWindow manager(gateway, directory.path());
+            auto* page = manager.findChild<LogicListPage*>(); QVERIFY(page);
+            auto* runtime = manager.findChild<LogicBindingRuntime*>(); QVERIFY(runtime);
+            auto* home = manager.findChild<HomePage*>(); QVERIFY(home);
+            QCoreApplication::processEvents();
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
+            QVERIFY(runtime->windowsForBinding(binding.id).isEmpty());
+            // Explicitly enabling a binding can still create its missing window.
+            emit page->enabledChanged(binding.id, true);
+            QCoreApplication::processEvents();
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
+            QCOMPARE(runtime->windowsForBinding(binding.id).size(), 1);
+            emit home->savePresetRequested(1);
+            emit home->loadPresetRequested(0);
+            emit page->refreshRequested();
+            QCoreApplication::processEvents();
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
+            QVERIFY(runtime->windowsForBinding(binding.id).isEmpty());
+            QCOMPARE(manager.replicaWindows().first()->capturedRegion(), std::optional<QRect>(saved.capturedRegion));
+            auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+            QVERIFY(table);
+            auto* check = qobject_cast<QCheckBox*>(table->cellWidget(logicDataRow(table, 0), 0));
+            QVERIFY(check); QVERIFY(!check->isChecked());
+            // The second snapshot owns all required windows and keeps logic alive.
+            emit home->loadPresetRequested(1);
+            QCoreApplication::processEvents();
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
+            QCOMPARE(runtime->windowsForBinding(binding.id).size(), 1);
+            emit home->loadPresetRequested(0);
+            QCoreApplication::processEvents();
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
+            QVERIFY(runtime->windowsForBinding(binding.id).isEmpty());
+            manager.close();
+        }
+        AppConfig persisted; QVERIFY2(store.load(persisted, &error), qPrintable(error));
+        QCOMPARE(persisted.replicas.size(), 1);
+        QVERIFY(!persisted.logicBindings.first().enabled);
+        QCOMPARE(persisted.logicBindings.first().id, binding.id);
+        QCOMPARE(persisted.colorRules.size(), 1);
     }
 
     void createdReplicasPersistAndRestore()

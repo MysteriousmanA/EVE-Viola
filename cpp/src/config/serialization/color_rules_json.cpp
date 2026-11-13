@@ -1,5 +1,6 @@
 #include "config/serialization/color_rules_json.h"
 #include "features/color_rule/color_rule_config.h"
+#include <QSet>
 
 namespace ConfigSerialization
 {
@@ -111,6 +112,32 @@ QList<ColorRule> parseColorRules(const QJsonArray& array, int* nextNumber)
                 *nextNumber = qMax(*nextNumber, rule.number + 1);
             }
         }
+    }
+    return result;
+}
+QList<LogicBindingConfig> parseLogicBindings(const QJsonArray& array)
+{
+    QList<LogicBindingConfig> result;
+    QSet<QString> bindingIds;
+    for (const auto& value : array) {
+        const auto item = value.toObject();
+        LogicBindingConfig binding;
+        binding.id = item.value(QStringLiteral("id")).toString();
+        if (binding.id.isEmpty() || bindingIds.contains(binding.id)) {
+            binding.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        }
+        bindingIds.insert(binding.id);
+        binding.ruleNumber = item.value(QStringLiteral("ruleNumber")).toInt();
+        binding.sourceTitle = item.value(QStringLiteral("sourceTitle")).toString();
+        // Legacy HWNDs are session-specific and must never influence a new run.
+        binding.sourceProcessName = item.value(QStringLiteral("sourceProcessName"))
+            .toString(QStringLiteral("exefile.exe"));
+        const auto windowIds = item.value(QStringLiteral("windowIds")).toObject();
+        for (auto it = windowIds.begin(); it != windowIds.end(); ++it) {
+            if (!it.value().toString().isEmpty()) { binding.windowIds.insert(it.key(), it.value().toString()); }
+        }
+        binding.enabled = item.value(QStringLiteral("enabled")).toBool(true);
+        if (binding.ruleNumber > 0) { result.append(binding); }
     }
     return result;
 }

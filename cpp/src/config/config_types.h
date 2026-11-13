@@ -211,17 +211,6 @@ struct ReplicaConfig {
     }
 };
 
-struct PresetConfig {
-    QString name;
-    bool hasConfig{false};
-    QList<ReplicaConfig> replicas;
-
-    bool operator==(const PresetConfig& other) const
-    {
-        return name == other.name && hasConfig == other.hasConfig && replicas == other.replicas;
-    }
-};
-
 struct LogicBindingConfig {
     QString id{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     int ruleNumber{};
@@ -230,6 +219,19 @@ struct LogicBindingConfig {
     bool enabled{true};
     QHash<QString, QString> windowIds; // Region template ID -> existing small-window ID.
     bool operator==(const LogicBindingConfig&) const = default;
+};
+
+struct PresetConfig {
+    QString name;
+    bool hasConfig{false};
+    QList<ReplicaConfig> replicas;
+    std::optional<QList<LogicBindingConfig>> logicBindings;
+
+    bool operator==(const PresetConfig& other) const
+    {
+        return name == other.name && hasConfig == other.hasConfig && replicas == other.replicas
+            && logicBindings == other.logicBindings;
+    }
 };
 
 struct AppConfig {

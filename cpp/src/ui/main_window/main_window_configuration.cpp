@@ -22,10 +22,17 @@ bool MainWindow::loadConfiguration(QString& loadError)
     if (loaded && config_.defaultPresetSlot == 0 && config_.presets[0].hasConfig) {
         config_.defaultPresetSlot = 1;
     }
+    bool presetLoaded = false;
     if (loaded && config_.defaultPresetSlot >= 1 && config_.defaultPresetSlot <= kPresetCount) {
-        static_cast<void>(PresetService::load(config_, config_.defaultPresetSlot - 1));
+        const auto& preset = config_.presets[config_.defaultPresetSlot - 1];
+        presetLoaded = preset.hasConfig;
+        if (presetLoaded) { config_.replicas = preset.replicas; }
     }
     if (loaded) { migrateLogicBindings(config_); migrateLogicRegionReferences(config_); }
+    // Reconcile migrated bindings against the same saved window snapshot.
+    if (presetLoaded) {
+        static_cast<void>(PresetService::load(config_, config_.defaultPresetSlot - 1));
+    }
     return loaded;
 }
 

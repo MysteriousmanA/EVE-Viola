@@ -77,6 +77,7 @@ QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
     const auto templates = colorLogicTemplates();
     int positionIndex = synchronized.size();
     for (auto& binding : config_.logicBindings) {
+        if (!binding.enabled) { continue; }
         // Wait for the source so adding a row cannot create a redundant placeholder.
         if (binding.sourceTitle.isEmpty() && binding.windowIds.isEmpty()) { continue; }
         auto unassigned = binding;
@@ -162,6 +163,10 @@ QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
     }
 
     if (!materialize) { return synchronized; }
+
+    // Source and region changes emit synchronous signals while this batch is
+    // still being applied. Refresh bindings only after the batch is complete.
+    const QScopedValueRollback restoring(restoringReplicas_, true);
 
     QHash<QString, ReplicaId> activeIds;
     for (const auto id : replicaController_.ids()) {
@@ -253,7 +258,7 @@ QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
 
 void MainWindow::refreshLogicBindings(bool force)
 {
-    if (refreshingLogicBindings_ || closing_ || !logicListPage_ || !windowCatalog_) { return; }
+    if (restoringReplicas_ || refreshingLogicBindings_ || closing_ || !logicListPage_ || !windowCatalog_) { return; }
     const QScopedValueRollback guard(refreshingLogicBindings_, true);
     QList<WindowInfo> sources;
     try { sources = windowCatalog_->windows(force); } catch (const NativeException&) {}

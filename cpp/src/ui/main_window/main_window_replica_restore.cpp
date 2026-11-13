@@ -20,15 +20,20 @@ inline constexpr int kRegionRestoreRetryCount = 5;
 
 void MainWindow::rebuildReplicas()
 {
-    replicaController_.clearDormant();
-    const auto windows = windows_.values();
-    for (auto* window : windows) {
-        window->close();
+    {
+        // Closing old windows pumps queued callbacks. Keep those callbacks from
+        // synchronizing bindings against a partially rebuilt set of replicas.
+        const QScopedValueRollback restoring(restoringReplicas_, true);
+        replicaController_.clearDormant();
+        const auto windows = windows_.values();
+        for (auto* window : windows) {
+            window->close();
+        }
+        QCoreApplication::processEvents();
+        config_.replicas = synchronizeLogicBindingReplicas(config_.replicas, false);
+        restoreConfiguredReplicas();
+        config_.replicas = synchronizeLogicBindingReplicas(replicaController_.snapshot(), true);
     }
-    QCoreApplication::processEvents();
-    config_.replicas = synchronizeLogicBindingReplicas(config_.replicas, false);
-    restoreConfiguredReplicas();
-    config_.replicas = synchronizeLogicBindingReplicas(replicaController_.snapshot(), true);
     refreshLogicBindings();
     schedulePersistReplicas();
     refreshReplicaFilters();
@@ -46,7 +51,7 @@ void MainWindow::setupGameRestoreMonitoring()
 
 void MainWindow::restorePendingGameWindows()
 {
-    if (!config_.restoreWindowsWithGame || closing_) {
+    if (!config_.restoreWindowsWithGame || closing_ || restoringReplicas_) {
         return;
     }
     QList<WindowInfo> available;
@@ -55,48 +60,54 @@ void MainWindow::restorePendingGameWindows()
     } catch (const NativeException&) {
         return;
     }
-    for (const auto& config : PresetService::takeRestorable(replicaController_, available)) {
-        restoreReplica(config, available);
-    }
-    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
-        ReplicaWindow* window = it.value();
-        if (window == nullptr || window->source().has_value()) {
-            continue;
-        }
-        const ReplicaConfig desired = replicaController_.desiredConfig(it.key());
-        if (desired.sourceTitle.isEmpty()) {
-            continue;
-        }
-        const auto* candidate = PresetService::findSource(
-            available, desired.sourceTitle);
-        if (candidate == nullptr) {
-            continue;
-        }
+    // Source-selection signals refresh logic bindings synchronously. Defer that
+    // work until the whole batch has been restored, not a partial snapshot.
+    {
         const QScopedValueRollback restoring(restoringReplicas_, true);
-        window->selectSource(*candidate);
-        if (!window->source().has_value()) {
-            continue;
+        for (const auto& config : PresetService::takeRestorable(replicaController_, available)) {
+            restoreReplica(config, available);
         }
-        if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()) {
-            window->setCapturedRegion(desired.capturedRegion);
-        }
-        if (desired.size.isValid() && !desired.size.isEmpty()) {
-            window->resize(desired.size);
-        }
-        window->moveTo(desired.position);
-        if (auto* row = rows_.value(it.key()); row != nullptr) {
-            row->setVisibilityChecked(desired.visible);
-        }
-        if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()
-            && window->capturedRegion() != std::optional<QRect>(desired.capturedRegion)) {
-            QTimer::singleShot(
-                kRegionRestoreRetryIntervalMs,
-                this,
-                [this, id = it.key()] {
-                    retryReplicaRegionRestore(id, kRegionRestoreRetryCount);
-                });
+        const auto ids = replicaController_.ids();
+        for (const auto id : ids) {
+            ReplicaWindow* window = windows_.value(id);
+            if (window == nullptr || window->source().has_value()) {
+                continue;
+            }
+            const ReplicaConfig desired = replicaController_.desiredConfig(id);
+            if (desired.sourceTitle.isEmpty()) {
+                continue;
+            }
+            const auto* candidate = PresetService::findSource(
+                available, desired.sourceTitle);
+            if (candidate == nullptr) {
+                continue;
+            }
+            window->selectSource(*candidate);
+            if (!window->source().has_value()) {
+                continue;
+            }
+            if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()) {
+                window->setCapturedRegion(desired.capturedRegion);
+            }
+            if (desired.size.isValid() && !desired.size.isEmpty()) {
+                window->resize(desired.size);
+            }
+            window->moveTo(desired.position);
+            if (auto* row = rows_.value(id); row != nullptr) {
+                row->setVisibilityChecked(desired.visible);
+            }
+            if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()
+                && window->capturedRegion() != std::optional<QRect>(desired.capturedRegion)) {
+                QTimer::singleShot(
+                    kRegionRestoreRetryIntervalMs,
+                    this,
+                    [this, id] {
+                        retryReplicaRegionRestore(id, kRegionRestoreRetryCount);
+                    });
+            }
         }
     }
+    refreshColorLogicWindows();
 }
 
 void MainWindow::retryReplicaRegionRestore(ReplicaId id, int remainingAttempts)
@@ -197,32 +208,33 @@ ReplicaWindow* MainWindow::restoreReplica(
 
 void MainWindow::restoreConfiguredReplicas()
 {
-    restoringReplicas_ = true;
-    if (persistTimer_ != nullptr) {
-        persistTimer_->stop();
-    }
-    if (statisticsCoordinator_ != nullptr) {
-        statisticsCoordinator_->stop();
-    }
-    const QList<ReplicaConfig> configured = config_.replicas;
-    QList<WindowInfo> available;
-    if (!configured.isEmpty()) {
-        try {
-            available = windowCatalog_->windows();
-        } catch (const NativeException&) {
+    {
+        const QScopedValueRollback restoring(restoringReplicas_, true);
+        if (persistTimer_ != nullptr) {
+            persistTimer_->stop();
+        }
+        if (statisticsCoordinator_ != nullptr) {
+            statisticsCoordinator_->stop();
+        }
+        const QList<ReplicaConfig> configured = config_.replicas;
+        QList<WindowInfo> available;
+        if (!configured.isEmpty()) {
+            try {
+                available = windowCatalog_->windows();
+            } catch (const NativeException&) {
+            }
+        }
+        const auto plan = PresetService::planRestore(configured, available, config_.restoreWindowsWithGame);
+        for (const auto& replicaConfig : plan.dormant) {
+            replicaController_.appendDormant(replicaConfig);
+        }
+        for (const auto& replicaConfig : plan.active) {
+            restoreReplica(replicaConfig, available);
+        }
+        if (statisticsCoordinator_ != nullptr) {
+            statisticsCoordinator_->start();
         }
     }
-    const auto plan = PresetService::planRestore(configured, available, config_.restoreWindowsWithGame);
-    for (const auto& replicaConfig : plan.dormant) {
-        replicaController_.appendDormant(replicaConfig);
-    }
-    for (const auto& replicaConfig : plan.active) {
-        restoreReplica(replicaConfig, available);
-    }
-    if (statisticsCoordinator_ != nullptr) {
-        statisticsCoordinator_->start();
-    }
-    restoringReplicas_ = false;
     refreshColorLogicWindows();
     refreshSummary();
 }

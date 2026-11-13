@@ -1,5 +1,8 @@
 #include <stdexcept>
 #include <QtTest>
+#include <QTemporaryDir>
+#include "config/json_config_store.h"
+#include "features/color_rule/logic_binding_plan.h"
 #include <QSemaphore>
 #include <QScopeGuard>
 #include <atomic>
@@ -160,6 +163,71 @@ private slots:
         QCOMPARE(PresetService::takeRestorable(controller, {{3, known.sourceTitle}}), plan.active);
         QCOMPARE(controller.dormantConfigs(), plan.dormant);
         QVERIFY(PresetService::takeRestorable(controller, {{3, known.sourceTitle}}).isEmpty());
+    }
+    void presetsRecordLogicWindowOwnership_data()
+    {
+        QTest::addColumn<int>("windowCount");
+        QTest::addColumn<bool>("wrongOwner");
+        QTest::addColumn<bool>("enabled");
+        QTest::addColumn<bool>("expectedEnabled");
+        QTest::newRow("complete") << 2 << false << true << true;
+        QTest::newRow("missing-one") << 1 << false << true << false;
+        QTest::newRow("no-windows") << 0 << false << true << false;
+        QTest::newRow("wrong-account") << 2 << true << true << false;
+        QTest::newRow("manually-disabled") << 2 << false << false << false;
+    }
+    void presetsRecordLogicWindowOwnership()
+    {
+        QFETCH(int, windowCount);
+        QFETCH(bool, wrongOwner);
+        QFETCH(bool, enabled);
+        QFETCH(bool, expectedEnabled);
+        AppConfig config;
+        const auto firstId = logicRegionPresetId(QStringLiteral("first"));
+        const auto secondId = logicRegionPresetId(QStringLiteral("second"));
+        config.regionPresets = {{QStringLiteral("first"), QRect(0, 0, 2, 1)},
+            {QStringLiteral("second"), QRect(2, 0, 2, 1)}};
+        ColorRule rule; rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=1"), -1, firstId},
+            {QStringLiteral("红色"), QStringLiteral(">=1"), -1, secondId}};
+        config.colorRules = {rule};
+        LogicBindingConfig binding; binding.sourceTitle = QStringLiteral("EVE - A");
+        binding.ruleNumber = 1; binding.enabled = enabled;
+        binding.windowIds.insert(firstId, QStringLiteral("one"));
+        binding.windowIds.insert(secondId, QStringLiteral("two"));
+        config.logicBindings = {binding};
+        QList<ReplicaConfig> windows;
+        for (int index = 0; index < windowCount; ++index) {
+            ReplicaConfig window;
+            window.id = index == 0 ? QStringLiteral("one") : QStringLiteral("two");
+            window.sourceTitle = wrongOwner && index == 1 ? QStringLiteral("EVE - B") : binding.sourceTitle;
+            window.capturedRegion = QRect(0, 0, 1, 1); // Fine tuning does not change ownership.
+            windows.append(window);
+        }
+        QVERIFY(PresetService::save(config, 0, windows));
+        QVERIFY(config.presets[0].logicBindings);
+        QCOMPARE(config.presets[0].logicBindings->first().enabled, expectedEnabled);
+        // Later rebinding must not change the saved association or enabled state.
+        config.logicBindings.first().enabled = !enabled;
+        config.logicBindings.first().sourceTitle = QStringLiteral("EVE - B");
+        config.logicBindings.first().windowIds.clear();
+        QTemporaryDir directory; QVERIFY(directory.isValid());
+        JsonConfigStore store(directory.path()); QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        AppConfig restored; QVERIFY2(store.load(restored, &error), qPrintable(error));
+        QCOMPARE(restored.presets[0], config.presets[0]);
+        QVERIFY(PresetService::load(restored, 0));
+        QCOMPARE(restored.replicas, windows);
+        QCOMPARE(restored.logicBindings.first().enabled, expectedEnabled);
+        QCOMPARE(restored.logicBindings.first().windowIds, binding.windowIds);
+        QCOMPARE(restored.logicBindings.first().sourceTitle, binding.sourceTitle);
+        // An updated definition needing another window cannot grow the preset.
+        restored.regionPresets.append({QStringLiteral("third"), QRect(4, 0, 2, 1)});
+        restored.colorRules.first().windowConditions.append(
+            {QStringLiteral("红色"), QStringLiteral(">=1"), -1, logicRegionPresetId(QStringLiteral("third"))});
+        QVERIFY(PresetService::load(restored, 0));
+        QVERIFY(!restored.logicBindings.first().enabled);
+        QCOMPARE(restored.replicas, windows);
     }
     void presetsKeepSnapshotsIndependentOfLaterEdits()
     {

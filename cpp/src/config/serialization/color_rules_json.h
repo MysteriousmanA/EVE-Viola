@@ -6,6 +6,7 @@
 
 namespace ConfigSerialization
 {
+[[nodiscard]] QList<LogicBindingConfig> parseLogicBindings(const QJsonArray& array);
 QJsonObject colorRuleToJson(const ColorRule& rule);
 [[nodiscard]] QList<ColorRule> parseColorRules(const QJsonArray& array, int* nextNumber);
 QJsonObject colorRulesSectionToJson(const QList<ColorRule>& rules, int nextNumber,
