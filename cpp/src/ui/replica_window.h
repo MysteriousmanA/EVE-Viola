@@ -66,6 +66,7 @@ public:
         qreal devicePixelRatio) noexcept;
 
     [[nodiscard]] ReplicaId replicaId() const noexcept;
+    [[nodiscard]] bool isClosing() const noexcept { return sourceClosing_ || closedNotified_; }
     [[nodiscard]] const std::optional<WindowInfo>& source() const noexcept;
     [[nodiscard]] QSize sourceFrameSize() const;
     [[nodiscard]] QLabel* emptyLabel() const noexcept;
@@ -178,6 +179,8 @@ private:
 
     void updateThumbnail();
     void renewThumbnail();
+    bool sourceWindowPresent(std::uintptr_t hwnd) const;
+    void closeUnavailableSource(const QString& title);
     void selectSourceImpl(const WindowInfo& source, bool preserveRegion);
     void setFlashActive(bool active);
     void showFailure(const QString& heading, const NativeException& error);
@@ -217,6 +220,7 @@ private:
     QTimer* middlePressTimer_{};
     bool middleLongPressHandled_{false};
     bool closedNotified_{false};
+    bool sourceClosing_{false};
 
     bool capturingRegion_{false};
     bool frameCapturePending_{false};

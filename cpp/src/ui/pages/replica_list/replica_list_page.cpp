@@ -18,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QTimer>
 #include <QMap>
+#include <QMessageBox>
 ReplicaListPage::ReplicaListPage(QWidget *parent) : QWidget(parent)
 {
     auto *page = this;
@@ -52,6 +53,10 @@ ReplicaListPage::ReplicaListPage(QWidget *parent) : QWidget(parent)
     collapseAllButton->setObjectName(QStringLiteral("collapseAllReplicas"));
     collapseAllButton->setToolTip(QStringLiteral("将全部小窗列表卡片按源窗口分组折叠"));
     filterLayout->addWidget(collapseAllButton);
+    auto *hideCurrentButton = new QPushButton(QStringLiteral("隐藏当前小窗"), page);
+    hideCurrentButton->setObjectName(QStringLiteral("hideCurrentReplicas"));
+    hideCurrentButton->setToolTip(QStringLiteral("隐藏符合当前源窗口和区域筛选条件的小窗"));
+    filterLayout->addWidget(hideCurrentButton);
     filterLayout->addStretch(1);
     layout->addLayout(filterLayout);
 
@@ -65,6 +70,38 @@ ReplicaListPage::ReplicaListPage(QWidget *parent) : QWidget(parent)
     });
 
     connect(lockReplicaSizeCheckBox_, &QCheckBox::toggled, this, &ReplicaListPage::sizeLockChanged);
+
+    connect(hideCurrentButton, &QPushButton::clicked, this, [this] {
+        QList<ReplicaId> matchingIds;
+        for (auto *row : orderedRows()) {
+            if (matchesCurrentFilters(row)) {
+                matchingIds.append(row->replicaId());
+            }
+        }
+        if (matchingIds.isEmpty()) {
+            return;
+        }
+        auto *confirmation = new QMessageBox(
+            QMessageBox::Question, QStringLiteral("隐藏当前小窗"),
+            QStringLiteral("确定隐藏当前筛选条件下的 %1 个小窗吗？").arg(matchingIds.size()),
+            QMessageBox::Yes | QMessageBox::No, this);
+        confirmation->setAttribute(Qt::WA_DeleteOnClose);
+        confirmation->setDefaultButton(QMessageBox::No);
+        confirmation->button(QMessageBox::Yes)->setText(QStringLiteral("是"));
+        confirmation->button(QMessageBox::No)->setText(QStringLiteral("否"));
+        connect(confirmation, &QMessageBox::finished, this, [this, matchingIds](int result) {
+            if (result != QMessageBox::Yes) {
+                return;
+            }
+            for (const auto id : matchingIds) {
+                if (auto *row = rows_.value(id)) {
+                    row->setVisibilityChecked(false);
+                    emit row->replicaVisibilityChanged(false);
+                }
+            }
+        });
+        confirmation->open();
+    });
 
     connect(sourceFilterCombo_, &QComboBox::currentIndexChanged, this, [this] {
         refreshReplicaFilters();
@@ -126,14 +163,6 @@ void ReplicaListPage::refreshReplicaGroups()
     if (listLayout_ == nullptr) {
         return;
     }
-    const QString sourceFilter =
-        sourceFilterCombo_ != nullptr && sourceFilterCombo_->currentIndex() > 0
-            ? sourceFilterCombo_->currentData().toString()
-            : QString();
-    const QString regionFilter =
-        regionFilterCombo_ != nullptr && regionFilterCombo_->currentIndex() > 0
-            ? regionFilterCombo_->currentData().toString()
-            : QString();
     int matchingRowCount = 0;
     const auto groups = replicaGroups();
     int layoutIndex = 1;
@@ -154,13 +183,7 @@ void ReplicaListPage::refreshReplicaGroups()
         }
         QList<ReplicaRow *> matchingRows;
         for (auto *row : group) {
-            const bool matchesSource =
-                sourceFilter.isEmpty() ||
-                row->sourceCombo()->currentText().compare(sourceFilter, Qt::CaseInsensitive) == 0;
-            const bool matchesRegion =
-                regionFilter.isEmpty() ||
-                row->currentRegionFilterName().compare(regionFilter, Qt::CaseInsensitive) == 0;
-            if (matchesSource && matchesRegion) {
+            if (matchesCurrentFilters(row)) {
                 matchingRows.append(row);
             } else {
                 row->setVisible(false);
@@ -201,6 +224,15 @@ void ReplicaListPage::refreshReplicaGroups()
     emptyState_->setVisible(noReplicas || matchingRowCount == 0);
     refreshReplicaListSize();
     QTimer::singleShot(0, this, &ReplicaListPage::refreshReplicaGroupBars);
+}
+bool ReplicaListPage::matchesCurrentFilters(const ReplicaRow *row) const
+{
+    const QString sourceFilter = sourceFilterCombo_->currentData().toString();
+    const QString regionFilter = regionFilterCombo_->currentData().toString();
+    return (sourceFilter.isEmpty() ||
+            row->sourceCombo()->currentText().compare(sourceFilter, Qt::CaseInsensitive) == 0) &&
+           (regionFilter.isEmpty() ||
+            row->currentRegionFilterName().compare(regionFilter, Qt::CaseInsensitive) == 0);
 }
 void ReplicaListPage::refreshReplicaFilters()
 {

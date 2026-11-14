@@ -11,7 +11,46 @@ void ReplicaWindow::initializeSourceMonitoring()
 {
     sourceCheckTimer_ = new QTimer(this);
     sourceCheckTimer_->setInterval(kSourceCheckIntervalMs);
-    connect(sourceCheckTimer_, &QTimer::timeout, this, &ReplicaWindow::renewThumbnail);
+    connect(sourceCheckTimer_, &QTimer::timeout, this, [this] {
+        // DWM can keep accepting updates for a dead source. Check independently
+        // of thumbnail errors, visibility, capture and popup presentation.
+        if (source_ && !sourceWindowPresent(source_->hwnd)) {
+            closeUnavailableSource(source_->title);
+            return;
+        }
+        renewThumbnail();
+    });
+}
+
+bool ReplicaWindow::sourceWindowPresent(std::uintptr_t hwnd) const
+{
+    try {
+        for (const auto& candidate : gateway_.listEveWindows()) {
+            if (candidate.hwnd == hwnd) { return true; }
+        }
+        return false;
+    } catch (const NativeException&) {
+        // Failed enumeration is not evidence that the source has exited.
+        return true;
+    }
+}
+
+void ReplicaWindow::closeUnavailableSource(const QString& title)
+{
+    if (sourceClosing_ || closedNotified_) { return; }
+    const QString unavailableTitle = title;
+    // Notifications synchronously refresh bindings and can contain stale HWNDs.
+    // Seal this instance before any callback can bind or show it again.
+    sourceClosing_ = true;
+    colorLogicEngine_.resetNotificationObservation();
+    thumbnail_.reset();
+    source_.reset();
+    sourceCheckTimer_->stop();
+    gateway_.cancelAutomaticActivation(replicaId_);
+    statisticsCoordinator_.remove(replicaId_);
+    emit pixelStatisticsUnavailable();
+    emit sourceUnavailable(unavailableTitle);
+    close();
 }
 
 void ReplicaWindow::renewThumbnail()
@@ -86,6 +125,7 @@ void ReplicaWindow::selectSourceFull(const WindowInfo& source)
 
 void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegion)
 {
+    if (sourceClosing_ || closedNotified_) { return; }
     colorLogicEngine_.resetNotificationObservation();
     cancelRegionCapture();
     gateway_.cancelAutomaticActivation(replicaId_);
@@ -123,14 +163,26 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
             : regionDescription());
         applyContentAspectRatio();
         updateThumbnail();
+        if (sourceClosing_ || closedNotified_) { return; }
         sourceCheckTimer_->start();
         syncStatisticsRegistration();
     } catch (const NativeException& error) {
+        RuntimeLogger::writeEvent(QStringLiteral("replica_source_bind_failed"), QJsonObject{
+            {QStringLiteral("replica_id"), static_cast<double>(replicaId_)},
+            {QStringLiteral("source_hwnd"), RuntimeLogger::formatWindowHandle(source.hwnd)},
+            {QStringLiteral("source_title"), source.title},
+            {QStringLiteral("operation"), error.operation()},
+            {QStringLiteral("status"), error.status()},
+        });
         thumbnail_.reset();
         source_.reset();
         gateway_.cancelAutomaticActivation(replicaId_);
         sourceCheckTimer_->stop();
         statisticsCoordinator_.remove(replicaId_);
+        if (source.hwnd != 0 && !sourceWindowPresent(source.hwnd)) {
+            closeUnavailableSource(source.title);
+            return;
+        }
         emit pixelStatisticsUnavailable();
         showFailure(QStringLiteral("无法显示窗口"), error);
     }
@@ -150,24 +202,27 @@ void ReplicaWindow::updateThumbnail()
         // frozen QImage and make the selection appear to resume playing.
         const bool visible = !capturingRegion_;
         thumbnail_->update(source, destination, 255, visible);
-    } catch (const NativeException&) {
-        if (popupRevealed_) {
+    } catch (const NativeException& error) {
+        if (popupRevealed_ && source_ && sourceWindowPresent(source_->hwnd)) {
             return;
         }
+        // A DWM relationship can fail while the game window is still alive.
+        // Keep the source and let the monitoring timer renew the relationship;
+        // closing here would turn a transient preview failure into a lost window.
+        if (source_) {
+            const bool sourcePresent = sourceWindowPresent(source_->hwnd);
+            if (sourcePresent) {
+                RuntimeLogger::writeEvent(QStringLiteral("thumbnail_update_retry"), QJsonObject{
+                    {QStringLiteral("replica_id"), static_cast<double>(replicaId_)},
+                    {QStringLiteral("source_hwnd"), RuntimeLogger::formatWindowHandle(source_->hwnd)},
+                    {QStringLiteral("operation"), error.operation()},
+                    {QStringLiteral("status"), error.status()},
+                });
+                return;
+            }
+        }
         const QString unavailableTitle = source_.has_value() ? source_->title : QString{};
-        colorLogicEngine_.resetNotificationObservation();
-        thumbnail_.reset();
-        source_.reset();
-        sourceCheckTimer_->stop();
-        statisticsCoordinator_.remove(replicaId_);
-        emit pixelStatisticsUnavailable();
-        emptyLabel_->setText(
-            unavailableTitle.isEmpty()
-                ? QStringLiteral("等待游戏窗口")
-                : QStringLiteral("等待游戏窗口：%1").arg(unavailableTitle));
-        emptyLabel_->show();
-        emit sourceUnavailable(unavailableTitle);
-        close();
+        closeUnavailableSource(unavailableTitle);
     }
 }
 

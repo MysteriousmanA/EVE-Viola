@@ -23,6 +23,7 @@ namespace {
 struct WindowFakeState {
     EveWindowInfo record{};
     std::uint32_t count{0};
+    std::int32_t enumerateStatus{0};
     int freeCount{0};
     std::uintptr_t handle{909};
     int createCount{0};
@@ -61,6 +62,7 @@ WindowFakeState* fake = nullptr;
 std::uint32_t version() { return 3; }
 std::int32_t enumerate(EveWindowInfo** items, std::uint32_t* count)
 {
+    if (fake->enumerateStatus != 0) { return fake->enumerateStatus; }
     *items = fake->count == 0 ? nullptr : &fake->record;
     *count = fake->count;
     return 0;
@@ -294,6 +296,7 @@ private slots:
     }
     void init()
     {
+        setRecord(state_);
         fake = &state_;
         gateway_ = std::make_unique<NativeGateway>(functions());
         statisticsCoordinator_ = std::make_unique<StatisticsCoordinator>(*gateway_);
@@ -363,6 +366,7 @@ private slots:
 
     void emptyEnumerationCreatesDisabledMenuEntry()
     {
+        state_.count = 0;
         ReplicaWindow window(1, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
         const std::unique_ptr<QMenu> menu(window.buildContextMenu());
         auto* sourceMenu = menu->actions().first()->menu();
@@ -644,6 +648,7 @@ private slots:
 
     void updateFailureClosesReplicaAfterReportingUnavailableSource()
     {
+        state_.count = 0;
         state_.updateStatus = -9;
         int closedCount = 0;
         ReplicaWindow window(4, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_, [&closedCount](ReplicaId) {
@@ -670,10 +675,120 @@ private slots:
         window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
         QVERIFY(window.isVisible());
 
-        state_.updateStatus = -9;
+        state_.count = 0;
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 6000);
         QVERIFY(!window.source().has_value());
         QCOMPARE(unavailable.count(), 1);
+    }
+
+    void sourceLossCannotRebindOrReshowClosingReplica()
+    {
+        ReplicaWindow window(82, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        const WindowInfo source{123, QStringLiteral("EVE Online - Alpha")};
+        window.selectSource(source);
+        window.show();
+        const int creates = state_.createCount;
+        QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
+        QSignalSpy closed(&window, &ReplicaWindow::closed);
+        // Model a synchronous logic refresh using a stale catalog snapshot.
+        connect(&window, &ReplicaWindow::pixelStatisticsUnavailable, &window, [&] {
+            window.selectSource(source);
+            window.show();
+        });
+        state_.count = 0;
+        state_.createStatus = -3;
+        state_.updateStatus = -9;
+        window.updateThumbnail();
+        QCOMPARE(state_.createCount, creates);
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(closed.count(), 1);
+        QVERIFY(!window.source());
+        QVERIFY(!window.isVisible());
+        window.selectSource(source);
+        window.show();
+        QVERIFY(!window.isVisible());
+        QCOMPARE(state_.createCount, creates);
+    }
+
+    void bindingAnExitedSourceClosesInsteadOfLeavingAnErrorWindow()
+    {
+        ReplicaWindow window(83, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        window.show();
+        QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
+        QSignalSpy closed(&window, &ReplicaWindow::closed);
+        state_.count = 0;
+        state_.createStatus = -3;
+        window.selectSource({123, QStringLiteral("EVE Online - Alpha")});
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(closed.count(), 1);
+        QVERIFY(!window.isVisible());
+        QVERIFY(!window.emptyLabel()->text().startsWith(QStringLiteral("无法显示窗口")));
+    }
+
+    void sourceLossClosesHiddenAndPopupReplicas_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::newRow("hidden") << 0;
+        QTest::newRow("popup") << 1;
+        QTest::newRow("capture") << 2;
+    }
+
+    void sourceLossClosesHiddenAndPopupReplicas()
+    {
+        QFETCH(int, mode);
+        ReplicaWindow window(84, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        window.selectSource({123, QStringLiteral("EVE Online - Alpha")});
+        if (mode != 0) { window.show(); }
+        if (mode == 1) { window.popupRevealed_ = true; }
+        if (mode == 2) {
+            window.beginRegionCapture();
+            QTRY_VERIFY(window.isCapturingRegion());
+        }
+        QSignalSpy closed(&window, &ReplicaWindow::closed);
+        state_.count = 0;
+        // All thumbnail calls still succeed for the stale DWM surface.
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, 3500);
+        QVERIFY(!window.source());
+        QVERIFY(!window.isVisible());
+    }
+
+    void previewFailureWithLiveSourceRenewsWithoutClosing()
+    {
+        setRecord(state_);
+        ReplicaWindow window(81, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
+        state_.updateStatus = -9;
+        window.show();
+        window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
+        QCoreApplication::processEvents();
+        QVERIFY(window.isVisible());
+        QVERIFY(window.source().has_value());
+        QCOMPARE(unavailable.count(), 0);
+
+        const int previousCreates = state_.createCount;
+        state_.updateStatus = 0;
+        state_.sourceRevision = 2;
+        QTRY_VERIFY_WITH_TIMEOUT(state_.createCount > previousCreates, 3500);
+        QCOMPARE(state_.displayedRevision, 2);
+        QVERIFY(window.isVisible());
+        QVERIFY(window.source().has_value());
+        QCOMPARE(unavailable.count(), 0);
+    }
+
+    void enumerationFailureDoesNotCloseLiveReplica()
+    {
+        ReplicaWindow window(85, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        window.selectSource({123, QStringLiteral("EVE Online - Alpha")});
+        window.show();
+        state_.enumerateStatus = -3;
+        state_.updateStatus = -9;
+        QSignalSpy closed(&window, &ReplicaWindow::closed);
+        window.sourceCheckTimer_->setInterval(20);
+        const int updates = state_.updateCount;
+        QTRY_VERIFY_WITH_TIMEOUT(state_.updateCount > updates, 500);
+        QVERIFY(window.source());
+        QVERIFY(window.isVisible());
+        QCOMPARE(closed.count(), 0);
     }
 
     void wheelZoomScalesWindowKeepingAspectAndThumbnailFilled()

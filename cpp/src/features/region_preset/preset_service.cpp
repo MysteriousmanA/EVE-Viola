@@ -5,8 +5,11 @@
 namespace {
 
 LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const AppConfig& config,
-    const QList<ReplicaConfig>& replicas)
+    const QList<ReplicaConfig>& replicas, bool inferLegacyState = false)
 {
+    // A legacy preset has no saved enabled flag. Re-evaluate its own windows,
+    // rather than inheriting the flag or stale associations of the last preset.
+    if (inferLegacyState) { binding.enabled = true; }
     const auto plan = planLogicBinding(binding, config.colorRules,
         logicRegionTemplates(config.regionPresets), 1);
     bool complete = plan.error.isEmpty() && !plan.windows.isEmpty() && !binding.sourceTitle.isEmpty();
@@ -29,7 +32,7 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const AppConfi
             }
             return QString{};
         }();
-        if (!matched && !binding.windowIds.contains(templateId)) {
+        if (!matched && (inferLegacyState || !binding.windowIds.contains(templateId))) {
             for (const auto& replica : replicas) {
                 if (replica.sourceTitle == binding.sourceTitle && replica.capturedRegion == required.capturedRegion
                     && !matchedIds.contains(replica.id)) {
@@ -116,7 +119,7 @@ bool PresetService::load(AppConfig& config, int slot)
             if (!saved) { binding.enabled = false; continue; }
             binding = *saved;
         }
-        binding = bindingForSnapshot(binding, config, config.replicas);
+        binding = bindingForSnapshot(binding, config, config.replicas, !savedBindings.has_value());
     }
     return true;
 }

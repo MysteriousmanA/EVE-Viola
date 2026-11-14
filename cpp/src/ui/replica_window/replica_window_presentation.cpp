@@ -67,7 +67,8 @@ void ReplicaWindow::setPresentationSuppressed(bool suppressed) { presentationSup
 
 void ReplicaWindow::setVisible(bool visible)
 {
-    visible = visible && desktopPetMode_ == DesktopPetMode::Resident && !presentationSuppressed_;
+    visible = visible && !sourceClosing_ && !closedNotified_
+        && desktopPetMode_ == DesktopPetMode::Resident && !presentationSuppressed_;
     if (!visible && frameCapturePending_) { cancelRegionCapture(); }
     QWidget::setVisible(visible);
     if (!visible) {

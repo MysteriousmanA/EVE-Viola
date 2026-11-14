@@ -32,6 +32,7 @@ class ReplicaListPage final : public QWidget
   private:
     QList<QList<ReplicaRow *>> replicaGroups() const;
     QList<ReplicaRow *> orderedRows() const;
+    bool matchesCurrentFilters(const ReplicaRow *row) const;
     QList<ReplicaId> orderedIds_;
     QHash<ReplicaId, ReplicaRow *> rows_;
     QHash<ReplicaId, ReplicaWindow *> windows_;

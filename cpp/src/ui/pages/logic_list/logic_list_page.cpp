@@ -3,6 +3,7 @@
 #include "ui/logic_binding_source.h"
 #include "ui/common/page_widgets.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -30,6 +31,7 @@ QString sourceDisplayName(const QString& title)
 LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("logicListPage"));
+    qApp->installEventFilter(this);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(PageWidgets::makeHeading(QStringLiteral("逻辑列表")));
@@ -105,6 +107,19 @@ LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
         if (rules_->currentData().toInt() > 0) { emit addRequested(rules_->currentData().toInt()); }
     });
     connect(refresh, &QPushButton::clicked, this, &LogicListPage::refreshRequested);
+}
+
+bool LogicListPage::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Wheel) {
+        const auto* widget = qobject_cast<QWidget*>(watched);
+        // Include dynamically created row controls and combo-box popups.
+        if (widget && (widget == this || isAncestorOf(widget))) {
+            event->accept();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void LogicListPage::chooseSourcesForAddition()

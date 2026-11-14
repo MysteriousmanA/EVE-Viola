@@ -229,6 +229,49 @@ private slots:
         QVERIFY(!restored.logicBindings.first().enabled);
         QCOMPARE(restored.replicas, windows);
     }
+    void legacyPresetsInferLogicStateIndependently_data()
+    {
+        QTest::addColumn<bool>("staleMapping");
+        QTest::newRow("existing-ownership") << false;
+        QTest::newRow("ownership-from-another-preset") << true;
+    }
+    void legacyPresetsInferLogicStateIndependently()
+    {
+        QFETCH(bool, staleMapping);
+        AppConfig config;
+        const auto regionId = logicRegionPresetId(QStringLiteral("legacy-region"));
+        config.regionPresets = {{QStringLiteral("legacy-region"), QRect(0, 0, 2, 1)}};
+        ColorRule rule; rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=1"), -1, regionId}};
+        config.colorRules = {rule};
+        ReplicaConfig window; window.id = QStringLiteral("complete-window");
+        window.sourceTitle = QStringLiteral("EVE - A");
+        window.capturedRegion = config.regionPresets.first().region;
+        LogicBindingConfig binding; binding.ruleNumber = 1; binding.sourceTitle = window.sourceTitle;
+        binding.windowIds.insert(regionId, staleMapping ? QStringLiteral("other-preset-window") : window.id);
+        config.logicBindings = {binding};
+        config.presets[0].hasConfig = true;
+        config.presets[1].hasConfig = true;
+        config.presets[1].replicas = {window};
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            QVERIFY(PresetService::load(config, 0));
+            QVERIFY(!config.logicBindings.first().enabled);
+            QVERIFY(PresetService::load(config, 1));
+            QVERIFY(config.logicBindings.first().enabled);
+            QCOMPARE(config.logicBindings.first().windowIds.value(regionId), window.id);
+            QCOMPARE(config.replicas.size(), 1);
+        }
+        // A same-sized window on another account does not keep this logic alive.
+        config.presets[1].replicas.first().sourceTitle = QStringLiteral("EVE - B");
+        QVERIFY(PresetService::load(config, 1));
+        QVERIFY(!config.logicBindings.first().enabled);
+        // Multiple possible owners are ambiguous and must not enable logic.
+        config.presets[1].replicas = {window, window};
+        config.presets[1].replicas.last().id = QStringLiteral("duplicate-region");
+        config.logicBindings.first().windowIds[regionId] = QStringLiteral("stale-again");
+        QVERIFY(PresetService::load(config, 1));
+        QVERIFY(!config.logicBindings.first().enabled);
+    }
     void presetsKeepSnapshotsIndependentOfLaterEdits()
     {
         AppConfig config;

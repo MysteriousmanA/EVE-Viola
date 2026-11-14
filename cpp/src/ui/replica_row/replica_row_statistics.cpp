@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QGridLayout>
 #include <QPushButton>
+#include <QStringList>
 #include "config/config_validation.h"
 #include "features/replica/pixel_statistics.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
@@ -83,13 +84,13 @@ void ReplicaRow::setColorStatistics(const PixelStatistics& statistics)
 void ReplicaRow::refreshStatisticsLabels()
 {
     if (collapsedPixelStatistics_ && collapsedPixelStatistics_->isVisible()) {
-        const auto countText = [](qsizetype count) {
-            return count < 0 ? QStringLiteral("--") : QString::number(count);
-        };
-        const QString text = QStringLiteral("红色像素：%1    白色像素：%2    蓝色像素：%3")
-            .arg(countText(latestStatistics_ ? latestStatistics_->redCount : -1),
-                 countText(latestStatistics_ ? latestStatistics_->whiteCount : -1),
-                 countText(latestStatistics_ ? latestStatistics_->blueCount : -1));
+        QStringList counts;
+        for (const auto& target : statisticsColors_) {
+            const auto count = latestStatistics_ ? latestStatistics_->count(target) : qsizetype{-1};
+            counts.append(target.color + QStringLiteral("像素：") +
+                          (count < 0 ? QStringLiteral("--") : QString::number(count)));
+        }
+        const QString text = counts.join(QStringLiteral("    "));
         if (collapsedPixelStatistics_->text() != text) {
             collapsedPixelStatistics_->setText(text);
         }

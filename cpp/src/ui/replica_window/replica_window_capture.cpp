@@ -80,7 +80,7 @@ void ReplicaWindow::acceptFrozenFrame(const QImage& frame)
     }
 
     capturingRegion_ = true;
-    sourceCheckTimer_->stop();
+    // Keep checking source lifetime while the frozen frame is displayed.
     selectedRegion_.reset();
     captureOrigin_ = {};
     captureCurrent_ = {};

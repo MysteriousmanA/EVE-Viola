@@ -170,6 +170,7 @@ QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
 
     QHash<QString, ReplicaId> activeIds;
     for (const auto id : replicaController_.ids()) {
+        if (auto* window = windows_.value(id); window && window->isClosing()) { continue; }
         const auto configId = replicaController_.desiredConfig(id).id;
         activeIds.insert(configId, id);
         if (auto* row = rows_.value(id, nullptr)) {

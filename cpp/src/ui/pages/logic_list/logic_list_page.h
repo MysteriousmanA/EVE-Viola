@@ -19,6 +19,8 @@ signals:
     void sourceChanged(const QString& id, const WindowInfo& source);
     void enabledChanged(const QString& id, bool enabled);
     void refreshRequested();
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     void applyFilters();
     void chooseSourcesForAddition();

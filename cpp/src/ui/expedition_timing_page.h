@@ -4,9 +4,8 @@
 
 class QButtonGroup;
 class QDateTimeEdit;
-class QLabel;
-class QPushButton;
 class QSpinBox;
+class QVBoxLayout;
 
 class ExpeditionTimingPage final : public QWidget {
 public:
@@ -17,7 +16,6 @@ private:
     [[nodiscard]] QString selectedValue(const QButtonGroup* group) const;
     void updateDefaultDuration(const QString& expeditionType);
     void calculateExpiry();
-    void copyResult();
 
     QButtonGroup* factionGroup_{};
     QButtonGroup* typeGroup_{};
@@ -25,7 +23,6 @@ private:
     QSpinBox* deltaDays_{};
     QSpinBox* deltaHours_{};
     QSpinBox* deltaMinutes_{};
-    QLabel* resultValue_{};
-    QPushButton* copyButton_{};
-    QString result_;
+    QVBoxLayout* historyLayout_{};
+    QWidget* emptyHistory_{};
 };

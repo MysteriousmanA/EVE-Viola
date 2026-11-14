@@ -17,6 +17,7 @@ using PageWidgets::makeDescription;
 #include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -166,7 +167,37 @@ ExpeditionTimingPage::ExpeditionTimingPage(QWidget* parent)
     timeLayout->addWidget(calculateButton, 1, 4);
     layout->addWidget(timePanel);
 
-    auto* resultCard = new QFrame(this);
+    layout->addWidget(makeDescription(QStringLiteral("历史结果（最多保留 10 条，最新在前）")));
+    auto* historyScroll = new QScrollArea(this);
+    historyScroll->setObjectName(QStringLiteral("expeditionHistoryScroll"));
+    historyScroll->setWidgetResizable(true);
+    historyScroll->setFrameShape(QFrame::NoFrame);
+    historyScroll->setMinimumHeight(140);
+    auto* history = new QWidget(historyScroll);
+    historyLayout_ = new QVBoxLayout(history);
+    historyLayout_->setContentsMargins(0, 0, 0, 0);
+    historyLayout_->setSpacing(8);
+    historyLayout_->setAlignment(Qt::AlignTop);
+    emptyHistory_ = new QLabel(QStringLiteral("设置远征信息后计算"), history);
+    historyLayout_->addWidget(emptyHistory_);
+    historyScroll->setWidget(history);
+    layout->addWidget(historyScroll, 1);
+
+    syncCurrentTime();
+    updateDefaultDuration(QStringLiteral("10-10"));
+}
+
+void ExpeditionTimingPage::calculateExpiry()
+{
+    const QString result = ExpeditionTimingService::expiryText(startTime_->dateTime(),
+        {deltaDays_->value(), deltaHours_->value(), deltaMinutes_->value()},
+        selectedValue(factionGroup_), selectedValue(typeGroup_));
+    if (emptyHistory_ != nullptr) {
+        delete emptyHistory_;
+        emptyHistory_ = nullptr;
+    }
+
+    auto* resultCard = new QFrame;
     resultCard->setObjectName(QStringLiteral("expeditionResultCard"));
     auto* resultLayout = new QHBoxLayout(resultCard);
     resultLayout->setContentsMargins(18, 14, 16, 14);
@@ -175,22 +206,25 @@ ExpeditionTimingPage::ExpeditionTimingPage(QWidget* parent)
     resultText->setSpacing(4);
     auto* resultKicker = new QLabel(QStringLiteral("到期航标"), resultCard);
     resultKicker->setObjectName(QStringLiteral("expeditionResultKicker"));
-    resultValue_ = new QLabel(QStringLiteral("设置远征信息后计算"), resultCard);
-    resultValue_->setObjectName(QStringLiteral("expeditionResultValue"));
-    resultValue_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* resultValue = new QLabel(result, resultCard);
+    resultValue->setObjectName(QStringLiteral("expeditionResultValue"));
+    resultValue->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    resultValue->setWordWrap(true);
     resultText->addWidget(resultKicker);
-    resultText->addWidget(resultValue_);
+    resultText->addWidget(resultValue);
     resultLayout->addLayout(resultText, 1);
-    copyButton_ = new QPushButton(QStringLiteral("复制结果"), resultCard);
-    copyButton_->setObjectName(QStringLiteral("copyExpeditionResult"));
-    copyButton_->setEnabled(false);
-    connect(copyButton_, &QPushButton::clicked, this, &ExpeditionTimingPage::copyResult);
-    resultLayout->addWidget(copyButton_, 0, Qt::AlignVCenter);
-    layout->addWidget(resultCard);
-    layout->addStretch(1);
-
-    syncCurrentTime();
-    updateDefaultDuration(QStringLiteral("10-10"));
+    auto* copyButton = new QPushButton(QStringLiteral("复制结果"), resultCard);
+    copyButton->setObjectName(QStringLiteral("copyExpeditionResult"));
+    connect(copyButton, &QPushButton::clicked, this, [result] {
+        QApplication::clipboard()->setText(result);
+    });
+    resultLayout->addWidget(copyButton, 0, Qt::AlignVCenter);
+    historyLayout_->insertWidget(0, resultCard);
+    while (historyLayout_->count() > 10) {
+        auto* oldest = historyLayout_->takeAt(historyLayout_->count() - 1);
+        delete oldest->widget();
+        delete oldest;
+    }
 }
 
 QString ExpeditionTimingPage::selectedValue(const QButtonGroup* group) const
@@ -212,20 +246,4 @@ void ExpeditionTimingPage::updateDefaultDuration(const QString& expeditionType)
     deltaDays_->setValue(duration.days);
     deltaHours_->setValue(duration.hours);
     deltaMinutes_->setValue(duration.minutes);
-}
-
-void ExpeditionTimingPage::calculateExpiry()
-{
-    result_ = ExpeditionTimingService::expiryText(startTime_->dateTime(),
-        {deltaDays_->value(), deltaHours_->value(), deltaMinutes_->value()},
-        selectedValue(factionGroup_), selectedValue(typeGroup_));
-    resultValue_->setText(result_);
-    copyButton_->setEnabled(true);
-}
-
-void ExpeditionTimingPage::copyResult()
-{
-    if (!result_.isEmpty()) {
-        QApplication::clipboard()->setText(result_);
-    }
 }

@@ -32,6 +32,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QScopeGuard>
+#include <QSet>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QStackedWidget>
@@ -101,6 +102,8 @@ bool lastThumbnailVisible = true;
 int mockSourceWidth = 1920;
 int mockSourceHeight = 1080;
 std::int32_t mockUpdateStatus = 0;
+std::uintptr_t mockRejectedSource = 0;
+int mockRecoveredSourceUpdates = 0;
 
 std::uint32_t version() { return 3; }
 std::int32_t enumerate(EveWindowInfo** items, std::uint32_t* count)
@@ -110,9 +113,9 @@ std::int32_t enumerate(EveWindowInfo** items, std::uint32_t* count)
     return 0;
 }
 void freeList(EveWindowInfo*) {}
-std::int32_t create(std::uintptr_t, std::uintptr_t, std::uintptr_t* handle)
+std::int32_t create(std::uintptr_t, std::uintptr_t source, std::uintptr_t* handle)
 {
-    *handle = 1;
+    *handle = source;
     return 0;
 }
 std::int32_t sourceSize(std::uintptr_t, std::int32_t* width, std::int32_t* height)
@@ -122,13 +125,15 @@ std::int32_t sourceSize(std::uintptr_t, std::int32_t* width, std::int32_t* heigh
     return 0;
 }
 std::int32_t update(
-    std::uintptr_t,
+    std::uintptr_t handle,
     EveRect,
     EveRect,
     std::uint8_t,
     std::int32_t visible)
 {
     lastThumbnailVisible = visible != 0;
+    if (mockRejectedSource != 0 && handle == mockRejectedSource) { return -9; }
+    if (handle == 888 && mockUpdateStatus == 0) { ++mockRecoveredSourceUpdates; }
     return mockUpdateStatus;
 }
 std::int32_t destroy(std::uintptr_t) { return 0; }
@@ -905,6 +910,64 @@ private slots:
             QCOMPARE(saved.logicBindings.first().windowIds.value(presetId), replica.id);
             QCOMPARE(saved.logicBindings.first().sourceProcessName, QStringLiteral("exefile.exe"));
         }
+        mockWindowCount = 0;
+    }
+
+    void exitingAccountClosesAllItsLogicWindows_data()
+    {
+        QTest::addColumn<bool>("restoreWithGame");
+        QTest::newRow("restore-disabled") << false;
+        QTest::newRow("restore-enabled") << true;
+    }
+
+    void exitingAccountClosesAllItsLogicWindows()
+    {
+        QFETCH(bool, restoreWithGame);
+        QTemporaryDir directory;
+        AppConfig config;
+        config.restoreWindowsWithGame = restoreWithGame;
+        config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 2, 1)},
+            {QStringLiteral("速度"), QRect(2, 0, 2, 1)}};
+        ColorRule rule; rule.number = 1;
+        rule.windowConditions = {
+            {QStringLiteral("红色"), QStringLiteral(">=2"), -1, logicRegionPresetId(QStringLiteral("护盾"))},
+            {QStringLiteral("红色"), QStringLiteral(">=2"), -1, logicRegionPresetId(QStringLiteral("速度"))}};
+        config.colorRules = {rule};
+        LogicBindingConfig binding; binding.id = "exiting-account"; binding.ruleNumber = 1;
+        binding.sourceTitle = QStringLiteral("EVE - A");
+        config.logicBindings = {binding};
+        JsonConfigStore store(directory.path()); QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        setMockWindow(0, 123, L"EVE - A");
+        setMockWindow(1, 456, L"EVE - B");
+        mockWindowCount = 2;
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        QTRY_COMPARE(manager.replicaWindows().size(), 2);
+        auto* other = manager.createReplica();
+        other->selectSource({456, QStringLiteral("EVE - B")});
+        // Remove A while successful DWM calls and the cached catalog still
+        // describe its old surfaces. B must remain active.
+        setMockWindow(0, 456, L"EVE - B");
+        mockWindowCount = 1;
+        QTRY_COMPARE_WITH_TIMEOUT(manager.replicaWindows().size(), 1, 6000);
+        QCOMPARE(manager.replicaWindows().first(), other);
+        QVERIFY(other->source());
+        QCOMPARE(other->source()->hwnd, std::uintptr_t{456});
+        emit manager.findChild<LogicListPage*>()->refreshRequested();
+        QCoreApplication::processEvents();
+        QCOMPARE(manager.replicaWindows().size(), 1);
+        if (restoreWithGame) {
+            setMockWindow(1, 789, L"EVE - A");
+            mockWindowCount = 2;
+            emit manager.findChild<LogicListPage*>()->refreshRequested();
+            QTRY_COMPARE_WITH_TIMEOUT(manager.replicaWindows().size(), 3, 6000);
+            for (auto* window : manager.replicaWindows()) {
+                QVERIFY(window->source());
+                if (window != other) { QCOMPARE(window->source()->hwnd, std::uintptr_t{789}); }
+            }
+        }
+        manager.close();
         mockWindowCount = 0;
     }
 
@@ -1991,6 +2054,48 @@ private slots:
         QCOMPARE(red->text(), QStringLiteral("红色像素：--"));
     }
 
+    void collapsedStatisticsUseConfiguredColorTolerances()
+    {
+        ReplicaRow row(1);
+        const QList<PixelColorTarget> targets{
+            {QStringLiteral("红色"), 12},
+            {QStringLiteral("白色"), 24},
+            {QStringLiteral("蓝色"), 36},
+            {QStringLiteral("#123456"), 8}};
+        row.setStatisticsColors(targets);
+        row.show();
+        auto* summary = row.findChild<QLabel*>(QStringLiteral("collapsedPixelStatistics"));
+        QVERIFY(summary);
+        // Default counters are zero; configured targets have their own counts.
+        PixelStatistics statistics;
+        for (qsizetype index = 0; index < targets.size(); ++index) {
+            statistics.colors.append({targets[index], index + 1});
+        }
+        row.setColorStatistics(statistics);
+        const auto expandedText = [&row] {
+            return QStringList{
+                row.findChild<QLabel*>(QStringLiteral("redPixelPercentage"))->text(),
+                row.findChild<QLabel*>(QStringLiteral("whitePixelPercentage"))->text(),
+                row.findChild<QLabel*>(QStringLiteral("bluePixelPercentage"))->text(),
+                row.findChild<QLabel*>(QStringLiteral("customPixelCount3"))->text()
+            }.join(QStringLiteral("    "));
+        };
+        const QString expected = QStringLiteral(
+            "红色像素：1    白色像素：2    蓝色像素：3    #123456像素：4");
+        QCOMPARE(expandedText(), expected);
+        row.setCollapsed(true);
+        QCOMPARE(summary->text(), expected);
+        statistics.colors[0].count = 9;
+        row.setColorStatistics(statistics);
+        QVERIFY(summary->text().startsWith(QStringLiteral("红色像素：9")));
+        row.setCollapsed(false);
+        QCOMPARE(expandedText(), summary->text());
+        row.setCollapsed(true);
+        row.clearPixelStatistics();
+        QCOMPARE(summary->text(), QStringLiteral(
+            "红色像素：--    白色像素：--    蓝色像素：--    #123456像素：--"));
+    }
+
     void changingHiddenStatisticsColorsInvalidatesOldDisplayCache()
     {
         ReplicaRow row(1);
@@ -2036,6 +2141,68 @@ private slots:
             QVERIFY(window->isWindow());
             QVERIFY(window->isVisible());
         }
+    }
+
+    void hideCurrentReplicasRespectsFiltersAndConfirmation_data()
+    {
+        QTest::addColumn<bool>("filterSource");
+        QTest::addColumn<bool>("filterRegion");
+        QTest::addColumn<bool>("confirm");
+        QTest::newRow("cancel") << true << true << false;
+        QTest::newRow("source-and-region") << true << true << true;
+        QTest::newRow("source-only") << true << false << true;
+        QTest::newRow("region-only") << false << true << true;
+        QTest::newRow("all") << false << false << true;
+    }
+
+    void hideCurrentReplicasRespectsFiltersAndConfirmation()
+    {
+        QFETCH(bool, filterSource);
+        QFETCH(bool, filterRegion);
+        QFETCH(bool, confirm);
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        manager.show();
+        QList<ReplicaWindow*> windows;
+        for (int i = 0; i < 4; ++i) {
+            windows.append(manager.createReplica());
+        }
+        const auto rows = manager.replicaRows();
+        for (int i = 0; i < rows.size(); ++i) {
+            windows[i]->selectSource(i == 3 ? WindowInfo{456, "EVE Online - Beta"}
+                                          : WindowInfo{123, "EVE Online - Alpha"});
+            rows[i]->setRegionPresets({{"Target", QRect(0, 0, 20, 20)},
+                                      {"Other", QRect(30, 0, 20, 20)}});
+            rows[i]->setCurrentRegionPresetName(i == 2 ? "Other" : "Target");
+        }
+        auto* source = manager.findChild<QComboBox*>(QStringLiteral("replicaSourceFilter"));
+        auto* region = manager.findChild<QComboBox*>(QStringLiteral("replicaRegionFilter"));
+        auto* hide = manager.findChild<QPushButton*>(QStringLiteral("hideCurrentReplicas"));
+        auto* collapse = manager.findChild<QPushButton*>(QStringLiteral("collapseAllReplicas"));
+        QVERIFY(source && region && hide && collapse);
+        if (filterSource) {
+            const int index = source->findData(QStringLiteral("Alpha"));
+            QVERIFY(index > 0);
+            source->setCurrentIndex(index);
+        }
+        if (filterRegion) {
+            const int index = region->findData(QStringLiteral("Target"));
+            QVERIFY(index > 0);
+            region->setCurrentIndex(index);
+        }
+        collapse->click();
+        hide->click();
+        auto* confirmation = manager.findChild<QMessageBox*>();
+        QVERIFY(confirmation);
+        for (auto* window : windows) { QVERIFY(window->isVisible()); }
+        confirmation->button(confirm ? QMessageBox::Yes : QMessageBox::No)->click();
+        QCoreApplication::processEvents();
+        for (int i = 0; i < windows.size(); ++i) {
+            const bool hidden = confirm && (!filterSource || i != 3) && (!filterRegion || i != 2);
+            QCOMPARE(windows[i]->isVisible(), !hidden);
+            QCOMPARE(rows[i]->visibilityChecked(), !hidden);
+        }
+        QCOMPARE(manager.activeReplicaCount(), std::size_t{4});
     }
 
     void visibilitySwitchHidesWithoutClosingReplica()
@@ -2364,6 +2531,12 @@ private slots:
 
     void borderFlashDimmsNonTriggeredReplicas()
     {
+        const auto restoreSources = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        setMockWindow(0, 123, L"EVE Online - Alpha");
+        mockWindowCount = 1;
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const QString path = directory.path();
@@ -2841,6 +3014,13 @@ private slots:
         config.colorRules = {rule};
         LogicBindingConfig binding; binding.ruleNumber = 1; binding.sourceTitle = saved.sourceTitle;
         config.logicBindings = {binding};
+        // A legacy preset has windows but no per-preset logic state yet.
+        ReplicaConfig legacyLogicWindow;
+        legacyLogicWindow.id = QStringLiteral("legacy-logic-window");
+        legacyLogicWindow.sourceTitle = saved.sourceTitle;
+        legacyLogicWindow.capturedRegion = config.regionPresets.first().region;
+        config.presets[1].hasConfig = true;
+        config.presets[1].replicas = {saved, legacyLogicWindow};
         JsonConfigStore store(directory.path()); QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
         setMockWindow(0, 123, L"EVE - A"); mockWindowCount = 1;
@@ -2854,6 +3034,28 @@ private slots:
             QCoreApplication::processEvents();
             QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
             QVERIFY(runtime->windowsForBinding(binding.id).isEmpty());
+            // Use the real read buttons: the previous preset's disabled flag
+            // must not prevent a complete legacy preset from enabling its logic.
+            auto* completePreset = home->findChild<QPushButton*>(QStringLiteral("loadPreset2"));
+            auto* incompletePreset = home->findChild<QPushButton*>(QStringLiteral("loadPreset1"));
+            QVERIFY(completePreset); QVERIFY(incompletePreset);
+            for (int cycle = 0; cycle < 2; ++cycle) {
+                completePreset->click();
+                QCoreApplication::processEvents();
+                QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
+                QCOMPARE(runtime->windowsForBinding(binding.id).size(), 1);
+                auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+                QVERIFY(table);
+                auto* check = qobject_cast<QCheckBox*>(table->cellWidget(logicDataRow(table, 0), 0));
+                QVERIFY(check); QVERIFY(check->isChecked());
+                incompletePreset->click();
+                QCoreApplication::processEvents();
+                QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
+                QVERIFY(runtime->windowsForBinding(binding.id).isEmpty());
+                table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+                check = qobject_cast<QCheckBox*>(table->cellWidget(logicDataRow(table, 0), 0));
+                QVERIFY(check); QVERIFY(!check->isChecked());
+            }
             // Explicitly enabling a binding can still create its missing window.
             emit page->enabledChanged(binding.id, true);
             QCoreApplication::processEvents();
@@ -3639,6 +3841,72 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(manager.isVisible());
         QVERIFY(!manager.isMinimized());
+    }
+
+    void startupPresetRecoversPartialPreviewFailureWithoutLoading()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        AppConfig config;
+        config.restoreWindowsWithGame = true;
+        config.defaultPresetSlot = 1;
+        config.presets[0].hasConfig = true;
+        for (int index = 0; index < 4; ++index) {
+            ReplicaConfig replica;
+            replica.id = QStringLiteral("saved-%1").arg(index);
+            replica.sourceTitle = index < 2 ? QStringLiteral("EVE - A") : QStringLiteral("EVE - B");
+            replica.position = QPoint(100 + index * 40, 120 + index * 40);
+            replica.size = QSize(360, 240);
+            config.presets[0].replicas.append(replica);
+        }
+        JsonConfigStore store(directory.path());
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        setMockWindow(0, 777, L"EVE - A");
+        setMockWindow(1, 888, L"EVE - B");
+        mockWindowCount = 2;
+        mockRejectedSource = 888;
+        mockRecoveredSourceUpdates = 0;
+        // Restore globals even if a verification returns early.
+        const auto reset = qScopeGuard([] {
+            mockRejectedSource = 0;
+            mockWindowCount = 0;
+        });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        manager.show();
+        QCoreApplication::processEvents();
+        QCOMPARE(manager.activeReplicaCount(), std::size_t{4});
+        QCOMPARE(manager.replicaRows().size(), 4);
+        QCOMPARE(mockRecoveredSourceUpdates, 0);
+
+        mockRejectedSource = 0;
+        QTRY_VERIFY_WITH_TIMEOUT(mockRecoveredSourceUpdates > 0, 3500);
+        QCOMPARE(manager.activeReplicaCount(), std::size_t{4});
+        for (int index = 0; index < 4; ++index) {
+            auto* window = manager.replicaWindows().at(index);
+            QVERIFY(window->source().has_value());
+            QCOMPARE(window->source()->title, config.presets[0].replicas.at(index).sourceTitle);
+            QCOMPARE(window->pos(), config.presets[0].replicas.at(index).position);
+            QVERIFY(window->isVisible());
+        }
+
+        // A real account disappearance still closes its windows, then the
+        // catalog timer must restore both saved instances after it returns.
+        mockWindowCount = 1;
+        mockRejectedSource = 888;
+        QTRY_COMPARE_WITH_TIMEOUT(manager.activeReplicaCount(), std::size_t{2}, 3500);
+        mockWindowCount = 2;
+        mockRejectedSource = 0;
+        QTRY_COMPARE_WITH_TIMEOUT(manager.activeReplicaCount(), std::size_t{4}, 6500);
+        QTest::qWait(550);
+        AppConfig saved;
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        QCOMPARE(saved.replicas.size(), 4);
+        QSet<QString> ids;
+        for (const auto& replica : saved.replicas) { ids.insert(replica.id); }
+        QCOMPARE(ids.size(), 4);
+        QCOMPARE(saved.presets[0].replicas, config.presets[0].replicas);
     }
 
     void gameRestoreOptionRebindsMissingPresetWindowAtSavedGeometry()

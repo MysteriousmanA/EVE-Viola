@@ -5,7 +5,9 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QSpinBox>
+#include <QVBoxLayout>
 #include <QtTest>
 
 #include "ui/expedition_timing_page.h"
@@ -91,18 +93,12 @@ private slots:
             QStringLiteral("expeditionDeltaMinutes"));
         auto* calculate = page.findChild<QPushButton*>(
             QStringLiteral("calculateExpeditionExpiry"));
-        auto* copy = page.findChild<QPushButton*>(
-            QStringLiteral("copyExpeditionResult"));
-        auto* result = page.findChild<QLabel*>(
-            QStringLiteral("expeditionResultValue"));
 
         QVERIFY(start != nullptr);
         QVERIFY(deltaHours != nullptr);
         QVERIFY(deltaMinutes != nullptr);
         QVERIFY(calculate != nullptr);
-        QVERIFY(copy != nullptr);
-        QVERIFY(result != nullptr);
-        QVERIFY(!copy->isEnabled());
+        QVERIFY(page.findChildren<QPushButton*>(QStringLiteral("copyExpeditionResult")).isEmpty());
 
         start->setDateTime(QDateTime(QDate(2026, 12, 31), QTime(23, 30)));
         page.findChild<QSpinBox*>(QStringLiteral("expeditionDeltaDays"))->setValue(0);
@@ -110,12 +106,48 @@ private slots:
         deltaMinutes->setValue(45);
         calculate->click();
 
+        auto* copy = page.findChild<QPushButton*>(QStringLiteral("copyExpeditionResult"));
+        auto* result = page.findChild<QLabel*>(QStringLiteral("expeditionResultValue"));
+        QVERIFY(copy != nullptr);
+        QVERIFY(result != nullptr);
         const QString expected = QStringLiteral("兔子10-10 1月1日1时15分过期");
         QCOMPARE(result->text(), expected);
         QVERIFY(copy->isEnabled());
 
         copy->click();
         QCOMPARE(QApplication::clipboard()->text(), expected);
+    }
+
+    void historyKeepsTenNewestResultsWithIndependentCopyButtons()
+    {
+        ExpeditionTimingPage page;
+        auto* start = page.findChild<QDateTimeEdit*>(QStringLiteral("expeditionStartTime"));
+        auto* calculate = page.findChild<QPushButton*>(QStringLiteral("calculateExpeditionExpiry"));
+        auto* scroll = page.findChild<QScrollArea*>(QStringLiteral("expeditionHistoryScroll"));
+        QVERIFY(start != nullptr);
+        QVERIFY(calculate != nullptr);
+        QVERIFY(scroll != nullptr);
+        for (int day = 1; day <= 12; ++day) {
+            start->setDateTime(QDateTime(QDate(2026, 11, day), QTime(0, 0)));
+            calculate->click();
+            QCOMPARE(page.findChildren<QPushButton*>(QStringLiteral("copyExpeditionResult")).size(),
+                qMin(day, 10));
+        }
+
+        auto* history = scroll->widget()->layout();
+        QCOMPARE(history->count(), 10);
+        // Inspect display order and copy each retained result after all calculations.
+        for (int index = 0; index < 10; ++index) {
+            auto* row = history->itemAt(index)->widget();
+            auto* result = row->findChild<QLabel*>(QStringLiteral("expeditionResultValue"));
+            auto* copy = row->findChild<QPushButton*>(QStringLiteral("copyExpeditionResult"));
+            QVERIFY(result != nullptr);
+            QVERIFY(copy != nullptr);
+            const QString expected = QStringLiteral("兔子10-10 11月%1日23时59分过期").arg(12 - index);
+            QCOMPARE(result->text(), expected);
+            copy->click();
+            QCOMPARE(QApplication::clipboard()->text(), expected);
+        }
     }
 };
 

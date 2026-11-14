@@ -8,6 +8,7 @@
 #include <QUuid>
 #include "features/region_preset/preset_service.h"
 #include "platform/window_catalog.h"
+#include "runtime/runtime_logger.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
 
@@ -225,7 +226,18 @@ void MainWindow::restoreConfiguredReplicas()
             }
         }
         const auto plan = PresetService::planRestore(configured, available, config_.restoreWindowsWithGame);
+        RuntimeLogger::writeEvent(QStringLiteral("replica_restore_plan"), QJsonObject{
+            {QStringLiteral("configured_count"), static_cast<int>(configured.size())},
+            {QStringLiteral("source_count"), static_cast<int>(available.size())},
+            {QStringLiteral("active_count"), static_cast<int>(plan.active.size())},
+            {QStringLiteral("pending_count"), static_cast<int>(plan.dormant.size())},
+        });
         for (const auto& replicaConfig : plan.dormant) {
+            RuntimeLogger::writeEvent(QStringLiteral("replica_restore_pending"), QJsonObject{
+                {QStringLiteral("config_id"), replicaConfig.id},
+                {QStringLiteral("source_title"), replicaConfig.sourceTitle},
+                {QStringLiteral("reason"), QStringLiteral("source_missing_or_ambiguous")},
+            });
             replicaController_.appendDormant(replicaConfig);
         }
         for (const auto& replicaConfig : plan.active) {
