@@ -42,7 +42,7 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     runtimePolicy_.desktopPetMode = desktopPetModeFromKey(
         petSettings.settings.value(QStringLiteral("mode")).toString());
     quickSwitchService_ = new QuickSwitchService(gateway_, this);
-    windowCatalog_ = new WindowCatalog(gateway_, this);
+    windowCatalog_ = &gateway_.windowCatalog();
     initializeAccountSwitchController();
     initializeRegionCaptureController();
     connectWindowCatalogSignals();

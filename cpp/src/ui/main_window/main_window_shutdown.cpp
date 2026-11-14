@@ -21,6 +21,7 @@ void MainWindow::connectStatisticsShutdown()
 
 MainWindow::~MainWindow()
 {
+    windowCatalog_->setMonitoring(false);
     logicBindingRuntime_->stop();
     windowColorLogicRuntime_->stop();
     closing_ = true;

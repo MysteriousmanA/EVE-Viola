@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include <exception>
 #include <QObject>
 #include "platform/native_gateway.h"
 
@@ -12,6 +13,7 @@ public:
     explicit WindowCatalog(NativeGateway& gateway, QObject* parent = nullptr);
     WindowCatalog(Enumerate enumerate, Clock clock, QObject* parent = nullptr);
     [[nodiscard]] QList<WindowInfo> windows(bool forceRefresh = false);
+    [[nodiscard]] bool isWindowPresent(std::uintptr_t hwnd);
     void setMonitoring(bool enabled);
 signals:
     void refreshed();
@@ -21,5 +23,7 @@ private:
     Clock clock_;
     QList<WindowInfo> windows_;
     std::optional<qint64> refreshedAt_;
+    std::optional<qint64> presenceCheckedAt_;
+    std::exception_ptr presenceError_;
     QTimer* timer_{};
 };

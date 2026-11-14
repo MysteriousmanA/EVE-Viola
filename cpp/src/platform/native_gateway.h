@@ -21,6 +21,7 @@
 #include "features/replica/pixel_statistics_calculator.h"
 
 class ActivationCoordinator;
+class WindowCatalog;
 
 inline constexpr std::uint32_t kExpectedNativeApiVersion = 3;
 
@@ -112,6 +113,7 @@ public:
     explicit NativeGateway(NativeFunctions functions = NativeFunctions::linked());
     ~NativeGateway();
     [[nodiscard]] ActivationCoordinator& activationCoordinator() noexcept;
+    [[nodiscard]] WindowCatalog& windowCatalog();
 
     [[nodiscard]] QList<WindowInfo> listEveWindows() const;
     [[nodiscard]] ThumbnailHandle createThumbnail(
@@ -149,4 +151,5 @@ public:
 private:
     NativeFunctions functions_;
     std::unique_ptr<ActivationCoordinator> activation_;
+    std::unique_ptr<WindowCatalog> windowCatalog_;
 };

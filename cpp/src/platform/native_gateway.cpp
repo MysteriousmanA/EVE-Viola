@@ -10,6 +10,7 @@
 #include <QJsonObject>
 
 #include "app/activation_coordinator.h"
+#include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
 #include "runtime/performance_recorder.h"
 
@@ -266,6 +267,12 @@ QList<WindowInfo> NativeGateway::listEveWindows() const
         });
     }
     return windows;
+}
+
+WindowCatalog& NativeGateway::windowCatalog()
+{
+    if (!windowCatalog_) { windowCatalog_ = std::make_unique<WindowCatalog>(*this); }
+    return *windowCatalog_;
 }
 
 ThumbnailHandle NativeGateway::createThumbnail(

@@ -1,6 +1,5 @@
 #include "ui/main_window.h"
 
-#include "platform/window_catalog.h"
 #include "ui/desktop_pet_page.h"
 #include "ui/radial_switch_overlay.h"
 #include "ui/replica_row.h"
@@ -71,12 +70,8 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
             if (config_.restoreWindowsWithGame) {
                 replicaController_.appendDormant(replicaConfigFor(id, desired));
             }
-            // Replica monitoring enumerates directly. Discard the older catalog
-            // snapshot before closing callbacks refresh or restore logic windows.
-            try {
-                static_cast<void>(windowCatalog_->windows(true));
-            } catch (const NativeException&) {
-            }
+            // Source monitoring already refreshed the shared catalog. Reuse it
+            // when closing callbacks refresh or restore the other logic windows.
         });
     connect(
         window,

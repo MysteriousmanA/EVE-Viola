@@ -6,6 +6,7 @@
 #include <QTimer>
 
 #include "runtime/runtime_logger.h"
+#include "platform/window_catalog.h"
 
 void ReplicaWindow::initializeSourceMonitoring()
 {
@@ -25,10 +26,7 @@ void ReplicaWindow::initializeSourceMonitoring()
 bool ReplicaWindow::sourceWindowPresent(std::uintptr_t hwnd) const
 {
     try {
-        for (const auto& candidate : gateway_.listEveWindows()) {
-            if (candidate.hwnd == hwnd) { return true; }
-        }
-        return false;
+        return gateway_.windowCatalog().isWindowPresent(hwnd);
     } catch (const NativeException&) {
         // Failed enumeration is not evidence that the source has exited.
         return true;

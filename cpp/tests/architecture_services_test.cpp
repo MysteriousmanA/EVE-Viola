@@ -367,6 +367,65 @@ private slots:
         // The last successful snapshot is still valid inside its cache window.
         QCOMPARE(catalog.windows().first().title, QStringLiteral("Alpha"));
     }
+
+    void fortyReplicaChecksShareFiveAccountSnapshotAndObserveExit()
+    {
+        qint64 now = 0;
+        int calls = 0;
+        QList<WindowInfo> sources;
+        for (std::uintptr_t hwnd = 1; hwnd <= 5; ++hwnd) {
+            sources.append({hwnd, QString::number(hwnd)});
+        }
+        WindowCatalog catalog([&] { ++calls; return sources; }, [&] { return now; });
+        for (int replica = 0; replica < 40; ++replica) {
+            now = replica * 40; // Staggered timers still share one snapshot.
+            QVERIFY(catalog.isWindowPresent(1 + replica % 5));
+        }
+        QCOMPARE(calls, 1);
+        sources.removeFirst();
+        now = 2000;
+        for (int replica = 0; replica < 40; ++replica) {
+            const std::uintptr_t hwnd = 1 + replica % 5;
+            QCOMPARE(catalog.isWindowPresent(hwnd), hwnd != 1);
+        }
+        QCOMPARE(calls, 2);
+        sources.append({6, QStringLiteral("New account")});
+        static_cast<void>(catalog.windows(true));
+        QVERIFY(catalog.isWindowPresent(6));
+        QCOMPARE(calls, 3); // Manual refresh takes effect immediately.
+    }
+
+    void presenceChecksShareFailuresAndRecoverWithoutUsingStaleAbsence()
+    {
+        qint64 now = 0;
+        int calls = 0;
+        bool fail = true;
+        WindowCatalog catalog([&]() -> QList<WindowInfo> {
+            ++calls;
+            if (fail) { throw std::runtime_error("enumeration failed"); }
+            return {};
+        }, [&] { return now; });
+        for (int replica = 0; replica < 40; ++replica) {
+            QVERIFY_EXCEPTION_THROWN(catalog.isWindowPresent(1), std::runtime_error);
+        }
+        QCOMPARE(calls, 1);
+        fail = false;
+        now = 2000;
+        QVERIFY(!catalog.isWindowPresent(1));
+        QCOMPARE(calls, 2);
+        fail = true;
+        QVERIFY_EXCEPTION_THROWN(static_cast<void>(catalog.windows(true)), std::runtime_error);
+        // A failed UI refresh must not turn a previous empty result into proof
+        // that a newly bound source has exited.
+        for (int replica = 0; replica < 40; ++replica) {
+            QVERIFY_EXCEPTION_THROWN(catalog.isWindowPresent(1), std::runtime_error);
+        }
+        QCOMPARE(calls, 3);
+        fail = false;
+        static_cast<void>(catalog.windows(true));
+        QVERIFY(!catalog.isWindowPresent(1));
+        QCOMPARE(calls, 4);
+    }
 };
 QTEST_GUILESS_MAIN(ArchitectureServicesTest)
 #include "architecture_services_test.moc"

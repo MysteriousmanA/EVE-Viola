@@ -17,6 +17,7 @@
 #endif
 
 #include "ui/replica_window.h"
+#include "platform/window_catalog.h"
 
 namespace {
 
@@ -24,6 +25,7 @@ struct WindowFakeState {
     EveWindowInfo record{};
     std::uint32_t count{0};
     std::int32_t enumerateStatus{0};
+    int enumerateCount{0};
     int freeCount{0};
     std::uintptr_t handle{909};
     int createCount{0};
@@ -62,6 +64,7 @@ WindowFakeState* fake = nullptr;
 std::uint32_t version() { return 3; }
 std::int32_t enumerate(EveWindowInfo** items, std::uint32_t* count)
 {
+    ++fake->enumerateCount;
     if (fake->enumerateStatus != 0) { return fake->enumerateStatus; }
     *items = fake->count == 0 ? nullptr : &fake->record;
     *count = fake->count;
@@ -183,6 +186,32 @@ class ReplicaWindowTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void fortyReplicasSharePresenceEnumerationAndKeepSourcesOnFailure()
+    {
+        std::vector<std::unique_ptr<ReplicaWindow>> windows;
+        for (int id = 1; id <= 40; ++id) {
+            auto window = std::make_unique<ReplicaWindow>(id, *gateway_,
+                *statisticsCoordinator_, *audioFeedbackManager_);
+            window->setStatisticsInterval(0);
+            window->selectSource({123, QStringLiteral("EVE - Alpha")});
+            windows.push_back(std::move(window));
+        }
+        const int before = state_.enumerateCount;
+        for (const auto& window : windows) { QVERIFY(window->sourceWindowPresent(123)); }
+        QCOMPARE(state_.enumerateCount, before + 1);
+        state_.enumerateStatus = -3;
+        QVERIFY_EXCEPTION_THROWN(static_cast<void>(gateway_->windowCatalog().windows(true)), NativeException);
+        const int failed = state_.enumerateCount;
+        for (const auto& window : windows) { QVERIFY(window->sourceWindowPresent(123)); }
+        QCOMPARE(state_.enumerateCount, failed);
+        state_.enumerateStatus = 0;
+        state_.count = 0;
+        static_cast<void>(gateway_->windowCatalog().windows(true));
+        const int refreshed = state_.enumerateCount;
+        for (const auto& window : windows) { QVERIFY(!window->sourceWindowPresent(123)); }
+        QCOMPARE(state_.enumerateCount, refreshed);
+    }
+
     void petModesPauseRuleActionsButFishStillRequestsNotifications()
     {
         ColorRule rule;
