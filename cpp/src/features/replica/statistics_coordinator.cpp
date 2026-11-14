@@ -199,6 +199,8 @@ void StatisticsCoordinator::stop()
     }
     registrations_.clear();
     scheduleOriginMs_.reset();
+    sourcePhasesMs_.clear();
+    phasesCommitted_ = false;
     frameRequests_.clear();
 }
 
@@ -253,19 +255,32 @@ void StatisticsCoordinator::rephaseRegistrations()
 {
     if (registrations_.isEmpty()) {
         scheduleOriginMs_.reset();
+        sourcePhasesMs_.clear();
+        phasesCommitted_ = false;
         return;
     }
 
     baseIntervalMs_ = std::numeric_limits<int>::max();
+    QSet<std::uintptr_t> sources;
     for (const auto& registration : std::as_const(registrations_)) {
         baseIntervalMs_ = std::min(baseIntervalMs_, registration.intervalMs);
+        sources.insert(registration.hwnd);
     }
 
     const qint64 nowMs = clock_();
     if (!scheduleOriginMs_) { scheduleOriginMs_ = nowMs; }
+    auto orderedSources = sources.values();
+    std::sort(orderedSources.begin(), orderedSources.end());
+    // Count distinct source windows, not regions. Recompute equal spacing when
+    // sources or the base interval change; no account count or offset is fixed.
+    sourcePhasesMs_.clear();
+    for (qsizetype index = 0; index < orderedSources.size(); ++index) {
+        sourcePhasesMs_.insert(orderedSources[index],
+            static_cast<qint64>(baseIntervalMs_) * index / orderedSources.size());
+    }
     for (auto iterator = registrations_.begin(); iterator != registrations_.end(); ++iterator) {
-        iterator->nextDueMs = alignedDue(iterator->intervalMs,
-            std::max(nowMs, iterator->nextDueMs));
+        iterator->nextDueMs = alignedDue(iterator->hwnd, iterator->intervalMs,
+            phasesCommitted_ ? std::max(nowMs, iterator->nextDueMs) : nowMs);
     }
 }
 
@@ -276,11 +291,13 @@ qint64 StatisticsCoordinator::alignedPeriod(int intervalMs) const
         * baseIntervalMs_;
 }
 
-qint64 StatisticsCoordinator::alignedDue(int intervalMs, qint64 earliestMs) const
+qint64 StatisticsCoordinator::alignedDue(
+    std::uintptr_t hwnd, int intervalMs, qint64 earliestMs) const
 {
     const qint64 period = alignedPeriod(intervalMs);
-    const qint64 elapsed = std::max<qint64>(0, earliestMs - *scheduleOriginMs_);
-    return *scheduleOriginMs_ + ((elapsed + period - 1) / period) * period;
+    const qint64 origin = *scheduleOriginMs_ + sourcePhasesMs_.value(hwnd);
+    const qint64 elapsed = std::max<qint64>(0, earliestMs - origin);
+    return origin + ((elapsed + period - 1) / period) * period;
 }
 
 void StatisticsCoordinator::processDue()
@@ -320,6 +337,7 @@ void StatisticsCoordinator::processDue()
         if (!selectedSource.has_value()) {
             break;
         }
+        phasesCommitted_ = true;
         if (PerformanceRecorder::enabled()) {
             PerformanceRecorder::record("scheduler.lateness", std::max<qint64>(0, nowMs - selectedDue) * 1000000,
                                         *selectedSource);
@@ -356,8 +374,8 @@ void StatisticsCoordinator::dispatchBatch(
             continue;
         }
         iterator->inFlight = true;
-        // Keep the common phase after late dispatch; missed beats are not replayed.
-        iterator->nextDueMs = alignedDue(iterator->intervalMs, nowMs + 1);
+        // Keep this source's phase after late dispatch; missed beats are not replayed.
+        iterator->nextDueMs = alignedDue(hwnd, iterator->intervalMs, nowMs + 1);
         snapshots.append(Snapshot{id, hwnd, iterator->region, iterator->version, nowMs});
         regions.append(iterator->region);
         if (plannedCapture_) {

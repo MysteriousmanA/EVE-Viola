@@ -410,12 +410,19 @@ private slots:
             found = true;
             windowModal = dialog->windowModality() == Qt::WindowModal;
 #ifdef Q_OS_WIN
-            ownerBlocked = !IsWindowEnabled(reinterpret_cast<HWND>(manager.winId()));
-            replicaEnabled = IsWindowEnabled(reinterpret_cast<HWND>(replica->winId()));
-#else
-            ownerBlocked = windowModal;
-            replicaEnabled = replica->isEnabled();
+            // Offscreen WIds are platform-plugin identifiers, not Win32 HWNDs.
+            if (QGuiApplication::platformName() == QStringLiteral("windows")) {
+                const auto owner = reinterpret_cast<HWND>(manager.winId());
+                const auto independent = reinterpret_cast<HWND>(replica->winId());
+                ownerBlocked = IsWindow(owner) && !IsWindowEnabled(owner);
+                replicaEnabled = IsWindow(independent) && IsWindowEnabled(independent);
+            } else
 #endif
+            {
+                ownerBlocked = windowModal
+                    && dialog->windowHandle()->transientParent() == manager.windowHandle();
+                replicaEnabled = replica->isEnabled();
+            }
             // The QWindow overload follows Qt's window-system input routing.
             QTest::mouseClick(replica->windowHandle(), Qt::LeftButton,
                 Qt::NoModifier, replica->rect().center());

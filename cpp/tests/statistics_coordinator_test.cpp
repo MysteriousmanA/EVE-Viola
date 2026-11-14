@@ -99,9 +99,11 @@ private slots:
             }
         }
         QCOMPARE(deliveries[1], QList<qint64>({137, 1637, 3137, 4637, 6137, 7637, 9137, 10637, 12137}));
-        QCOMPARE(deliveries[2], QList<qint64>({137, 3137, 6137, 9137, 12137}));
-        QCOMPARE(deliveries[3], QList<qint64>({137, 6137, 12137}));
-        QCOMPARE(coordinator.diagnostics().maximumActiveBatches, sameSource ? 1 : 2);
+        QCOMPARE(deliveries[2], sameSource ? QList<qint64>({137, 3137, 6137, 9137, 12137})
+            : QList<qint64>({637, 3637, 6637, 9637}));
+        QCOMPARE(deliveries[3], sameSource ? QList<qint64>({137, 6137, 12137})
+            : QList<qint64>({1137, 7137}));
+        QCOMPARE(coordinator.diagnostics().maximumActiveBatches, 1);
     }
 
     void lateRegistrationAndEditsKeepTheCommonPhase()
@@ -152,6 +154,93 @@ private slots:
         coordinator.processDue();
         executor.runFirst();
         QCOMPARE(captures, QList<qint64>({0, 3200, 6000}));
+    }
+
+    void adaptsSpacingToSourceCountAndMergesRegions_data()
+    {
+        QTest::addColumn<int>("sourceCount");
+        for (int count : {1, 2, 3, 5, 7}) {
+            QTest::newRow(qPrintable(QString::number(count))) << count;
+        }
+    }
+
+    void adaptsSpacingToSourceCountAndMergesRegions()
+    {
+        QFETCH(int, sourceCount);
+        qint64 nowMs = 0;
+        ManualExecutor executor;
+        QHash<std::uintptr_t, QList<qint64>> captures;
+        QList<int> batchSizes;
+        StatisticsCoordinator coordinator([&] { return nowMs; },
+            [&](std::uintptr_t hwnd, const QList<std::optional<QRect>>& regions) {
+                captures[hwnd].append(nowMs);
+                batchSizes.append(static_cast<int>(regions.size()));
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](std::function<void()> task) { executor.submit(std::move(task)); });
+        // Deliberately register out of source order; phases must be deterministic.
+        for (int source = sourceCount; source >= 1; --source) {
+            coordinator.upsert(source * 2, source, QRect(0, 0, 1, 1), 3000);
+            coordinator.upsert(source * 2 + 1, source, QRect(1, 0, 1, 1), 3000);
+        }
+        for (; nowMs < 9000; ++nowMs) {
+            coordinator.processDue();
+            while (executor.pendingCount()) { executor.runFirst(); }
+        }
+        for (int source = 1; source <= sourceCount; ++source) {
+            const qint64 phase = qint64{source - 1} * 3000 / sourceCount;
+            QCOMPARE(captures[source], QList<qint64>({phase, phase + 3000, phase + 6000}));
+        }
+        QCOMPARE(batchSizes, QList<int>(sourceCount * 3, 2));
+        QCOMPARE(coordinator.diagnostics().maximumActiveBatches, 1);
+    }
+
+    void sourceCountChangesRedistributePhasesWithoutEarlyResampling()
+    {
+        qint64 nowMs = 0;
+        ManualExecutor executor;
+        QHash<std::uintptr_t, QList<qint64>> captures;
+        StatisticsCoordinator coordinator([&] { return nowMs; },
+            [&](std::uintptr_t hwnd, const QList<std::optional<QRect>>& regions) {
+                captures[hwnd].append(nowMs);
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](std::function<void()> task) { executor.submit(std::move(task)); });
+        coordinator.upsert(1, 11, std::nullopt, 3000);
+        coordinator.upsert(2, 22, std::nullopt, 3000);
+        coordinator.processDue();
+        executor.runFirst();
+        nowMs = 100;
+        coordinator.upsert(3, 33, std::nullopt, 3000); // Three sources: 0 / 1000 / 2000.
+        for (; nowMs <= 2100; nowMs += 100) {
+            coordinator.processDue();
+            while (executor.pendingCount()) { executor.runFirst(); }
+        }
+        QCOMPARE(captures[11], QList<qint64>({0}));
+        QVERIFY(captures[22].isEmpty()); // Moving phase must not advance its old deadline.
+        QCOMPARE(captures[33], QList<qint64>({2000}));
+        coordinator.remove(3); // Two sources: 0 / 1500 again.
+        nowMs = 3000;
+        coordinator.upsert(1, 11, QRect(0, 0, 1, 1), 3000);
+        coordinator.processDue();
+        executor.runFirst();
+        nowMs = 4499;
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 0);
+        nowMs = 4700; // Late dispatch must return to the new 1500 ms phase.
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        nowMs = 6000;
+        coordinator.processDue();
+        executor.runFirst();
+        nowMs = 7499;
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 0);
+        nowMs = 7500;
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        QCOMPARE(captures[11], QList<qint64>({0, 3000, 6000}));
+        QCOMPARE(captures[22], QList<qint64>({4700, 7500}));
     }
 
     void preservesPerReplicaTargetsInPlannedBatches()
@@ -335,7 +424,7 @@ private slots:
         QCOMPARE(ready.count(), 0);
         QCOMPARE(idle.count(), 1);
     }
-    void alignsThirtyOneAndAHalfSecondRegistrationsToTheSameBeat()
+    void spreadsThirtySourcesAcrossOneAndAHalfSeconds()
     {
         qint64 nowMs = 0;
         ManualExecutor executor;
@@ -362,7 +451,9 @@ private slots:
         }
 
         QCOMPARE(captureTimes.size(), 30);
-        QCOMPARE(captureTimes, QList<qint64>(30, 0));
+        for (int index = 0; index < 30; ++index) {
+            QCOMPARE(captureTimes[index], qint64{index * 50});
+        }
     }
 
     void mergesSameSourceRegionsIntoOneCapture()
@@ -443,7 +534,7 @@ private slots:
             coordinator.processDue();
             while (executor.pendingCount() > 0) { executor.runFirst(); }
         }
-        QCOMPARE(mixedSourceCaptures, QList<qint64>({0, 1500, 3000, 4500}));
+        QCOMPARE(mixedSourceCaptures, QList<qint64>({750, 2250, 3750, 5250}));
         QCOMPARE(batchSizes.first(), 2);
         QCOMPARE(batchSizes.last(), 1);
         QCOMPARE(coordinator.diagnostics().mergedCaptures, quint64{2});
