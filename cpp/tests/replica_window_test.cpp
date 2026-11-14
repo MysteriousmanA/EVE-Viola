@@ -403,7 +403,7 @@ private slots:
         QCOMPARE(closedCount, 1);
     }
 
-    void inactiveThumbnailRecoversWhenPropertyUpdatesKeepAnOldFrame()
+    void safetyRenewalRecoversWhenPropertyUpdatesKeepAnOldFrame()
     {
         ReplicaWindow window(7, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
@@ -424,6 +424,11 @@ private slots:
         QVERIFY(!window.isActiveWindow());
 
         QCOMPARE(window.sourceCheckTimer_->interval(), 2000);
+        window.renewThumbnail();
+        QCOMPARE(window.thumbnail_->nativeHandle(), originalHandle);
+        QCOMPARE(state_.displayedRevision, 1);
+        QCOMPARE(window.thumbnailSafetyDeadline_.remainingTime() > 50000, true);
+        window.thumbnailSafetyDeadline_.setRemainingTime(0);
         window.sourceCheckTimer_->setInterval(30);
         QTRY_COMPARE_WITH_TIMEOUT(state_.displayedRevision, 2, 500);
         QVERIFY(window.thumbnail_->nativeHandle() != originalHandle);
@@ -465,8 +470,59 @@ private slots:
         QCOMPARE(state_.createCount, createsBefore);
         window.showNormal();
         window.renewThumbnail();
-        QVERIFY(state_.createCount > createsBefore);
+        QCOMPARE(state_.createCount, createsBefore);
         QCOMPARE(state_.lastVisible, 1);
+    }
+
+    void healthyThumbnailIsReusedAcrossRefreshResizeAndShow()
+    {
+        ReplicaWindow window(7, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        window.setStatisticsInterval(0);
+        window.show();
+        window.selectSource({123, QStringLiteral("EVE - Alpha")});
+        const auto originalHandle = window.thumbnail_->nativeHandle();
+        const int creates = state_.createCount;
+        const int destroys = state_.destroyCount;
+        for (int cycle = 0; cycle < 40; ++cycle) {
+            state_.sourceRevision++;
+            window.renewThumbnail();
+            QCOMPARE(state_.displayedRevision, state_.sourceRevision);
+        }
+        state_.width = 1600;
+        state_.height = 900;
+        window.renewThumbnail();
+        QCOMPARE(window.sourceSize_, QSize(1600, 900));
+        window.resize(400, 225);
+        window.hide();
+        window.show();
+        window.renewThumbnail();
+        QCOMPARE(window.thumbnail_->nativeHandle(), originalHandle);
+        QCOMPARE(state_.createCount, creates);
+        QCOMPARE(state_.destroyCount, destroys);
+        QCOMPARE(state_.captureCount, 0);
+        QCOMPARE(state_.activateCount, 0);
+    }
+
+    void brokenThumbnailRecoversAndFailedRebuildsAreRateLimited()
+    {
+        ReplicaWindow window(7, *gateway_, *statisticsCoordinator_, *audioFeedbackManager_);
+        window.setStatisticsInterval(0);
+        window.show();
+        window.selectSource({123, QStringLiteral("EVE - Alpha")});
+        const auto originalHandle = window.thumbnail_->nativeHandle();
+        state_.rejectedThumbnail = originalHandle;
+        state_.createStatus = -3;
+        window.renewThumbnail();
+        const int attempts = state_.createCount;
+        for (int cycle = 0; cycle < 40; ++cycle) { window.renewThumbnail(); }
+        QCOMPARE(state_.createCount, attempts);
+        QCOMPARE(window.thumbnail_->nativeHandle(), originalHandle);
+        state_.createStatus = 0;
+        window.thumbnailRetryDeadline_.setRemainingTime(0);
+        window.renewThumbnail();
+        QVERIFY(window.thumbnail_->nativeHandle() != originalHandle);
+        QVERIFY(!window.thumbnailRecoveryPending_);
+        QCOMPARE(state_.lastDestroyedThumbnail, originalHandle);
     }
 
     void minimizedSourceResumesWithoutClickOrActivation()
@@ -512,6 +568,7 @@ private slots:
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
         const auto originalHandle = window.thumbnail_->nativeHandle();
         QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
+        window.thumbnailRecoveryPending_ = true;
         if (failureStage == 0) { state_.createStatus = -3; }
         if (failureStage == 1) { state_.sourceStatus = -7; }
         if (failureStage == 2) { state_.rejectedThumbnail = originalHandle + 1; }
@@ -530,6 +587,7 @@ private slots:
         state_.sourceStatus = 0;
         state_.rejectedThumbnail = 0;
         state_.resumeStatus = 0;
+        window.thumbnailRetryDeadline_.setRemainingTime(0);
         window.renewThumbnail();
         QVERIFY(window.thumbnail_->nativeHandle() != originalHandle);
         QCOMPARE(state_.lastDestroyedThumbnail, originalHandle);
@@ -1027,7 +1085,7 @@ private slots:
         QTest::keyClick(&window, Qt::Key_Escape);
         QCOMPARE(state_.lastVisible, 1);
         window.renewThumbnail();
-        QCOMPARE(state_.createCount, createsWhileFrozen + 1);
+        QCOMPARE(state_.createCount, createsWhileFrozen);
     }
 
     void captureRegionWithoutSelectionEnterDoesNothing()

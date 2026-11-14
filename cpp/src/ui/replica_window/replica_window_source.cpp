@@ -62,9 +62,25 @@ void ReplicaWindow::renewThumbnail()
     }
     try {
         gateway_.resumeThumbnailSource(source_->hwnd);
-        // Property updates can succeed while a thumbnail keeps showing an old
-        // surface. Periodically renew the live relationship independently of
-        // input focus; DWM has no frame-progress callback for this API.
+        try {
+            const QSize size = thumbnail_->sourceSize();
+            if (!size.isValid() || size.isEmpty()) {
+                throw NativeException(QStringLiteral("读取源窗口尺寸"), -4);
+            }
+            if (sourceSize_ != size) {
+                sourceSize_ = size;
+                applyContentAspectRatio();
+            }
+            updateThumbnail();
+        } catch (const NativeException&) {
+            thumbnailRecoveryPending_ = true;
+        }
+        if (!source_ || sourceClosing_ || closedNotified_) { return; }
+        // DWM normally updates the existing relationship itself. Retain only a
+        // slow safety renewal for silent stale surfaces (no progress API exists).
+        if ((!thumbnailRecoveryPending_ && !thumbnailSafetyDeadline_.hasExpired())
+            || !thumbnailRetryDeadline_.hasExpired()) { return; }
+        thumbnailRetryDeadline_.setRemainingTime(kSourceCheckIntervalMs);
         auto replacement = gateway_.createThumbnail(
             static_cast<std::uintptr_t>(winId()), source_->hwnd);
         const QSize size = replacement.sourceSize();
@@ -76,6 +92,8 @@ void ReplicaWindow::renewThumbnail()
         // so a failed renewal keeps the existing picture and source settings.
         replacement.update(source, thumbnailDestinationRect(), 255, true);
         thumbnail_ = std::move(replacement);
+        thumbnailRecoveryPending_ = false;
+        thumbnailSafetyDeadline_.setRemainingTime(kThumbnailSafetyRenewalMs);
         if (sourceSize_ != size) {
             sourceSize_ = size;
             applyContentAspectRatio();
@@ -133,6 +151,9 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
     emit pixelStatisticsUnavailable();
     thumbnail_.reset();
     source_.reset();
+    thumbnailRecoveryPending_ = false;
+    thumbnailRetryDeadline_.setRemainingTime(0);
+    thumbnailSafetyDeadline_.setRemainingTime(kThumbnailSafetyRenewalMs);
     selectedRegion_.reset();
     const auto previousRegion = preserveRegion
         ? capturedRegion_
@@ -203,6 +224,7 @@ void ReplicaWindow::updateThumbnail()
         const bool visible = !capturingRegion_;
         thumbnail_->update(source, destination, 255, visible);
     } catch (const NativeException& error) {
+        thumbnailRecoveryPending_ = true;
         if (popupRevealed_ && source_ && sourceWindowPresent(source_->hwnd)) {
             return;
         }

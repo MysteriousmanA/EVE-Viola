@@ -4,6 +4,7 @@
 #include <optional>
 
 #include <QColor>
+#include <QDeadlineTimer>
 #include <QImage>
 #include <QPoint>
 #include <QPointer>
@@ -169,6 +170,7 @@ private:
     static constexpr int kMiddlePressLongMs = 1000;
     static constexpr int kFlashIntervalMs = 350;
     static constexpr int kSourceCheckIntervalMs = 2000;
+    static constexpr int kThumbnailSafetyRenewalMs = 60000;
 
     void initializeStatistics();
     void initializeRegionCapture();
@@ -221,6 +223,9 @@ private:
     bool middleLongPressHandled_{false};
     bool closedNotified_{false};
     bool sourceClosing_{false};
+    bool thumbnailRecoveryPending_{false};
+    QDeadlineTimer thumbnailRetryDeadline_{0};
+    QDeadlineTimer thumbnailSafetyDeadline_{kThumbnailSafetyRenewalMs};
 
     bool capturingRegion_{false};
     bool frameCapturePending_{false};
