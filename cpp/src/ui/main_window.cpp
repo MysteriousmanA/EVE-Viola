@@ -71,4 +71,5 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     if (!loaded) {
         showConfigurationLoadWarning(loadError);
     }
+    restoreWindowPlacement();
 }

@@ -32,6 +32,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QScopeGuard>
+#include <QScreen>
 #include <QSet>
 #include <QTabBar>
 #include <QTabWidget>
@@ -194,6 +195,73 @@ class MainWindowTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void mainWindowPlacementIsSavedBeforeClose()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        QRect previousFrame;
+        {
+            MainWindow manager(gateway, directory.path());
+            manager.show();
+            manager.resize(720, 480);
+            manager.move(manager.screen()->availableGeometry().topLeft() + QPoint(30, 50));
+            previousFrame = manager.frameGeometry();
+
+            QFile file(directory.filePath(QStringLiteral("mainWindow.json")));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const auto saved = QJsonDocument::fromJson(file.readAll()).object();
+            QCOMPARE(saved.value(QStringLiteral("frame")).toArray(),
+                     (QJsonArray{previousFrame.x(), previousFrame.y(),
+                                 previousFrame.width(), previousFrame.height()}));
+            file.close();
+            manager.showMinimized();
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(QJsonDocument::fromJson(file.readAll()).object(), saved);
+        }
+
+        MainWindow restored(gateway, directory.path());
+        restored.show();
+        QCOMPARE(restored.frameGeometry(), previousFrame);
+        QVERIFY(!restored.isMinimized());
+    }
+
+    void mainWindowPlacementFitsCurrentWorkArea_data()
+    {
+        QTest::addColumn<bool>("screenRemoved");
+        QTest::newRow("changed-resolution") << false;
+        QTest::newRow("disconnected-monitor") << true;
+    }
+
+    void mainWindowPlacementFitsCurrentWorkArea()
+    {
+        QFETCH(bool, screenRemoved);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto* target = QGuiApplication::primaryScreen();
+        const QRect available = target->availableGeometry();
+        const QSize previousSize = available.size() * 2;
+        const QJsonObject saved{
+            {QStringLiteral("frame"), QJsonArray{-1745, 440, previousSize.width() + 16, previousSize.height() + 40}},
+            {QStringLiteral("clientWidth"), previousSize.width()},
+            {QStringLiteral("clientHeight"), previousSize.height()},
+            {QStringLiteral("workArea"), QJsonArray{-2800, -100, 2800, 1700}},
+            {QStringLiteral("screenName"), screenRemoved ? QStringLiteral("Disconnected") : target->name()},
+            {QStringLiteral("screenSerial"), screenRemoved ? QStringLiteral("Disconnected") : target->serialNumber()},
+        };
+        QFile file(directory.filePath(QStringLiteral("mainWindow.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QJsonDocument(saved).toJson()) > 0);
+        file.close();
+
+        NativeGateway gateway(functions());
+        MainWindow restored(gateway, directory.path());
+        restored.show();
+        QCOMPARE(restored.screen(), target);
+        QVERIFY(available.contains(restored.frameGeometry()));
+        QCOMPARE(restored.frameGeometry().topLeft(), available.topLeft());
+    }
+
     void desktopPetAccountSwitchStopsAllAccountRulesWithoutPersisting()
     {
         QTemporaryDir directory;

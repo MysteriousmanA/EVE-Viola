@@ -36,6 +36,7 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    saveWindowPlacement();
     regionCaptureController_->finishScreenRegionCapture({}, false);
     if (config_.keepInTray && trayIcon_ != nullptr && trayIcon_->isVisible()
         && !quitRequested_) {

@@ -2,8 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QMainWindow>
 #include <QPointer>
@@ -28,6 +30,7 @@ class QFrame;
 class QCloseEvent;
 class QVBoxLayout;
 class QScrollArea;
+class QScreen;
 class QWidget;
 class QTimer;
 class QRadioButton;
@@ -77,6 +80,7 @@ public slots:
     void showAndActivate();
 
 protected:
+    bool event(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -88,6 +92,9 @@ private:
     void connectStatisticsShutdown();
     void connectQuickSwitchSignals();
     void buildWindowLayout();
+    void restoreWindowPlacement();
+    void trackPlacementScreen(QScreen* screen);
+    void saveWindowPlacement();
     void initializePersistenceTimer();
     void initializeReplicaOverlapOrder();
     void startQuickSwitch();
@@ -169,6 +176,7 @@ private:
     ReplicaController replicaController_;
     RuntimePolicy runtimePolicy_;
     JsonConfigStore configStore_;
+    QJsonObject savedWindowPlacement_;
     AppConfig config_;
     QHash<ReplicaId, ReplicaWindow*> windows_;
     QHash<ReplicaId, ReplicaRow*> rows_;

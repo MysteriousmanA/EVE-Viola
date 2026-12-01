@@ -348,6 +348,7 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/main_window/main_window_desktop_pet.cpp
     src/ui/main_window/main_window_quick_switch.cpp
     src/ui/main_window/main_window_configuration.cpp
+    src/ui/main_window/main_window_placement.cpp
     src/ui/main_window/main_window_replica_lifecycle.cpp
     src/ui/main_window/main_window_replica_restore.cpp
     src/ui/main_window/main_window_replica_sync.cpp
