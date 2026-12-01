@@ -39,6 +39,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWheelEvent>
 
 #include "config/app_config.h"
 #include "ui/audio_feedback_manager.h"
@@ -3130,6 +3131,56 @@ private slots:
             QCOMPARE(restoredInterval->currentData().toInt(), 1500);
             QCOMPARE(window->pos(), QPoint(300, 200));
             QCOMPARE(window->size(), QSize(720, 480));
+        }
+    }
+
+    void sizeLockOnlyProtectsExistingReplicas()
+    {
+        const auto zoomsOnWheel = [](ReplicaWindow* window) {
+            const QSize original = window->size();
+            const QPoint center = window->rect().center();
+            QWheelEvent wheel(center, window->mapToGlobal(center), QPoint(), QPoint(0, 120),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(window, &wheel);
+            return window->size() != original;
+        };
+        const QString path = freshConfigPath();
+        NativeGateway gateway(functions());
+        {
+            MainWindow manager(gateway, path);
+            auto* existing = manager.createReplica();
+            auto* lock = manager.findChild<QCheckBox*>(QStringLiteral("lockReplicaSize"));
+            QVERIFY(lock != nullptr);
+            QCOMPARE(lock->text(), QStringLiteral("锁定已有小窗尺寸"));
+            lock->setChecked(true);
+            QVERIFY(!zoomsOnWheel(existing));
+
+            auto* created = manager.createReplica();
+            auto* copied = manager.duplicateReplica(existing->replicaId());
+            QVERIFY(copied != nullptr);
+            QVERIFY(zoomsOnWheel(created));
+            QVERIFY(zoomsOnWheel(copied));
+            QVERIFY(!zoomsOnWheel(existing));
+            manager.close();
+            QCoreApplication::processEvents();
+        }
+        {
+            MainWindow manager(gateway, path);
+            auto* lock = manager.findChild<QCheckBox*>(QStringLiteral("lockReplicaSize"));
+            QVERIFY(lock != nullptr);
+            QVERIFY(lock->isChecked());
+            const auto windows = manager.replicaWindows();
+            QCOMPARE(windows.size(), 3);
+            QVERIFY(!zoomsOnWheel(windows[0]));
+            QVERIFY(zoomsOnWheel(windows[1]));
+            QVERIFY(zoomsOnWheel(windows[2]));
+
+            lock->setChecked(false);
+            QVERIFY(zoomsOnWheel(windows[0]));
+            lock->setChecked(true);
+            for (auto* window : windows) {
+                QVERIFY(!zoomsOnWheel(window));
+            }
         }
     }
 

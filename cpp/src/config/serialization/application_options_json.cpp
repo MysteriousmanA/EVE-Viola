@@ -1,4 +1,7 @@
 #include "config/serialization/application_options_json.h"
+
+#include <QJsonArray>
+
 #include "config/config_validation.h"
 namespace ConfigSerialization
 {
@@ -11,6 +14,15 @@ void parseApplicationOptions(const QJsonObject& object, AppConfig& config)
     config.keepInTray = object.value(QStringLiteral("keepInTray")).toBool(false);
     config.raiseReplicaOnClick = object.value(QStringLiteral("raiseReplicaOnClick")).toBool(true);
     config.lockReplicaSize = object.value(QStringLiteral("lockReplicaSize")).toBool(false);
+    config.lockedReplicaSizeIds.clear();
+    if (config.lockReplicaSize) {
+        for (const auto& value : object.value(QStringLiteral("lockedReplicaSizeIds")).toArray()) {
+            const auto id = value.toString();
+            if (!id.isEmpty()) {
+                config.lockedReplicaSizeIds.insert(id);
+            }
+        }
+    }
     config.activateSourceOnColorLogicTrigger =
         object.value(QStringLiteral("activateSourceOnColorLogicTrigger")).toBool(true);
     config.automaticActivationCooldownMs =
@@ -30,12 +42,15 @@ void parseApplicationOptions(const QJsonObject& object, AppConfig& config)
 }
 QJsonObject applicationOptionsToJson(const AppConfig& config)
 {
+    QStringList lockedIds = config.lockedReplicaSizeIds.values();
+    lockedIds.sort();
     return {
         {QStringLiteral("defaultPresetSlot"), config.defaultPresetSlot},
         {QStringLiteral("restoreWindowsWithGame"), config.restoreWindowsWithGame},
         {QStringLiteral("keepInTray"), config.keepInTray},
         {QStringLiteral("raiseReplicaOnClick"), config.raiseReplicaOnClick},
         {QStringLiteral("lockReplicaSize"), config.lockReplicaSize},
+        {QStringLiteral("lockedReplicaSizeIds"), QJsonArray::fromStringList(lockedIds)},
         {QStringLiteral("activateSourceOnColorLogicTrigger"),
          config.activateSourceOnColorLogicTrigger},
         {QStringLiteral("automaticActivationCooldownMs"),

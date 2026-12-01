@@ -65,6 +65,8 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     const bool hasReplicasSection = root.contains(QStringLiteral("replicas"));
     loaded.replicas = parseReplicas(root.value(QStringLiteral("replicas")).toArray());
     parseApplicationOptions(root, loaded);
+    const bool migrateSizeLock = loaded.lockReplicaSize
+        && !root.contains(QStringLiteral("lockedReplicaSizeIds"));
     parseQuickSwitchConfig(root, loaded);
     std::array<QJsonObject, kPresetCount> presetRoots;
     for (int index = 0; index < kPresetCount; ++index) {
@@ -110,6 +112,17 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
                 loaded.defaultPresetSlot = index + 1;
                 loaded.replicas = loaded.presets[index].replicas;
                 break;
+            }
+        }
+    }
+    if (migrateSizeLock) {
+        // The old option protected every saved replica, including those in presets.
+        for (const auto& replica : loaded.replicas) {
+            loaded.lockedReplicaSizeIds.insert(replica.id);
+        }
+        for (const auto& preset : loaded.presets) {
+            for (const auto& replica : preset.replicas) {
+                loaded.lockedReplicaSizeIds.insert(replica.id);
             }
         }
     }

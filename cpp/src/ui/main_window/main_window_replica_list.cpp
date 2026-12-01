@@ -16,6 +16,12 @@ QWidget* MainWindow::buildReplicaListPage()
     connect(replicaListPage_, &ReplicaListPage::persistRequested, this, &MainWindow::schedulePersistReplicas);
     connect(replicaListPage_, &ReplicaListPage::sizeLockChanged, this, [this](bool locked) {
         config_.lockReplicaSize = locked;
+        config_.lockedReplicaSizeIds.clear();
+        if (locked) {
+            for (const auto& replica : replicaController_.snapshot()) {
+                config_.lockedReplicaSizeIds.insert(replica.id);
+            }
+        }
         for (auto* window : windows_) { window->setWheelZoomLocked(locked); }
         persistConfiguration();
     });

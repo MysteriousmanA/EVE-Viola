@@ -149,6 +149,7 @@ ReplicaWindow* MainWindow::restoreReplica(
     if (desiredConfig.id.isEmpty() || useDefaultPosition) {
         desiredConfig.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
+    window->setWheelZoomLocked(config_.lockedReplicaSizeIds.contains(desiredConfig.id));
     replicaController_.setDesiredConfig(window->replicaId(), desiredConfig);
     auto* row = rows_.value(window->replicaId());
     if (row == nullptr) {

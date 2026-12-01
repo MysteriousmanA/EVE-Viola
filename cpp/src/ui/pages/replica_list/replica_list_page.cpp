@@ -44,10 +44,10 @@ ReplicaListPage::ReplicaListPage(QWidget *parent) : QWidget(parent)
     regionFilterCombo_->setObjectName(QStringLiteral("replicaRegionFilter"));
     regionFilterCombo_->setMinimumWidth(130);
     filterLayout->addWidget(regionFilterCombo_);
-    lockReplicaSizeCheckBox_ = new QCheckBox(QStringLiteral("锁定小窗尺寸"), page);
+    lockReplicaSizeCheckBox_ = new QCheckBox(QStringLiteral("锁定已有小窗尺寸"), page);
     lockReplicaSizeCheckBox_->setObjectName(QStringLiteral("lockReplicaSize"));
     lockReplicaSizeCheckBox_->setToolTip(
-        QStringLiteral("选中后所有小窗都不能使用鼠标滚轮缩放；仍可在列表中输入缩放系数"));
+        QStringLiteral("勾选时锁定已有小窗的滚轮缩放。新生成的小窗仍可用滚轮缩放，列表中的缩放系数仍可手动修改。"));
     filterLayout->addWidget(lockReplicaSizeCheckBox_);
     auto *collapseAllButton = new QPushButton(QStringLiteral("折叠所有窗口"), page);
     collapseAllButton->setObjectName(QStringLiteral("collapseAllReplicas"));

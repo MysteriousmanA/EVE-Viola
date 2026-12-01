@@ -9,6 +9,7 @@
 #include <QList>
 #include <QPoint>
 #include <QRect>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -248,6 +249,7 @@ struct AppConfig {
     bool keepInTray{false};
     bool raiseReplicaOnClick{true};
     bool lockReplicaSize{false};
+    QSet<QString> lockedReplicaSizeIds;
     bool activateSourceOnColorLogicTrigger{true};
     int automaticActivationCooldownMs{kDefaultAutomaticActivationCooldownMs};
     int automaticActivationMouseQuietPeriodMs{kDefaultAutomaticActivationMouseQuietPeriodMs};

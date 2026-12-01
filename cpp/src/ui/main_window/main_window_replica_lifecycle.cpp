@@ -82,7 +82,6 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     createdWindow->setAutomaticActivationCooldownMs(
         config_.automaticActivationCooldownMs);
     createdWindow->setRaiseOnClickEnabled(config_.raiseReplicaOnClick);
-    createdWindow->setWheelZoomLocked(config_.lockReplicaSize);
     auto* row = new ReplicaRow(id);
     rows_.insert(id, row);
     connect(
