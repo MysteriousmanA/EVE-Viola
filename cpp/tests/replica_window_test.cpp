@@ -713,7 +713,17 @@ private slots:
         window.handleSourceClick();
         QVERIFY(activationStarted.tryAcquire(1, 1000));
         QVERIFY(window.manualActivationPending_);
+
+        window.setAutomaticActivationEnabled(false);
+        window.hide();
+        bool popupCompleted = false;
+        window.executeSharedColorLogic(1, 1, true, [&popupCompleted] { popupCompleted = true; });
+        QVERIFY(window.isVisible());
+        QVERIFY(!popupCompleted);
         window.handleSourceClick();
+        QVERIFY(popupCompleted);
+        QVERIFY(!window.isVisible());
+
         bool heartbeat = false;
         QTimer::singleShot(0, &window, [&heartbeat] { heartbeat = true; });
         QCoreApplication::processEvents();

@@ -431,6 +431,7 @@ target_link_libraries(cpp_replica_window_test PRIVATE
 
 add_test(NAME cpp_replica_window_test COMMAND cpp_replica_window_test)
 set_tests_properties(cpp_replica_window_test PROPERTIES
+    TIMEOUT 120
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
@@ -445,6 +446,7 @@ target_link_libraries(cpp_main_window_test PRIVATE eve_viola_cpp_ui Qt6::Test)
 add_test(NAME cpp_main_window_test COMMAND cpp_main_window_test
     -o -,txt -o "${CMAKE_CURRENT_BINARY_DIR}/main_window_test-results.xml,junitxml")
 set_tests_properties(cpp_main_window_test PROPERTIES
+    TIMEOUT 120
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"

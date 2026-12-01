@@ -116,6 +116,9 @@ void ReplicaWindow::handleSourceClick()
                     });
             });
         watcher->setFuture(gateway_.activateWindowAsync(clickedSource.hwnd));
+    }
+
+    if (source_.has_value()) {
         if (!sharedPopupCallbacks_.isEmpty()) {
             const auto callbacks = std::exchange(sharedPopupCallbacks_, {});
             setVisible(false);
