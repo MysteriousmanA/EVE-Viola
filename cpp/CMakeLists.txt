@@ -339,7 +339,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/desktop_pet_page.h
     src/ui/expedition_timing_page.cpp
     src/ui/expedition_timing_page.h
-    src/ui/configuration_pages.h
     src/ui/main_window.cpp
     src/ui/main_window/main_window_home.cpp
     src/ui/main_window/main_window_region_presets.cpp
@@ -378,7 +377,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/replica_row/replica_row_region.cpp
     src/ui/replica_row/replica_row_geometry.cpp
     src/ui/replica_row/replica_row_statistics.cpp
-    src/ui/replica_row/replica_row_color_logic.cpp
     src/ui/replica_row/replica_row_visibility.cpp
     src/ui/replica_row/replica_row_grouping.cpp
     src/ui/replica_row/replica_row_drag_drop.cpp

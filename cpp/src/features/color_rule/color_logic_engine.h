@@ -47,7 +47,6 @@ public:
     [[nodiscard]] bool hasActiveFeedback() const { return activeFeedback_.has_value(); }
     [[nodiscard]] QList<ColorLogicEffect> feedbackCompleted(quint64 feedbackId);
     [[nodiscard]] QList<ColorLogicEffect> feedbackFailed(quint64 feedbackId);
-    [[nodiscard]] QList<ColorLogicEffect> feedbackCancelled(quint64 feedbackId);
 
     [[nodiscard]] bool enabled() const noexcept;
     [[nodiscard]] int activeSlot() const noexcept;

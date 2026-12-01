@@ -36,11 +36,6 @@ const std::optional<QRect>& ReplicaWindow::capturedRegion() const noexcept
     return capturedRegion_;
 }
 
-QSize ReplicaWindow::frozenFrameSize() const noexcept
-{
-    return frozenFrame_.size();
-}
-
 QString ReplicaWindow::regionDescription() const noexcept
 {
     if (!capturedRegion_.has_value()) {

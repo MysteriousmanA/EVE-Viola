@@ -131,14 +131,6 @@ struct ColorRuleCondition {
         return pixel.trimmed().isEmpty() || expression.trimmed().isEmpty();
     }
 
-    [[nodiscard]] QString displayText() const
-    {
-        return isEmpty() ? QString{}
-                         : QStringLiteral("%1%2 %3").arg(
-                               pixel.trimmed(), tolerance < 0 ? QString{} :
-                                   QStringLiteral("（容差 %1）").arg(tolerance), expression.trimmed());
-    }
-
     bool operator==(const ColorRuleCondition&) const = default;
 };
 

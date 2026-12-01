@@ -89,10 +89,7 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
         &ReplicaRow::reorderRequested,
         this,
         &MainWindow::reorderReplicaRow);
-    row->setColorRules(config_.colorRules);
     row->setRegionPresets(config_.regionPresets);
-    createdWindow->setColorLogicSlotColor(1, row->colorLogicSlotColor(1));
-    createdWindow->setColorLogicSlotColor(2, row->colorLogicSlotColor(2));
     connect(row, &ReplicaRow::closeRequested, createdWindow, [window = QPointer(createdWindow)] {
         if (window) {
             window->close();

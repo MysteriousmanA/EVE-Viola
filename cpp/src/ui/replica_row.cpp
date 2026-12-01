@@ -15,7 +15,6 @@ ReplicaRow::ReplicaRow(ReplicaId replicaId, QWidget* parent)
     initializeRegionPresetControls();
     initializeStatisticsControls();
     initializeVisibilityControls();
-    initializeColorLogicControls();
     buildContentLayout();
     initializeActionControls();
     buildRowLayout();

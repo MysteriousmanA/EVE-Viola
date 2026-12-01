@@ -163,43 +163,11 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &ReplicaWindow::colorStatisticsChanged,
         row,
         &ReplicaRow::setColorStatistics);
-    connect(row, &ReplicaRow::statisticsColorsChanged,
-            window, &ReplicaWindow::setStatisticsColors);
     connect(
         window,
         &ReplicaWindow::pixelStatisticsUnavailable,
         row,
         &ReplicaRow::clearPixelStatistics);
-    connect(
-        row,
-        &ReplicaRow::colorLogicSlotChanged,
-        window,
-        &ReplicaWindow::setColorLogicSlot);
-    connect(
-        row,
-        &ReplicaRow::colorLogicEnabledChanged,
-        window,
-        &ReplicaWindow::setColorLogicEnabled);
-    connect(
-        window,
-        &ReplicaWindow::colorLogicEnabledChanged,
-        row,
-        &ReplicaRow::setColorLogicEnabled);
-    connect(
-        row,
-        &ReplicaRow::activeColorLogicSlotChanged,
-        window,
-        &ReplicaWindow::setActiveColorLogicSlot);
-    connect(
-        window,
-        &ReplicaWindow::activeColorLogicSlotChanged,
-        row,
-        &ReplicaRow::setActiveColorLogicSlot);
-    connect(
-        row,
-        &ReplicaRow::colorLogicSlotColorChanged,
-        window,
-        &ReplicaWindow::setColorLogicSlotColor);
     connect(
         window,
         &ReplicaWindow::flashStateChanged,
@@ -236,23 +204,8 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         this,
         &MainWindow::schedulePersistReplicas);
     connect(
-        row,
-        &ReplicaRow::colorLogicSlotChanged,
-        this,
-        &MainWindow::schedulePersistReplicas);
-    connect(
-        row,
-        &ReplicaRow::colorLogicEnabledChanged,
-        this,
-        &MainWindow::schedulePersistReplicas);
-    connect(
-        row,
-        &ReplicaRow::activeColorLogicSlotChanged,
-        this,
-        &MainWindow::schedulePersistReplicas);
-    connect(
-        row,
-        &ReplicaRow::colorLogicSlotColorChanged,
+        window,
+        &ReplicaWindow::activeColorLogicSlotChanged,
         this,
         &MainWindow::schedulePersistReplicas);
     connect(

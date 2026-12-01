@@ -30,9 +30,6 @@ public:
         bool cancelled,
         quintptr foregroundHwnd);
     void showRadialSwitchWheel();
-    void showDesktopPetAccountWheel(const QPoint& petCenter, int avatarSize);
-    void moveDesktopPetAccountWheel(const QPoint& petCenter, int avatarSize);
-    void dismissDesktopPetAccountWheel();
     void showRadialAccountPositionPreview(const QString& windowTitle);
     void updateRadialSwitchWheelCursor();
     void cancelRadialSwitchInteraction();

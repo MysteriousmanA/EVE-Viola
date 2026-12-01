@@ -38,18 +38,6 @@ bool readJsonObject(const QString& path, QJsonObject* object, QString* error)
     return true;
 }
 
-bool writeJsonObject(const QString& path, const QJsonObject& object, QString* error)
-{
-    QJsonObject previous;
-    if (!readJsonObject(path, &previous, error)) {
-        return false;
-    }
-    if (QFile::exists(path) && previous == object) {
-        return true;
-    }
-    return writeJsonObjectAtomically(path, object, error);
-}
-
 bool writeJsonObjectAtomically(const QString& path, const QJsonObject& object, QString* error)
 {
     QSaveFile file(path);

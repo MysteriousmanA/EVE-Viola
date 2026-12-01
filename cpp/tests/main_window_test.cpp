@@ -24,6 +24,7 @@
 #include <QMediaPlayer>
 #include <QMessageBox>
 #include <QMenu>
+#include <atomic>
 #include <memory>
 #include <QPointer>
 #include <QPushButton>
@@ -95,7 +96,7 @@ public:
 EveWindowInfo mockWindows[2]{};
 std::uint32_t mockWindowCount = 0;
 
-int mockActivationCount = 0;
+std::atomic_int mockActivationCount{0};
 int mockCaptureWidth = 0;
 int mockCaptureHeight = 0;
 std::vector<QRgb> mockCaptureColors;
@@ -472,7 +473,7 @@ private slots:
         bool ownerBlocked = false;
         bool replicaEnabled = false;
         bool editorStayedOpen = false;
-        const int before = mockActivationCount;
+        const int before = mockActivationCount.load();
         QTimer::singleShot(0, [&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if (!dialog) { return; }
@@ -514,7 +515,7 @@ private slots:
         QVERIFY(ownerBlocked);
         QVERIFY(replicaEnabled);
         QVERIFY(editorStayedOpen);
-        QCOMPARE(mockActivationCount, before + 1);
+        QTRY_COMPARE(mockActivationCount.load(), before + 1);
     }
 
     void logicSourcesResolveByProcessAndAccountAfterRestart()
@@ -1711,12 +1712,12 @@ private slots:
         auto* replica = manager.createReplica();
         replica->selectSource({123, QStringLiteral("EVE - Alpha")});
         replica->setStatisticsInterval(0);
-        const int before = mockActivationCount;
+        const int before = mockActivationCount.load();
         gateway.queueAutomaticActivation(replica->replicaId(), 123, 0);
         replica->moveTo(QPoint(234, 345));
         QTest::qWait(650);
         gateway.flushAutomaticActivations();
-        QCOMPARE(mockActivationCount, before + 1);
+        QTRY_COMPARE(mockActivationCount.load(), before + 1);
     }
 
     void closingAfterFailedLoadPreservesTheCorruptConfiguration()
@@ -1890,80 +1891,6 @@ private slots:
         QCOMPARE(intervalChanged.first().first().toInt(), 3500);
     }
 
-    void replicaRowColorLogicSlotsRejectDuplicateSelection()
-    {
-        ReplicaRow row(1);
-        auto* slotA = row.findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"));
-        auto* slotB = row.findChild<QComboBox*>(QStringLiteral("colorLogicSlotB"));
-        QVERIFY(slotA != nullptr);
-        QVERIFY(slotB != nullptr);
-        QCOMPARE(slotA->count(), 1);
-        QCOMPARE(slotA->itemText(0), QStringLiteral("无"));
-
-        QList<ColorRule> rules;
-        rules.append({1, QStringLiteral("护盾"), {}, {}, TriggerFeedback::None, {},
-                      PostTriggerAction::Loop});
-        rules.append({2, QStringLiteral("锁定"), {}, {}, TriggerFeedback::None, {},
-                      PostTriggerAction::Loop});
-        row.setColorRules(rules);
-
-        QCOMPARE(slotA->count(), 3);
-        QCOMPARE(slotA->itemText(1), QStringLiteral("#1 护盾"));
-        QCOMPARE(slotA->itemText(2), QStringLiteral("#2 锁定"));
-
-        QSignalSpy slotChanged(&row, &ReplicaRow::colorLogicSlotChanged);
-        slotA->setCurrentIndex(1);
-        QCOMPARE(slotChanged.count(), 1);
-        QCOMPARE(slotChanged.first()[0].toInt(), 1);
-        QCOMPARE(slotChanged.first()[1].toInt(), 1);
-        QCOMPARE(slotB->count(), 2);
-        QCOMPARE(slotB->itemText(1), QStringLiteral("#2 锁定"));
-
-        slotB->setCurrentIndex(1);
-        QCOMPARE(slotChanged.count(), 2);
-        QCOMPARE(slotA->count(), 2);
-        QCOMPARE(slotA->itemText(1), QStringLiteral("#1 护盾"));
-
-        row.setColorRules({rules[1]});
-        QCOMPARE(slotA->currentData().toInt(), 0);
-        QCOMPARE(slotA->count(), 1);
-        QCOMPARE(slotA->itemText(0), QStringLiteral("无"));
-        QCOMPARE(slotB->currentData().toInt(), 2);
-        QCOMPARE(slotB->count(), 2);
-        QCOMPARE(slotB->itemText(1), QStringLiteral("#2 锁定"));
-    }
-
-    void replicaRowOffersSeparateEnableSwitchAndSlotSelector()
-    {
-        ReplicaRow row(1);
-        auto* enabled = row.findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"));
-        auto* slot = row.findChild<QComboBox*>(QStringLiteral("colorLogicActiveSlot"));
-        QVERIFY(enabled != nullptr);
-        QVERIFY(slot != nullptr);
-        QVERIFY(!enabled->isChecked());
-        QCOMPARE(slot->count(), 2);
-        QCOMPARE(slot->itemText(0), QStringLiteral("槽位1"));
-        QCOMPARE(slot->itemData(0).toInt(), 1);
-        QCOMPARE(slot->itemText(1), QStringLiteral("槽位2"));
-        QCOMPARE(slot->itemData(1).toInt(), 2);
-        QCOMPARE(slot->currentData().toInt(), 1);
-
-        QSignalSpy enabledChanged(&row, &ReplicaRow::colorLogicEnabledChanged);
-        enabled->setChecked(true);
-        QCOMPARE(enabledChanged.count(), 1);
-        QCOMPARE(enabledChanged.first().first().toBool(), true);
-
-        QSignalSpy slotChanged(&row, &ReplicaRow::activeColorLogicSlotChanged);
-        slot->setCurrentIndex(1);
-        QCOMPARE(slotChanged.count(), 1);
-        QCOMPARE(slotChanged.first().first().toInt(), 2);
-
-        row.setColorLogicEnabled(false);
-        QVERIFY(!enabled->isChecked());
-        row.setActiveColorLogicSlot(1);
-        QCOMPARE(slot->currentData().toInt(), 1);
-    }
-
     void hidingReplicaKeepsItsGlobalLogicRunning()
     {
         NativeGateway gateway(functions());
@@ -1974,8 +1901,8 @@ private slots:
         ColorRule rule{1, QStringLiteral("红色"), QStringLiteral("红色"), QStringLiteral(">=2"),
             TriggerFeedback::None, {}, PostTriggerAction::ReverseWait};
         bindGlobalRule(manager, window, rule);
-        QVERIFY(row->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"))->isHidden());
-        QVERIFY(row->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"))->isHidden());
+        QVERIFY(!row->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA")));
+        QVERIFY(!row->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled")));
         QVERIFY(row->findChild<QLabel*>(QStringLiteral("colorLogicSummary")));
         QSignalSpy triggered(window, &ReplicaWindow::colorLogicTriggered);
         row->setVisibilityChecked(false);
@@ -1983,17 +1910,6 @@ private slots:
         QVERIFY(window->statisticsIntervalMs() > 0);
         emit window->colorStatisticsChanged({10, 2, 0});
         QCOMPARE(triggered.size(), 1);
-    }
-
-    void replicaRowOffersSlotColorButtonsWithDefaults()
-    {
-        ReplicaRow row(1);
-        auto* buttonA = row.findChild<QPushButton*>(QStringLiteral("colorLogicSlotColorA"));
-        auto* buttonB = row.findChild<QPushButton*>(QStringLiteral("colorLogicSlotColorB"));
-        QVERIFY(buttonA != nullptr);
-        QVERIFY(buttonB != nullptr);
-        QVERIFY(row.colorLogicSlotColor(1) == QColor(46, 204, 64));
-        QVERIFY(row.colorLogicSlotColor(2) == QColor(41, 121, 255));
     }
 
     void replicaRowEnablesPresetSaveOnlyAfterRegionCapture()
@@ -2500,8 +2416,6 @@ private slots:
         QCOMPARE(combo->currentData().value<WindowInfo>().hwnd, std::uintptr_t{0});
 
         QVERIFY(row.visibilityChecked());
-        QCOMPARE(row.colorLogicSlotRule(1), 0);
-        QCOMPARE(row.colorLogicSlotRule(2), 0);
     }
 
     void sourceComboSelectionBindsSourceToReplica()
@@ -2562,14 +2476,12 @@ private slots:
         auto* original = manager.createReplica();
         auto* row = manager.replicaRows().first();
         auto* interval = row->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
-        auto* slotA = row->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"));
-        auto* enabled = row->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"));
-        QVERIFY(interval != nullptr && slotA != nullptr && enabled != nullptr);
+        QVERIFY(interval != nullptr);
 
         original->selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
         interval->setCurrentIndex(interval->findData(1500));
-        slotA->setCurrentIndex(slotA->findData(1));
-        enabled->setChecked(true);
+        original->setColorLogicSlot(1, 1);
+        original->setColorLogicEnabled(true);
 
         auto* copyButton = row->findChild<QPushButton*>(QStringLiteral("copyReplica"));
         QVERIFY(copyButton != nullptr);
@@ -2587,6 +2499,7 @@ private slots:
         QVERIFY(copy->source().has_value());
         QCOMPARE(copy->source()->hwnd, std::uintptr_t{123});
         QCOMPARE(copy->statisticsIntervalMs(), 1500);
+        QCOMPARE(copy->colorLogicSlotRule(1), 0);
         QVERIFY(!copy->colorLogicEnabled());
 
         ReplicaRow* copyRow = nullptr;
@@ -2596,7 +2509,6 @@ private slots:
             }
         }
         QVERIFY(copyRow != nullptr);
-        QCOMPARE(copyRow->colorLogicSlotRule(1), 0);
         auto* copyCombo = copyRow->findChild<QComboBox*>(QStringLiteral("sourceCombo"));
         QVERIFY(copyCombo != nullptr);
         QCOMPARE(copyCombo->currentText(), QStringLiteral("Alpha"));
@@ -2639,12 +2551,8 @@ private slots:
             }
         }
         QVERIFY(firstRow != nullptr);
-        auto* slotA = firstRow->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"));
-        auto* enabled = firstRow->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"));
         auto* interval = firstRow->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
-        QVERIFY(slotA != nullptr && enabled != nullptr && interval != nullptr);
-        slotA->setCurrentIndex(slotA->findData(1));
-        enabled->setChecked(true);
+        QVERIFY(interval != nullptr);
         bindGlobalRule(manager, first, config.colorRules.first());
         interval->setCurrentIndex(interval->findData(1500));
         first->selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
@@ -2993,8 +2901,8 @@ private slots:
         QVERIFY(firstRow->visibilityChecked());
         QCOMPARE(first->pos(), QPoint(300, 200));
         QCOMPARE(first->size(), QSize(720, 480));
-        QCOMPARE(firstRow->colorLogicSlotRule(1), 0);
-        QCOMPARE(firstRow->colorLogicSlotRule(2), 0);
+        QCOMPARE(first->colorLogicSlotRule(1), 0);
+        QCOMPARE(first->colorLogicSlotRule(2), 0);
         QCOMPARE(firstRow->findChild<QLabel*>(QStringLiteral("colorLogicSummary"))->text(),
             QString{}); // Definitions now refer to presets, not ordinary windows.
 
@@ -3002,8 +2910,8 @@ private slots:
         QVERIFY(!secondRow->visibilityChecked());
         QCOMPARE(second->pos(), QPoint(100, 100));
         QCOMPARE(second->size(), QSize(360, 240));
-        QCOMPARE(secondRow->colorLogicSlotRule(1), 0);
-        QCOMPARE(secondRow->colorLogicSlotRule(2), 0);
+        QCOMPARE(second->colorLogicSlotRule(1), 0);
+        QCOMPARE(second->colorLogicSlotRule(2), 0);
     }
 
     void cachedLogicBatchRestoresWithoutDuplicates()
@@ -3299,12 +3207,6 @@ private slots:
             RegionPreset{QStringLiteral("区域 1"), QRect(0, 0, 10, 10), 1000},
             RegionPreset{QStringLiteral("区域 2"), QRect(10, 10, 20, 20), 1500},
         });
-        row->setColorRules({
-            ColorRule{1, QStringLiteral("红"), {}, {}, TriggerFeedback::None, {},
-                      PostTriggerAction::Loop},
-            ColorRule{2, QStringLiteral("蓝"), {}, {}, TriggerFeedback::None, {},
-                      PostTriggerAction::Loop},
-        });
         QCoreApplication::processEvents();
 
         const QList<QComboBox*> combos{
@@ -3360,13 +3262,9 @@ private slots:
             }
         }
         QVERIFY(triggeredRow != nullptr);
-        auto* slotA = triggeredRow->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"));
-        auto* enabled = triggeredRow->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"));
         auto* interval = triggeredRow->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
         auto* visibility = triggeredRow->findChild<QCheckBox*>(QStringLiteral("replicaVisibility"));
-        QVERIFY(slotA != nullptr && enabled != nullptr && interval != nullptr && visibility != nullptr);
-        slotA->setCurrentIndex(slotA->findData(1));
-        enabled->setChecked(true);
+        QVERIFY(interval != nullptr && visibility != nullptr);
         bindGlobalRule(manager, triggered, config.colorRules.first());
         interval->setCurrentIndex(interval->findData(1500));
         triggered->selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
@@ -3427,12 +3325,8 @@ private slots:
         QCOMPARE(a1Row->currentRegionPresetName(), QStringLiteral("总览"));
         QCOMPARE(a2Row->currentRegionPresetName(), QStringLiteral("总览"));
 
-        auto* slotA = a1Row->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"));
-        auto* enabled = a1Row->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"));
         auto* interval = a1Row->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
-        QVERIFY(slotA != nullptr && enabled != nullptr && interval != nullptr);
-        slotA->setCurrentIndex(slotA->findData(1));
-        enabled->setChecked(true);
+        QVERIFY(interval != nullptr);
         bindGlobalRule(manager, a1, config.colorRules.first());
         interval->setCurrentIndex(interval->findData(1500));
 
@@ -3484,12 +3378,8 @@ private slots:
         other->setCapturedRegion(QRect(0, 0, 1, 1));
         QVERIFY(firstRow->currentRegionPresetName().isEmpty());
 
-        auto* slotA = firstRow->findChild<QComboBox*>(QStringLiteral("colorLogicSlotA"));
-        auto* enabled = firstRow->findChild<QCheckBox*>(QStringLiteral("colorLogicEnabled"));
         auto* interval = firstRow->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
-        QVERIFY(slotA != nullptr && enabled != nullptr && interval != nullptr);
-        slotA->setCurrentIndex(slotA->findData(1));
-        enabled->setChecked(true);
+        QVERIFY(interval != nullptr);
         bindGlobalRule(manager, first, config.colorRules.first());
         interval->setCurrentIndex(interval->findData(1500));
 

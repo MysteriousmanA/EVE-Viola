@@ -66,12 +66,6 @@ void ReplicaRow::buildContentLayout()
     sizeLayout->addLayout(scaleGroupLayout, 2);
     sizeLayout->addStretch(7);
 
-    // Legacy controls are retained only for loading older configs and API compatibility.
-    for (QWidget* control : QList<QWidget*>{colorLogicSlotA_, colorLogicSlotB_,
-        colorLogicSlotColorA_, colorLogicSlotColorB_, activeSlotCombo_, colorLogicEnabledCheck_}) {
-        control->setParent(this);
-        control->hide();
-    }
     colorLogicSummary_ = new QLabel;
     colorLogicSummary_->setObjectName(QStringLiteral("colorLogicSummary"));
     colorLogicSummary_->setWordWrap(true);

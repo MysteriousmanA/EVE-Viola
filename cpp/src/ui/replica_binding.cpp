@@ -42,25 +42,8 @@ void ReplicaBinding::attach(ReplicaController& controller, ReplicaWindow& window
         [commit](bool enabled) { commit([enabled](ReplicaConfig& state) { state.colorLogicEnabled = enabled; }); });
     QObject::connect(&window, &ReplicaWindow::activeColorLogicSlotChanged, lifetime,
         [commit](int slot) { commit([slot](ReplicaConfig& state) { state.activeColorLogicSlot = slot; }); });
-    QObject::connect(&row, &ReplicaRow::colorLogicEnabledChanged, lifetime,
-        [commit](bool enabled) { commit([enabled](ReplicaConfig& state) { state.colorLogicEnabled = enabled; }); });
-    QObject::connect(&row, &ReplicaRow::activeColorLogicSlotChanged, lifetime,
-        [commit](int slot) { commit([slot](ReplicaConfig& state) { state.activeColorLogicSlot = slot; }); });
-    QObject::connect(&row, &ReplicaRow::colorLogicSlotChanged, lifetime,
-        [commit](int slot, int rule) {
-            if (slot >= 1 && slot <= 2) {
-                commit([slot, rule](ReplicaConfig& state) { state.colorLogicSlotRule[slot - 1] = rule; });
-            }
-        });
     QObject::connect(&row, &ReplicaRow::collapseChanged, lifetime,
         [commit](bool collapsed) { commit([collapsed](ReplicaConfig& state) { state.collapsed = collapsed; }); });
-    QObject::connect(&row, &ReplicaRow::colorLogicSlotColorChanged, lifetime,
-        [commit](int slot, const QColor& color) {
-            commit([slot, color](ReplicaConfig& state) {
-                if (slot == 1) { state.slotColor1 = color; }
-                else if (slot == 2) { state.slotColor2 = color; }
-            });
-        });
     // Qt may defer geometry events while a widget is hidden. Record the
     // accepted command result immediately so autosave still sees that edit.
     const QPointer<ReplicaWindow> target(&window);

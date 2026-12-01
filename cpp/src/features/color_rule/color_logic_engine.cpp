@@ -246,17 +246,6 @@ QList<ColorLogicEffect> ColorLogicEngine::feedbackFailed(quint64 feedbackId)
     return {};
 }
 
-QList<ColorLogicEffect> ColorLogicEngine::feedbackCancelled(quint64 feedbackId)
-{
-    if (!activeFeedback_.has_value() || activeFeedback_->id != feedbackId) {
-        return {};
-    }
-    const int slot = activeFeedback_->slotIndex;
-    activeFeedback_.reset();
-    slots_[slot].busy = false;
-    return {};
-}
-
 bool ColorLogicEngine::enabled() const noexcept
 {
     return enabled_;

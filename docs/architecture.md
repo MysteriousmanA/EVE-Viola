@@ -65,7 +65,6 @@
 
 每个标签页拥有独立的界面实现。首页、小窗列表、区域预设、图色逻辑和快捷切屏
 位于 `ui/pages`；分区、远征计时和桌宠页面位于 `ui/`。
-`configuration_pages.h` 是兼容包含入口，不承载类定义或实现。
 
 | 标签页 | 界面与交互协调 | 业务与数据 |
 | --- | --- | --- |
@@ -116,8 +115,7 @@ Windows 快捷键运行时模块编入 `eve_viola_cpp_core`，与编入 domain �
 | `replica_row_region.cpp` | 区域文本编辑、重截/保存按钮、预设选择与容差匹配 |
 | `replica_row_geometry.cpp` | 位置文本编辑、尺寸展示、缩放输入与焦点保护 |
 | `replica_row_statistics.cpp` | 可配置颜色的像素数量展示、选色与容差、统计间隔控件与信号 |
-| `replica_row_color_logic.cpp` | 图色规则/槽位、槽位互斥、启用状态和边框颜色选择 |
-| `replica_row_visibility.cpp` | 小窗/角色名显示开关及隐藏时槽位 2 控件约束 |
+| `replica_row_visibility.cpp` | 显示小窗开关 |
 | `replica_row_grouping.cpp` | 关闭/复制/折叠/同步动作、组代表呈现和性能估算文字 |
 | `replica_row_drag_drop.cpp` | 拖动手柄、MIME 数据与拖放排序请求 |
 | `replica_row_layout.cpp` | 内容面板、来源单元格和整行布局 |
@@ -191,8 +189,8 @@ Win+D 会同时最小化源游戏，单纯重建缩略图无法让暂停渲染�
 `ReplicaManager` 与 `ReplicaWorkspace`。`ReplicaBinding` 将用户操作与窗口事件
 写入状态；保存配置读取控制器快照，不从多个控件重新拼装配置。
 
-用户隐藏小窗的规则属于控制器：清空槽位 2、启用槽位回到 1，并启用图色逻辑。
-列表控件只呈现这些结果。隐藏时 Qt 可能延迟位置与尺寸事件，因此位置和缩放
+列表显示开关控制小窗的可见性，逻辑列表管理图色规则实例和采样。列表行展示图色摘要。
+隐藏时 Qt 可能延迟位置与尺寸事件，因此位置和缩放
 命令还会立即记录实际接受的几何尺寸。
 
 恢复过程中，临时的源尺寸、裁剪和界面信号不得覆盖尚待恢复的预期区域。

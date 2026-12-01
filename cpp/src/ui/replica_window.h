@@ -80,7 +80,6 @@ public:
     [[nodiscard]] bool isCapturingRegion() const noexcept;
     [[nodiscard]] const std::optional<QRect>& selectedRegion() const noexcept;
     [[nodiscard]] const std::optional<QRect>& capturedRegion() const noexcept;
-    [[nodiscard]] QSize frozenFrameSize() const noexcept;
     [[nodiscard]] int statisticsIntervalMs() const noexcept;
     [[nodiscard]] QList<PixelColorTarget> statisticsColors() const { return statisticsColors_; }
     [[nodiscard]] bool colorLogicEnabled() const noexcept;

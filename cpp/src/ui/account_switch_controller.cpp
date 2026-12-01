@@ -299,54 +299,6 @@ void AccountSwitchController::showRadialSwitchWheel()
     }
 }
 
-void AccountSwitchController::showDesktopPetAccountWheel(const QPoint& petCenter, int avatarSize)
-{
-    if (stopped_ || quickSwitchCaptureActive_ || radialSwitchOverlay_ == nullptr) {
-        return;
-    }
-
-    if (radialSwitchOverlay_->isPetRingVisible()) {
-        radialSwitchOverlay_->hide();
-        return;
-    }
-
-    cancelRadialSwitchInteraction();
-    try {
-        const QList<WindowInfo> clients = catalog_.windows();
-        RadialAccountClients radialClients = buildRadialAccountClients(
-            clients, config_.radialAccounts);
-
-        static_cast<void>(radialSwitchOverlay_->showForClients(
-            radialClients.displayClients,
-            petCenter,
-            true,
-            [this, orderedClients = std::move(radialClients.orderedClients)](int chosenIndex) {
-                if (chosenIndex >= 0 && chosenIndex < orderedClients.size()) {
-                    activateRadialSwitchClient(orderedClients.at(chosenIndex), 0);
-                }
-            },
-            avatarSize));
-    } catch (const std::exception& error) {
-        RuntimeLogger::writeEvent(
-            QStringLiteral("desktop_pet_radial_switch_failed"),
-            QJsonObject{{QStringLiteral("reason"), QString::fromUtf8(error.what())}});
-    }
-}
-
-void AccountSwitchController::moveDesktopPetAccountWheel(const QPoint& petCenter, int avatarSize)
-{
-    if (radialSwitchOverlay_ != nullptr && radialSwitchOverlay_->isPetRingVisible()) {
-        radialSwitchOverlay_->movePetCenter(petCenter, avatarSize);
-    }
-}
-
-void AccountSwitchController::dismissDesktopPetAccountWheel()
-{
-    if (radialSwitchOverlay_ != nullptr && radialSwitchOverlay_->isPetRingVisible()) {
-        radialSwitchOverlay_->hide();
-    }
-}
-
 void AccountSwitchController::showRadialAccountPositionPreview(const QString& windowTitle)
 {
     if (stopped_ || radialSwitchOverlay_ == nullptr) {
