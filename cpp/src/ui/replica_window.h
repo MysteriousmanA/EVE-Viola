@@ -219,6 +219,7 @@ private:
     double contentAspectRatio_{0.0};
     QTimer* leftPressTimer_{};
     bool dragging_{false};
+    bool manualActivationPending_{false};
     QTimer* middlePressTimer_{};
     bool middleLongPressHandled_{false};
     bool closedNotified_{false};

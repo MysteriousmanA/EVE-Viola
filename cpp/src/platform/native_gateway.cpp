@@ -8,6 +8,7 @@
 
 #include <QScopeGuard>
 #include <QJsonObject>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include "app/activation_coordinator.h"
 #include "platform/window_catalog.h"
@@ -225,6 +226,7 @@ NativeGateway::NativeGateway(NativeFunctions functions)
               return observed;
           }))
 {
+    manualActivationPool_.setMaxThreadCount(1);
     if (!functions_.isComplete()) {
         throw NativeException(QStringLiteral("native function table"), -1);
     }
@@ -303,6 +305,21 @@ std::uintptr_t NativeGateway::activateWindow(std::uintptr_t hwnd) const
             QStringLiteral("激活 EVE 窗口"), status, observedForegroundHwnd);
     }
     return observedForegroundHwnd;
+}
+
+QFuture<std::optional<NativeException>> NativeGateway::activateWindowAsync(std::uintptr_t hwnd)
+{
+    // Copy the native function pointer so the task never dereferences a replica
+    // or gateway. The pool drains before the gateway's other members are destroyed.
+    return QtConcurrent::run(&manualActivationPool_,
+        [activate = functions_.activateWindow, hwnd]() -> std::optional<NativeException> {
+            std::uintptr_t observed = 0;
+            const auto status = activate(hwnd, &observed);
+            if (status != 0) {
+                return NativeException(QStringLiteral("激活 EVE 窗口"), status, observed);
+            }
+            return std::nullopt;
+        });
 }
 
 void NativeGateway::noteInputPressed() noexcept { activation_->noteInputPressed(); }

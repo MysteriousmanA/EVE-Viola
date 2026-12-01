@@ -1,6 +1,7 @@
 #include "ui/replica_window.h"
 
 #include <QTimer>
+#include <QFutureWatcher>
 #include <utility>
 #include <QJsonArray>
 #include "config/config_validation.h"
@@ -84,31 +85,37 @@ void ReplicaWindow::handleColorLogicTrigger(const ColorLogicEffect& effect, int 
 
 void ReplicaWindow::handleSourceClick()
 {
-    if (source_.has_value()) {
-        QString activationResult = QStringLiteral("success");
-        QString activationReason;
-        try {
-            gateway_.activateWindow(source_->hwnd);
-        } catch (const NativeException& error) {
-            activationResult = QStringLiteral("failed");
-            activationReason = QStringLiteral("%1 (status %2)")
-                                   .arg(error.operation())
-                                   .arg(error.status());
-            showFailure(QStringLiteral("无法激活窗口"), error);
-        }
-        RuntimeLogger::writeEvent(
-            QStringLiteral("window_activation"),
-            QJsonObject{
-                {QStringLiteral("origin"), QStringLiteral("small_window_click")},
-                {QStringLiteral("replica_id"), static_cast<double>(replicaId_)},
-                {QStringLiteral("small_window"),
-                 QStringLiteral("小窗 #%1").arg(replicaId_)},
-                {QStringLiteral("target_window_title"), source_->title},
-                {QStringLiteral("target_hwnd"),
-                 RuntimeLogger::formatWindowHandle(source_->hwnd)},
-                {QStringLiteral("result"), activationResult},
-                {QStringLiteral("reason"), activationReason},
+    if (source_.has_value() && !manualActivationPending_) {
+        const auto clickedSource = *source_;
+        manualActivationPending_ = true;
+        auto* watcher = new QFutureWatcher<std::optional<NativeException>>(this);
+        connect(watcher, &QFutureWatcher<std::optional<NativeException>>::finished,
+            this, [this, watcher, clickedSource] {
+                const auto error = watcher->result();
+                watcher->deleteLater();
+                manualActivationPending_ = false;
+                if (error && source_ == clickedSource && !isClosing()) {
+                    showFailure(QStringLiteral("无法激活窗口"), *error);
+                }
+                RuntimeLogger::writeEvent(
+                    QStringLiteral("window_activation"),
+                    QJsonObject{
+                        {QStringLiteral("origin"), QStringLiteral("small_window_click")},
+                        {QStringLiteral("replica_id"), static_cast<double>(replicaId_)},
+                        {QStringLiteral("small_window"),
+                         QStringLiteral("小窗 #%1").arg(replicaId_)},
+                        {QStringLiteral("target_window_title"), clickedSource.title},
+                        {QStringLiteral("target_hwnd"),
+                         RuntimeLogger::formatWindowHandle(clickedSource.hwnd)},
+                        {QStringLiteral("result"),
+                         error ? QStringLiteral("failed") : QStringLiteral("success")},
+                        {QStringLiteral("reason"), error
+                            ? QStringLiteral("%1 (status %2)")
+                                  .arg(error->operation()).arg(error->status())
+                            : QString{}},
+                    });
             });
+        watcher->setFuture(gateway_.activateWindowAsync(clickedSource.hwnd));
         if (!sharedPopupCallbacks_.isEmpty()) {
             const auto callbacks = std::exchange(sharedPopupCallbacks_, {});
             setVisible(false);

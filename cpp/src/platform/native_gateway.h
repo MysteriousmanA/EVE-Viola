@@ -10,6 +10,8 @@
 #include <unordered_set>
 
 #include <QImage>
+#include <QFuture>
+#include <QThreadPool>
 #include <QList>
 #include <QJsonObject>
 #include <QMetaType>
@@ -121,6 +123,7 @@ public:
         std::uintptr_t sourceHwnd) const;
     void resumeThumbnailSource(std::uintptr_t hwnd) const;
     std::uintptr_t activateWindow(std::uintptr_t hwnd) const;
+    [[nodiscard]] QFuture<std::optional<NativeException>> activateWindowAsync(std::uintptr_t hwnd);
     void noteInputPressed() noexcept;
     void noteInputReleased() noexcept;
     void setAutomaticActivationMouseQuietPeriodMs(int milliseconds) noexcept;
@@ -152,4 +155,6 @@ private:
     NativeFunctions functions_;
     std::unique_ptr<ActivationCoordinator> activation_;
     std::unique_ptr<WindowCatalog> windowCatalog_;
+    // Serialize manual clicks across replicas without blocking the application thread.
+    QThreadPool manualActivationPool_;
 };

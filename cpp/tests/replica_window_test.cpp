@@ -10,6 +10,8 @@
 #include <QLabel>
 #include <QMenu>
 #include <QTimer>
+#include <QSemaphore>
+#include <QScopeGuard>
 #include <QWheelEvent>
 
 #ifdef Q_OS_WIN
@@ -60,6 +62,8 @@ struct WindowFakeState {
 };
 
 WindowFakeState* fake = nullptr;
+QSemaphore activationStarted;
+QSemaphore activationRelease;
 
 std::uint32_t version() { return 3; }
 std::int32_t enumerate(EveWindowInfo** items, std::uint32_t* count)
@@ -636,6 +640,7 @@ private slots:
             Qt::NoModifier,
             QPoint(100, 100));
 
+        QTRY_VERIFY(!window.manualActivationPending_);
         QCOMPARE(state_.activateCount, 1);
         QCOMPARE(state_.activatedHwnd, std::uintptr_t{123});
     }
@@ -654,6 +659,7 @@ private slots:
             Qt::NoModifier,
             QPoint(100, 100));
 
+        QTRY_VERIFY(!window.manualActivationPending_);
         QCOMPARE(state_.activateCount, 1);
         QCOMPARE(state_.activatedHwnd, std::uintptr_t{123});
     }
@@ -686,7 +692,59 @@ private slots:
             Qt::LeftButton,
             Qt::NoModifier,
             QPoint(80, 80));
+        QTRY_VERIFY(!window.manualActivationPending_);
         QCOMPARE(state_.activateCount, 1);
+    }
+
+    void slowClickActivationKeepsUiResponsiveAndCoalescesRepeatClicks()
+    {
+        auto nativeFunctions = functions();
+        nativeFunctions.activateWindow = [](std::uintptr_t hwnd, std::uintptr_t* observed) -> std::int32_t {
+            activationStarted.release();
+            if (!activationRelease.tryAcquire(1, 3000)) { return -1; }
+            *observed = hwnd;
+            return 0;
+        };
+        NativeGateway gateway(nativeFunctions);
+        ReplicaWindow window(1, gateway, *statisticsCoordinator_, *audioFeedbackManager_);
+        window.setStatisticsInterval(0);
+        window.selectSource({123, QStringLiteral("EVE - Alpha")});
+        auto release = qScopeGuard([] { activationRelease.release(); });
+        window.handleSourceClick();
+        QVERIFY(activationStarted.tryAcquire(1, 1000));
+        QVERIFY(window.manualActivationPending_);
+        window.handleSourceClick();
+        bool heartbeat = false;
+        QTimer::singleShot(0, &window, [&heartbeat] { heartbeat = true; });
+        QCoreApplication::processEvents();
+        QVERIFY(heartbeat);
+        QVERIFY(window.manualActivationPending_);
+        activationRelease.release();
+        QTRY_VERIFY(!window.manualActivationPending_);
+        QVERIFY(!activationStarted.tryAcquire());
+        // The scope guard releases only on an assertion failure.
+        release.dismiss();
+    }
+
+    void closingReplicaDuringClickActivationDoesNotWaitForNativeCall()
+    {
+        auto nativeFunctions = functions();
+        nativeFunctions.activateWindow = [](std::uintptr_t hwnd, std::uintptr_t* observed) -> std::int32_t {
+            activationStarted.release();
+            if (!activationRelease.tryAcquire(1, 3000)) { return -1; }
+            *observed = hwnd;
+            return 0;
+        };
+        NativeGateway gateway(nativeFunctions);
+        auto window = std::make_unique<ReplicaWindow>(1, gateway,
+            *statisticsCoordinator_, *audioFeedbackManager_);
+        window->setStatisticsInterval(0);
+        window->selectSource({123, QStringLiteral("EVE - Alpha")});
+        const auto release = qScopeGuard([] { activationRelease.release(); });
+        window->handleSourceClick();
+        QVERIFY(activationStarted.tryAcquire(1, 1000));
+        window.reset();
+        QVERIFY(!activationRelease.available());
     }
 
     void longLeftPressEnablesDraggingWithoutActivation()
@@ -1932,6 +1990,7 @@ private slots:
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
         QCoreApplication::processEvents();
         QVERIFY(!window.isVisible());
+        QTRY_VERIFY(!window.manualActivationPending_);
         QCOMPARE(state_.activateCount, 2);
         QCOMPARE(state_.activatedHwnd, std::uintptr_t{123});
     }

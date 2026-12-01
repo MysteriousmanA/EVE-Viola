@@ -59,7 +59,18 @@ std::int32_t eve_viola_activate_window(
         return kInvalidArgument;
     }
 
-    HWND foreground = nullptr;
+    // A user click normally grants foreground permission. Try that path before
+    // joining input queues: attaching first couples us to a busy game thread.
+    if (IsIconic(window)) {
+        ShowWindowAsync(window, SW_RESTORE);
+    }
+    SetForegroundWindow(window);
+    HWND foreground = GetForegroundWindow();
+    if (foreground == window || GetAncestor(foreground, GA_ROOTOWNER) == window) {
+        *observed_foreground_hwnd = reinterpret_cast<std::uintptr_t>(foreground);
+        return kOk;
+    }
+
     for (std::size_t attempt = 0; attempt <= kActivationRetryDelaysMs.size(); ++attempt) {
         const HWND previous_foreground = GetForegroundWindow();
         const DWORD foreground_thread_id = previous_foreground == nullptr
@@ -67,9 +78,6 @@ std::int32_t eve_viola_activate_window(
             : GetWindowThreadProcessId(previous_foreground, nullptr);
         ScopedThreadInputAttachment input_attachment(foreground_thread_id);
 
-        if (IsIconic(window)) {
-            ShowWindow(window, SW_RESTORE);
-        }
         BringWindowToTop(window);
         if (!SetForegroundWindow(window)) {
             SwitchToThisWindow(window, FALSE);
@@ -94,7 +102,6 @@ std::int32_t eve_viola_activate_window(
         FlashWindowEx(&flash);
         return kActivationFailed;
     }
-    SetFocus(window);
     return kOk;
 }
 
