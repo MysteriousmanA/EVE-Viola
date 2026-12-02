@@ -7,6 +7,7 @@ class QTimer;
 class WindowCatalog final : public QObject {
     Q_OBJECT
 public:
+    static constexpr int kSnapshotLifetimeMs = 1500;
     using Enumerate = std::function<QList<WindowInfo>()>;
     using Clock = std::function<qint64()>;
     explicit WindowCatalog(NativeGateway& gateway, QObject* parent = nullptr);

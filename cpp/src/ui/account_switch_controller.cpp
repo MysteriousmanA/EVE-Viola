@@ -73,7 +73,7 @@ AccountSwitchController::AccountSwitchController(NativeGateway& gateway, WindowC
 {
     clock_.start();
     foregroundVisitTimer_ = new QTimer(this);
-    foregroundVisitTimer_->setInterval(100);
+    foregroundVisitTimer_->setInterval(WindowCatalog::kSnapshotLifetimeMs);
     connect(foregroundVisitTimer_, &QTimer::timeout, this, &AccountSwitchController::recordForegroundVisit);
     foregroundVisitTimer_->start();
     radialSwitchOverlay_ = new RadialSwitchOverlay(host);

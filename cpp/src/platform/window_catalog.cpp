@@ -27,7 +27,7 @@ WindowCatalog::WindowCatalog(Enumerate enumerate, Clock clock, QObject* parent)
 QList<WindowInfo> WindowCatalog::windows(bool forceRefresh)
 {
     const auto now = clock_();
-    if (forceRefresh || !refreshedAt_ || now - *refreshedAt_ >= 100) {
+    if (forceRefresh || !refreshedAt_ || now - *refreshedAt_ >= kSnapshotLifetimeMs) {
         auto snapshot = enumerate_();
         windows_ = std::move(snapshot);
         refreshedAt_ = now;
