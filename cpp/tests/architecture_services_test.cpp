@@ -359,7 +359,10 @@ private slots:
         QCOMPARE(catalog.windows().size(), 1);
         QCOMPARE(catalog.windows().size(), 1);
         QCOMPARE(calls, 1);
-        now = 100;
+        now = 1499;
+        QCOMPARE(catalog.windows().size(), 1);
+        QCOMPARE(calls, 1);
+        now = 1500;
         QCOMPARE(catalog.windows().size(), 1);
         QCOMPARE(calls, 2);
         fail = true;
