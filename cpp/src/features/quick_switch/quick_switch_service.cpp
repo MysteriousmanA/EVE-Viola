@@ -2,9 +2,9 @@
 
 #include "features/quick_switch/quick_switch_service_impl.h"
 
-QuickSwitchService::QuickSwitchService(NativeGateway& gateway, QObject* parent)
+QuickSwitchService::QuickSwitchService(ActivationCoordinator& activation, QObject* parent)
     : QObject(parent)
-    , impl_(std::make_unique<Impl>(this, gateway))
+    , impl_(std::make_unique<Impl>(this, activation))
 {
 }
 

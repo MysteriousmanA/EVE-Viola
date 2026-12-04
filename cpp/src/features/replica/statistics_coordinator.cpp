@@ -16,8 +16,6 @@
 namespace {
 
 constexpr int kMaximumCaptureConcurrency = 2;
-constexpr int kMinimumTimerDelayMs = 5;
-constexpr int kMaximumTimerDelayMs = 1000;
 constexpr int kMinimumSourceCaptureIntervalMs = kStatisticsIntervalMinimumMs;
 
 struct BatchOutcome {
@@ -127,7 +125,9 @@ void StatisticsCoordinator::initialize()
     setObjectName(QStringLiteral("statisticsCoordinator"));
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
-    timer_->setTimerType(Qt::CoarseTimer);
+    // A single deadline, including long intervals. Early coarse wakeups would
+    // only scan the registrations and arm another timer for the same deadline.
+    timer_->setTimerType(Qt::PreciseTimer);
     connect(timer_, &QTimer::timeout, this, &StatisticsCoordinator::processDue);
     start();
 }
@@ -156,25 +156,31 @@ void StatisticsCoordinator::upsert(
         return;
     }
 
+    const auto nowMs = clock_();
+    if (!scheduleOriginMs_) { scheduleOriginMs_ = nowMs; }
+    // Keep an already due sample eligible when its region/targets are edited
+    // just before dispatch. The new version still invalidates any old result.
+    const bool sameSchedule = existing != registrations_.cend()
+        && existing->hwnd == hwnd && existing->intervalMs == intervalMs;
+    const auto earliestMs = sameSchedule ? existing->nextDueMs
+        : (phasesCommitted_ ? nowMs : *scheduleOriginMs_);
     registrations_.insert(id, Registration{
         id,
         hwnd,
         std::move(region),
         intervalMs,
         nextVersion_++,
-        clock_(),
+        earliestMs,
         false,
         normalizedTargets,
     });
-    rephaseRegistrations();
-    armTimer();
+    scheduleRephase();
 }
 
 void StatisticsCoordinator::remove(ReplicaId id)
 {
     if (registrations_.remove(id)) {
-        rephaseRegistrations();
-        armTimer();
+        scheduleRephase();
     }
 }
 
@@ -184,8 +190,7 @@ void StatisticsCoordinator::start()
         return;
     }
     running_ = true;
-    rephaseRegistrations();
-    armTimer();
+    scheduleRephase();
 }
 
 void StatisticsCoordinator::stop()
@@ -201,6 +206,7 @@ void StatisticsCoordinator::stop()
     scheduleOriginMs_.reset();
     sourcePhasesMs_.clear();
     phasesCommitted_ = false;
+    rephasePending_ = false;
     frameRequests_.clear();
 }
 
@@ -211,16 +217,22 @@ bool StatisticsCoordinator::isIdle() const noexcept
 
 void StatisticsCoordinator::cancelFrame(ReplicaId id) { frameRequests_.remove(id); }
 
+bool StatisticsCoordinator::sourceBusy(std::uintptr_t hwnd) const
+{
+    return inFlightSources_.contains(hwnd)
+        || std::find(inFlightFrames_.cbegin(), inFlightFrames_.cend(), hwnd) != inFlightFrames_.cend();
+}
+
 quint64 StatisticsCoordinator::requestFrame(ReplicaId id, std::uintptr_t hwnd)
 {
     if (!running_ || !frameCapture_ || id == 0 || hwnd == 0
         || activeFrameCaptures_ >= kMaximumCaptureConcurrency
-        || inFlightFrames_.contains(id) || inFlightFrames_.values().contains(hwnd)
-        || inFlightSources_.contains(hwnd)) { return 0; }
+        || inFlightFrames_.contains(id) || sourceBusy(hwnd)) { return 0; }
     const auto request = nextFrameRequest_++;
     frameRequests_.insert(id, request);
     inFlightFrames_.insert(id, hwnd);
     ++activeFrameCaptures_;
+    armTimer();
     const auto capture = frameCapture_;
     const QPointer<StatisticsCoordinator> guard(this);
     executor_([capture, guard, id, hwnd, request] {
@@ -251,15 +263,25 @@ StatisticsDiagnostics StatisticsCoordinator::diagnostics() const noexcept
     return diagnostics_;
 }
 
-void StatisticsCoordinator::rephaseRegistrations()
+void StatisticsCoordinator::scheduleRephase()
 {
     if (registrations_.isEmpty()) {
+        timer_->stop();
         scheduleOriginMs_.reset();
         sourcePhasesMs_.clear();
         phasesCommitted_ = false;
+        rephasePending_ = false;
         return;
     }
+    // Restoring a preset can register hundreds of regions in one event.
+    // Apply only the final source set, before the next dispatch.
+    rephasePending_ = true;
+    if (running_ && (!timer_->isActive() || timer_->interval() != 0)) { timer_->start(0); }
+}
 
+void StatisticsCoordinator::rephaseRegistrations()
+{
+    rephasePending_ = false;
     baseIntervalMs_ = std::numeric_limits<int>::max();
     QSet<std::uintptr_t> sources;
     for (const auto& registration : std::as_const(registrations_)) {
@@ -267,8 +289,6 @@ void StatisticsCoordinator::rephaseRegistrations()
         sources.insert(registration.hwnd);
     }
 
-    const qint64 nowMs = clock_();
-    if (!scheduleOriginMs_) { scheduleOriginMs_ = nowMs; }
     auto orderedSources = sources.values();
     std::sort(orderedSources.begin(), orderedSources.end());
     // Count distinct source windows, not regions. Recompute equal spacing when
@@ -279,8 +299,9 @@ void StatisticsCoordinator::rephaseRegistrations()
             static_cast<qint64>(baseIntervalMs_) * index / orderedSources.size());
     }
     for (auto iterator = registrations_.begin(); iterator != registrations_.end(); ++iterator) {
-        iterator->nextDueMs = alignedDue(iterator->hwnd, iterator->intervalMs,
-            phasesCommitted_ ? std::max(nowMs, iterator->nextDueMs) : nowMs);
+        // Re-align from the planned deadline. Using the current time here can
+        // push an overdue source back a full period on every unrelated edit.
+        iterator->nextDueMs = alignedDue(iterator->hwnd, iterator->intervalMs, iterator->nextDueMs);
     }
 }
 
@@ -306,19 +327,24 @@ void StatisticsCoordinator::processDue()
         return;
     }
 
+    if (rephasePending_) { rephaseRegistrations(); }
     const qint64 nowMs = clock_();
     for (auto iterator = registrations_.begin(); iterator != registrations_.end(); ++iterator) {
         if (!iterator->inFlight) {
             continue;
         }
-        while (iterator->nextDueMs <= nowMs) {
-            iterator->nextDueMs += alignedPeriod(iterator->intervalMs);
-            ++diagnostics_.skippedIntervals;
-            PerformanceRecorder::record("scheduler.skipped_intervals", 0, iterator->hwnd, 1);
+        if (iterator->nextDueMs <= nowMs) {
+            const auto period = alignedPeriod(iterator->intervalMs);
+            const auto missed = 1 + (nowMs - iterator->nextDueMs) / period;
+            iterator->nextDueMs += missed * period;
+            diagnostics_.skippedIntervals += missed;
+            PerformanceRecorder::record("scheduler.skipped_intervals", 0, iterator->hwnd, missed);
         }
     }
 
-    int capacity = kMaximumCaptureConcurrency - diagnostics_.activeBatches;
+    // Interactive frames share the pool. Leave statistics registrations live
+    // until a worker is available so edits and newly due regions can still merge.
+    int capacity = kMaximumCaptureConcurrency - diagnostics_.activeBatches - activeFrameCaptures_;
     while (capacity > 0) {
         std::optional<std::uintptr_t> selectedSource;
         qint64 selectedDue = std::numeric_limits<qint64>::max();
@@ -327,9 +353,7 @@ void StatisticsCoordinator::processDue()
                 sourceReadyAtMs_.value(registration.hwnd));
             if (!registration.inFlight
                 && due <= nowMs
-                && !inFlightSources_.contains(registration.hwnd)
-                && !inFlightFrames_.values().contains(registration.hwnd)
-                && due < selectedDue) {
+                && due < selectedDue && !sourceBusy(registration.hwnd)) {
                 selectedSource = registration.hwnd;
                 selectedDue = due;
             }
@@ -367,7 +391,8 @@ void StatisticsCoordinator::dispatchBatch(
     QList<PixelColorTarget> targets;
     QList<PixelStatisticsRequest> requests;
     snapshots.reserve(ids.size());
-    regions.reserve(ids.size());
+    if (plannedCapture_) { requests.reserve(ids.size()); }
+    else { regions.reserve(ids.size()); }
     for (const ReplicaId id : ids) {
         auto iterator = registrations_.find(id);
         if (iterator == registrations_.end()) {
@@ -377,10 +402,10 @@ void StatisticsCoordinator::dispatchBatch(
         // Keep this source's phase after late dispatch; missed beats are not replayed.
         iterator->nextDueMs = alignedDue(hwnd, iterator->intervalMs, nowMs + 1);
         snapshots.append(Snapshot{id, hwnd, iterator->region, iterator->version, nowMs});
-        regions.append(iterator->region);
         if (plannedCapture_) {
             requests.append({iterator->region, iterator->targets});
         } else {
+            regions.append(iterator->region);
             for (const auto& target : iterator->targets) {
                 if (!targets.contains(target)) { targets.append(target); }
             }
@@ -508,15 +533,16 @@ void StatisticsCoordinator::armTimer()
         }
         return;
     }
-    if (diagnostics_.activeBatches >= kMaximumCaptureConcurrency) {
+    // A completion may arrive between edits and the queued planning pass.
+    if (rephasePending_) { return; }
+    if (diagnostics_.activeBatches + activeFrameCaptures_ >= kMaximumCaptureConcurrency) {
         timer_->stop();
         return;
     }
 
     qint64 nextDueMs = std::numeric_limits<qint64>::max();
     for (const auto& registration : std::as_const(registrations_)) {
-        if (registration.inFlight || inFlightSources_.contains(registration.hwnd)
-            || inFlightFrames_.values().contains(registration.hwnd)) {
+        if (registration.inFlight || sourceBusy(registration.hwnd)) {
             continue;
         }
         nextDueMs = std::min(nextDueMs, std::max(registration.nextDueMs,
@@ -526,9 +552,6 @@ void StatisticsCoordinator::armTimer()
         timer_->stop();
         return;
     }
-    const qint64 remaining = nextDueMs - clock_();
-    timer_->start(static_cast<int>(std::clamp<qint64>(
-        remaining,
-        kMinimumTimerDelayMs,
-        kMaximumTimerDelayMs)));
+    const auto delay = std::clamp<qint64>(nextDueMs - clock_(), 0, std::numeric_limits<int>::max());
+    timer_->start(static_cast<int>(delay));
 }

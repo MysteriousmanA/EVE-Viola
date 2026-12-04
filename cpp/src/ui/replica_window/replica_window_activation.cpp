@@ -1,4 +1,5 @@
 #include "ui/replica_window.h"
+#include "app/activation_coordinator.h"
 
 #include <QTimer>
 #include <QFutureWatcher>
@@ -47,7 +48,7 @@ void ReplicaWindow::handleColorLogicTrigger(const ColorLogicEffect& effect, int 
         });
 
     if (activationRequested) {
-        gateway_.queueAutomaticActivation(
+        activation_.queueAutomaticActivation(
             replicaId_,
             source_->hwnd,
             automaticActivationCooldownMs_,
@@ -56,7 +57,7 @@ void ReplicaWindow::handleColorLogicTrigger(const ColorLogicEffect& effect, int 
             source_->title);
         QTimer::singleShot(0, this, [this] {
             try {
-                gateway_.flushAutomaticActivationsAsync();
+                activation_.flushAutomaticActivationsAsync();
             } catch (const NativeException& error) {
                 showFailure(QStringLiteral("无法置顶源窗口"), error);
             }
@@ -151,7 +152,7 @@ void ReplicaWindow::setAutomaticActivationEnabled(bool enabled)
     }
     automaticActivationEnabled_ = enabled;
     if (!enabled) {
-        gateway_.cancelAutomaticActivation(replicaId_);
+        activation_.cancelAutomaticActivation(replicaId_);
     }
 }
 

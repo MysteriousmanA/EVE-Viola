@@ -31,6 +31,7 @@ add_library(eve_viola_domain STATIC
     src/features/expedition_timing/expedition_timing_service.cpp
     src/config/config_types.h
     src/config/json_config_store.h
+    src/features/quick_switch/quick_switch_config.h
     src/features/quick_switch/quick_switch_keys.h
     src/features/quick_switch/quick_switch_keys.cpp
     src/features/quick_switch/radial_account_order.h
@@ -63,6 +64,10 @@ add_library(eve_viola_domain STATIC
     src/config/app_config.h
     src/features/color_rule/logic_binding_plan.cpp
     src/features/color_rule/logic_binding_plan.h
+    src/features/color_rule/logic_binding_source.h
+    src/features/color_rule/logic_replica_plan.cpp
+    src/features/color_rule/logic_replica_plan.h
+    src/platform/window_info.h
     src/features/color_rule/window_color_logic_engine.cpp
     src/features/color_rule/window_color_logic_engine.h
     src/features/color_rule/color_logic_engine.cpp
@@ -226,6 +231,10 @@ set_tests_properties(cpp_runtime_logger_test PROPERTIES
 
 add_executable(eve_viola_performance_probe tools/performance_probe.cpp)
 target_link_libraries(eve_viola_performance_probe PRIVATE eve_viola_cpp_core user32)
+
+# Optional, reproducible measurements without live clients or desktop capture.
+add_executable(eve_viola_runtime_benchmark EXCLUDE_FROM_ALL tools/runtime_benchmark.cpp)
+target_link_libraries(eve_viola_runtime_benchmark PRIVATE eve_viola_cpp_core)
 
 add_executable(cpp_audio_feedback_manager_test tests/audio_feedback_manager_test.cpp)
 set_target_properties(cpp_audio_feedback_manager_test PROPERTIES AUTOMOC ON)

@@ -25,34 +25,33 @@ WindowCatalog::WindowCatalog(Enumerate enumerate, Clock clock, QObject* parent)
         }
     });
 }
+void WindowCatalog::refresh(qint64 now)
+{
+    // Date every shared presence result (including failures) from the actual
+    // enumeration. Reading a cached UI snapshot must never extend its lifetime.
+    lastAttemptAt_ = now;
+    try {
+        windows_ = enumerate_();
+    } catch (...) {
+        presenceError_ = std::current_exception();
+        throw;
+    }
+    refreshedAt_ = now;
+    presenceError_ = nullptr;
+}
 QList<WindowInfo> WindowCatalog::windows(bool forceRefresh)
 {
     const auto now = clock_();
     if (forceRefresh || !refreshedAt_ || now - *refreshedAt_ >= kSnapshotLifetimeMs) {
-        QList<WindowInfo> snapshot;
-        try { snapshot = enumerate_(); }
-        catch (...) {
-            presenceError_ = std::current_exception();
-            throw;
-        }
-        windows_ = std::move(snapshot);
-        refreshedAt_ = now;
-        presenceError_ = nullptr;
+        refresh(now);
     }
     return windows_;
 }
 bool WindowCatalog::isWindowPresent(std::uintptr_t hwnd)
 {
     const auto now = clock_();
-    if (!presenceCheckedAt_ || now - *presenceCheckedAt_ >= 2000) {
-        presenceCheckedAt_ = now;
-        try {
-            // Reuse a recent UI refresh too. All replica timers share this
-            // result, including failures, instead of enumerating independently.
-            static_cast<void>(windows());
-        } catch (...) {
-            presenceError_ = std::current_exception();
-        }
+    if (!lastAttemptAt_ || now - *lastAttemptAt_ >= kPresenceLifetimeMs) {
+        refresh(now);
     }
     if (presenceError_) { std::rethrow_exception(presenceError_); }
     return std::any_of(windows_.cbegin(), windows_.cend(),
@@ -60,6 +59,7 @@ bool WindowCatalog::isWindowPresent(std::uintptr_t hwnd)
 }
 void WindowCatalog::setMonitoring(bool enabled)
 {
+    if (timer_->isActive() == enabled) { return; }
     if (enabled) { timer_->start(); }
     else { timer_->stop(); }
 }

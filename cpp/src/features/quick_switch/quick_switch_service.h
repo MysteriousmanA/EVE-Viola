@@ -8,13 +8,13 @@
 
 inline constexpr int kRadialSwitchHoldDurationMs = 300;
 
-class NativeGateway;
+class ActivationCoordinator;
 
 class QuickSwitchService final : public QObject {
     Q_OBJECT
 
 public:
-    explicit QuickSwitchService(NativeGateway& gateway, QObject* parent = nullptr);
+    explicit QuickSwitchService(ActivationCoordinator& activation, QObject* parent = nullptr);
     ~QuickSwitchService() override;
 
     QuickSwitchService(const QuickSwitchService&) = delete;

@@ -1,4 +1,5 @@
 #include "ui/replica_window.h"
+#include "app/activation_coordinator.h"
 
 #include <utility>
 
@@ -44,7 +45,7 @@ void ReplicaWindow::setDesktopPetMode(DesktopPetMode mode)
     desktopPetMode_ = mode;
     audioFeedbackEnabled_ = mode == DesktopPetMode::Resident;
     colorLogicEngine_.resetNotificationObservation();
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     applyColorLogicEffects(colorLogicEngine_.resetPendingFeedback());
     if (mode != DesktopPetMode::Resident) { setVisible(false); }
 }
@@ -106,7 +107,7 @@ void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effect
             emit activeColorLogicSlotChanged(colorLogicEngine_.activeSlot());
             break;
         case ColorLogicEffectKind::SetFlashActive:
-            gateway_.setAutomaticTriggerActive(replicaId_, effect.flashActive);
+            activation_.setAutomaticTriggerActive(replicaId_, effect.flashActive);
             setFlashActive(effect.flashActive);
             break;
         }

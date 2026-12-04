@@ -47,11 +47,12 @@
 #include "ui/audio_feedback_manager.h"
 #include "features/replica/statistics_coordinator.h"
 #include "ui/main_window.h"
+#include "app/activation_coordinator.h"
 #include "ui/account_switch_controller.h"
 #include "ui/radial_switch_overlay.h"
 #include "ui/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
-#include "ui/logic_binding_source.h"
+#include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/pages/home/home_page.h"
@@ -290,7 +291,7 @@ private slots:
                 config.logicBindings.append(binding);
             }
         }
-        config.radialAccounts = {{"EVE - A", "Alpha", 1}, {"EVE - Offline", "", 2}};
+        config.quickSwitch.radialAccounts = {{"EVE - A", "Alpha", 1}, {"EVE - Offline", "", 2}};
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
         setMockWindow(0, 123, L"EVE - A"); setMockWindow(1, 456, L"EVE - B"); mockWindowCount = 2;
@@ -1267,6 +1268,59 @@ private slots:
         manager.close();
     }
 
+    void sharedLogicWakesOnlyForSampleAndAccountExpiry()
+    {
+        NativeGateway gateway(functions());
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        StatisticsCoordinator statistics(gateway);
+        statistics.stop(); // Deliver controlled samples without background captures.
+        AudioFeedbackManager audio([](QObject* parent) {
+            return new ControlledLogicAudioChannel(parent);
+        });
+        ReplicaWindow sample(1, gateway, activation, statistics, audio);
+        sample.selectSource({123, QStringLiteral("EVE - A")});
+        WindowColorLogicRuntime runtime(audio);
+        ColorRule first;
+        first.number = 1;
+        first.targetReplicaId = "sample";
+        first.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=5"), -1, "sample"}};
+        first.windowSwitches = {{"sample", QColor(Qt::green), 0}};
+        ColorRule second = first;
+        second.number = 2;
+        second.windowConditions[0].expression = ">=2";
+        second.windowSwitches = {{"sample", QColor(Qt::blue), 0}};
+        second.triggerFeedback = TriggerFeedback::Audio;
+        second.triggerFeedbackAudio = QStringLiteral("controlled-feedback.wav");
+        runtime.configure({first, second});
+        runtime.attach("sample", &sample);
+        QVERIFY(runtime.timer_.isSingleShot());
+        QVERIFY(!runtime.timer_.isActive());
+        emit sample.colorStatisticsChanged({10, 2, 0});
+        QVERIFY(runtime.timer_.isActive());
+        QCOMPARE(sample.borderColor(), QColor(Qt::green)); // First border wins even when the second flashes.
+        QVERIFY(sample.isFlashActive());
+        QCOMPARE(runtime.pending_.size(), 1);
+
+        // Shorten the sample lifetime independently of the account label.
+        runtime.engine_.observe("sample", {10, 2, 0}, runtime.clock_.elapsed(), 30);
+        runtime.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(runtime.pending_.isEmpty(), 1500);
+        QVERIFY(!sample.isFlashActive());
+        QVERIFY(runtime.accountTriggers_.contains(123));
+        QVERIFY(runtime.timer_.isActive());
+        runtime.recentAccountTriggers_[2].expiresAt = runtime.clock_.elapsed() + 30;
+        runtime.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(runtime.accountTriggers_.isEmpty(), 1500);
+        QVERIFY(!runtime.timer_.isActive());
+
+        emit sample.colorStatisticsChanged({10, 2, 0});
+        QVERIFY(runtime.accountTriggers_.contains(123));
+        sample.selectSource({456, QStringLiteral("EVE - B")});
+        QVERIFY(runtime.accountTriggers_.isEmpty());
+        QVERIFY(!runtime.timer_.isActive());
+        runtime.stop();
+    }
+
     void sharedLogicBorderAndMiddleClickSwitchBetweenRules()
     {
         NativeGateway gateway(functions());
@@ -1708,15 +1762,15 @@ private slots:
         MainWindow manager(gateway, freshConfigPath());
         // This test checks persistence, so real keyboard/mouse input must not gate activation.
         manager.findChild<QuickSwitchService*>()->stop();
-        gateway.setAutomaticActivationMouseQuietPeriodMs(100);
+        manager.activation_->setAutomaticActivationMouseQuietPeriodMs(100);
         auto* replica = manager.createReplica();
         replica->selectSource({123, QStringLiteral("EVE - Alpha")});
         replica->setStatisticsInterval(0);
         const int before = mockActivationCount.load();
-        gateway.queueAutomaticActivation(replica->replicaId(), 123, 0);
+        manager.activation_->queueAutomaticActivation(replica->replicaId(), 123, 0);
         replica->moveTo(QPoint(234, 345));
         QTest::qWait(650);
-        gateway.flushAutomaticActivations();
+        manager.activation_->flushAutomaticActivations();
         QTRY_COMPARE(mockActivationCount.load(), before + 1);
     }
 

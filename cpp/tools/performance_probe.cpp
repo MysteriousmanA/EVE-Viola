@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QCommandLineParser>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +18,17 @@
 #include "features/replica/statistics_coordinator.h"
 
 namespace {
+void stopAndDrain(StatisticsCoordinator& coordinator)
+{
+    coordinator.stop();
+    if (coordinator.isIdle()) { return; }
+    // A worker may still be capturing and have no posted completion yet.
+    // Keep processing the coordinator's queued callbacks until every worker returns.
+    QEventLoop drain;
+    QObject::connect(&coordinator, &StatisticsCoordinator::idle, &drain, &QEventLoop::quit);
+    drain.exec();
+}
+
 quint64 processCpuNs()
 {
     FILETIME creation{}, exit{}, kernel{}, user{};
@@ -170,8 +182,7 @@ int main(int argc, char* argv[])
         StatisticsDiagnostics warmupDiagnostics;
         QTimer::singleShot(warmup, &loop, [&] {
             // Drain warmup tasks before starting the measured scheduling window.
-            coordinator.stop();
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            stopAndDrain(coordinator);
             warmupDiagnostics = coordinator.diagnostics();
             logReady = PerformanceRecorder::initialize(reportPath + QStringLiteral(".jsonl"), &logError);
             deliveries = 0;
@@ -191,8 +202,11 @@ int main(int argc, char* argv[])
                << " enabled regions; warmup " << warmup << " ms, measurement " << duration << " ms.\n";
         output.flush();
         loop.exec();
-        coordinator.stop();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        const int outstanding = coordinator.diagnostics().activeBatches;
+        QElapsedTimer drain;
+        drain.start();
+        stopAndDrain(coordinator);
+        const auto drainMs = drain.elapsed();
         if (!logReady) {
             errors << logError << '\n';
             return 2;
@@ -208,6 +222,8 @@ int main(int argc, char* argv[])
                  ? QStringLiteral("legacy_bitmap_copy") : QStringLiteral("cached_dib_view")},
             {QStringLiteral("duration_ms"), duration},
             {QStringLiteral("warmup_ms"), warmup},
+            {QStringLiteral("in_flight_at_stop"), outstanding},
+            {QStringLiteral("drain_ms"), drainMs},
             {QStringLiteral("sources"), sourceInfo},
             {QStringLiteral("registrations"), registrations},
             {QStringLiteral("delivered_results"), static_cast<qint64>(deliveries)},
@@ -238,7 +254,8 @@ int main(int argc, char* argv[])
         }
         output << "Report: " << reportPath << "; delivered " << deliveries
                << "; unavailable " << unavailable << '\n';
-        return diagnostics.failedBatches == 0 && unavailable == 0 && deliveries != 0 ? 0 : 1;
+        return diagnostics.failedBatches == warmupDiagnostics.failedBatches
+            && unavailable == 0 && deliveries != 0 ? 0 : 1;
     } catch (const std::exception& error) {
         errors << error.what() << '\n';
         return 1;

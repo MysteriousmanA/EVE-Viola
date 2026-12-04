@@ -6,6 +6,7 @@
 #include <QtTest>
 
 #include "platform/native_gateway.h"
+#include "app/activation_coordinator.h"
 
 namespace {
 
@@ -283,14 +284,16 @@ private slots:
     {
         NativeGateway gateway(fakeFunctions());
 
-        QVERIFY(gateway.activateWindowWithCooldown(0x1234, 100));
-        QVERIFY(!gateway.activateWindowWithCooldown(0x5678, 100));
+        ActivationCoordinator activation([&gateway](std::uintptr_t hwnd) { return gateway.activateWindow(hwnd); });
+
+        QVERIFY(activation.activateWindowWithCooldown(0x1234, 100));
+        QVERIFY(!activation.activateWindowWithCooldown(0x5678, 100));
         QCOMPARE(state_.activateCount, 1);
         QCOMPARE(state_.activatedHwnd, std::uintptr_t{0x1234});
 
         QTest::qWait(120);
 
-        QVERIFY(gateway.activateWindowWithCooldown(0x5678, 100));
+        QVERIFY(activation.activateWindowWithCooldown(0x5678, 100));
         QCOMPARE(state_.activateCount, 2);
         QCOMPARE(state_.activatedHwnd, std::uintptr_t{0x5678});
     }

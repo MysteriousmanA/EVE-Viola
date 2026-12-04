@@ -4,7 +4,7 @@
 
 #include <QWidget>
 
-#include "config/config_types.h"
+#include "features/quick_switch/quick_switch_config.h"
 
 class QPushButton;
 class QComboBox;

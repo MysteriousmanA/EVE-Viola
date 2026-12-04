@@ -69,7 +69,22 @@ cmake --build --preset qt-release --clean-first
 
 不要把 `_CL_=/Z7` 作为常驻系统环境变量或项目标准修复。它会作用于所有编译命令，范围超过本次需要绕开的 CMake Debug 自检。上述烟测崩溃与全局参数或残留对象文件之间的确切因果关系未单独证明；干净重建是已验证有效的恢复步骤。
 
-## 3. 其他同时遇到的环境问题
+## 3. 增量编译后主窗口崩溃，Ninja 缺少头文件依赖
+
+一次回归中，主窗口创建图色运行时时发生堆损坏。运行时类新增了成员，构造函数已重新编译，但负责分配内存的 `main_window.cpp.obj` 仍沿用旧布局。Ninja 将该对象标为 `VALID`，同时显示 `#deps 0`。重新配置 CMake 不会修复已经生成的对象。
+
+本机在代码页 936 下重新配置时复现了问题。生成的 Ninja 规则中，中文包含文件前缀变成乱码，编译时的头文件列表直接出现在终端，Ninja 没有记录这些依赖。切到代码页 65001 后，前缀与编译输出一致。构建脚本现在临时切换代码页，结束时恢复原值，并在部署前抽查主窗口是否记录了运行时头文件。
+
+如果旧构建目录出现过这种现象，或依赖检查失败，在仓库根目录执行一次干净重建，随后重新运行 CTest。
+
+```powershell
+.\scripts\build_qt.ps1 -Configuration Release -SkipDeploy -CleanBuild
+& 'D:\Programming\Qt\Tools\CMake_64\bin\ctest.exe' --preset qt-release
+```
+
+若干净构建后仍缺少依赖，核对配置与编译阶段的 MSVC 语言环境，以及 Ninja 的 `msvc_deps_prefix` 与编译器 `/showIncludes` 输出是否一致。手动检查依赖时，使用 `CMakeCache.txt` 中 `CMAKE_MAKE_PROGRAM` 指定的 Ninja，避免混用不同版本的构建日志格式。
+
+## 4. 其他同时遇到的环境问题
 
 | 现象 | 处理思路 |
 | --- | --- |

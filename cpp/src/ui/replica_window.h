@@ -33,6 +33,8 @@ class QShowEvent;
 class QTimer;
 class QWheelEvent;
 
+class ActivationCoordinator;
+
 class ReplicaWindow final : public QWidget {
     Q_OBJECT
     Q_PROPERTY(
@@ -52,6 +54,7 @@ public:
     explicit ReplicaWindow(
         ReplicaId replicaId,
         NativeGateway& gateway,
+        ActivationCoordinator& activation,
         StatisticsCoordinator& statisticsCoordinator,
         AudioFeedbackManager& audioFeedbackManager,
         ClosedCallback onClosed = {},
@@ -207,6 +210,7 @@ private:
 
     ReplicaId replicaId_{};
     NativeGateway& gateway_;
+    ActivationCoordinator& activation_;
     StatisticsCoordinator& statisticsCoordinator_;
     AudioFeedbackManager& audioFeedbackManager_;
     ClosedCallback onClosed_;

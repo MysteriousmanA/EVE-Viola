@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <QHash>
 #include "config/config_types.h"
 
@@ -15,6 +16,7 @@ public:
         qint64 now, int validityMs, bool notificationOnly = false);
     void invalidate(const QString& replicaId, qint64 now);
     void expire(qint64 now);
+    [[nodiscard]] std::optional<qint64> nextExpiry() const;
     void resetObservations();
     void complete(quint64 token, bool succeeded);
     void suppress(quint64 token);
@@ -22,6 +24,7 @@ public:
     bool conditionMet(int ruleNumber, qint64 now) const;
     bool ruleActive(int ruleNumber) const;
     bool pending(quint64 token) const;
+    [[nodiscard]] bool watches(const QString& replicaId) const { return inputs_.contains(replicaId); }
     QList<PixelColorTarget> requiredColors(const QString& replicaId) const;
     int triggerCount(int ruleNumber) const;
 private:
@@ -38,6 +41,12 @@ private:
     bool conditionMet(const State& state, qint64 now) const;
     void refreshConditions(qint64 now);
     QList<State> states_;
+    QHash<int, qsizetype> stateIndexes_;
+    struct Input {
+        QList<qsizetype> rules;
+        QList<PixelColorTarget> colors;
+    };
+    QHash<QString, Input> inputs_;
     QHash<QString, Sample> samples_;
     quint64 nextToken_{}; // Never reset: stale feedback cannot complete a new trigger.
 };

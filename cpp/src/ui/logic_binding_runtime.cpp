@@ -1,5 +1,5 @@
 #include "ui/logic_binding_runtime.h"
-#include "ui/logic_binding_source.h"
+#include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "ui/window_color_logic_runtime.h"
 #include "ui/replica_window.h"

@@ -20,11 +20,13 @@ signals:
     void refreshed();
     void refreshFailed(const QString& message);
 private:
+    static constexpr int kPresenceLifetimeMs = 2000;
+    void refresh(qint64 now);
     Enumerate enumerate_;
     Clock clock_;
     QList<WindowInfo> windows_;
     std::optional<qint64> refreshedAt_;
-    std::optional<qint64> presenceCheckedAt_;
+    std::optional<qint64> lastAttemptAt_;
     std::exception_ptr presenceError_;
     QTimer* timer_{};
 };

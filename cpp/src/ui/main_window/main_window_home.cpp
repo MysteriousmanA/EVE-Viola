@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "app/activation_coordinator.h"
 
 #include <QLabel>
 #include "ui/pages/home/home_page.h"
@@ -43,7 +44,7 @@ QWidget* MainWindow::buildHomePage()
         applyRuntimePolicy();
     });
     connect(homeController_, &HomeController::mouseQuietPeriodChanged, this, [this](int milliseconds) {
-        gateway_.setAutomaticActivationMouseQuietPeriodMs(milliseconds);
+        activation_->setAutomaticActivationMouseQuietPeriodMs(milliseconds);
     });
     return homePage_;
 }

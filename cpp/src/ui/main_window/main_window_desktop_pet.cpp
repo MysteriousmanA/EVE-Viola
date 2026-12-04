@@ -29,7 +29,7 @@ void MainWindow::refreshDesktopPetLogicAccounts()
 {
     QStringList titles;
     QHash<QString, QString> nicknames;
-    for (const auto& account : config_.radialAccounts) {
+    for (const auto& account : config_.quickSwitch.radialAccounts) {
         titles.append(account.windowTitle);
         nicknames.insert(account.windowTitle, account.nickname.trimmed());
     }

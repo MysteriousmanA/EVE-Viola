@@ -1,6 +1,6 @@
 #include "features/quick_switch/quick_switch_service_impl.h"
 
-#include "platform/native_gateway.h"
+#include "app/activation_coordinator.h"
 
 #ifdef Q_OS_WIN
 
@@ -40,10 +40,10 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
     bool& pressed = keyboardPressedStates[index];
     if (keyDown && !pressed) {
         pressed = true;
-        gateway.noteInputPressed();
+        activation.noteInputPressed();
     } else if (keyUp && pressed) {
         pressed = false;
-        gateway.noteInputReleased();
+        activation.noteInputReleased();
     }
 
     KeyState& state = keyStates[index];
@@ -74,7 +74,7 @@ void QuickSwitchService::Impl::releaseTrackedKeyboardKeys() noexcept
     for (bool& pressed : keyboardPressedStates) {
         if (pressed) {
             pressed = false;
-            gateway.noteInputReleased();
+            activation.noteInputReleased();
         }
     }
 }

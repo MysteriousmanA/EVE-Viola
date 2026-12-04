@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config_types.h"
+#include "features/quick_switch/quick_switch_config.h"
 
 [[nodiscard]] QList<QString>
 orderedRadialAccountTitles(const QStringList& liveWindowTitles,

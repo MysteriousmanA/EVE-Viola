@@ -1,7 +1,6 @@
 #include "ui/main_window.h"
-#include "features/color_rule/logic_binding_plan.h"
+#include "features/color_rule/logic_replica_plan.h"
 #include "ui/logic_binding_runtime.h"
-#include "ui/logic_binding_source.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
@@ -11,6 +10,7 @@
 #include <QScopedValueRollback>
 #include <QSet>
 #include <QTimer>
+#include <utility>
 
 QWidget* MainWindow::buildLogicListPage()
 {
@@ -60,109 +60,26 @@ QWidget* MainWindow::buildLogicListPage()
 QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
     const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing)
 {
-    QList<ReplicaConfig> synchronized = replicas;
-    QHash<QString, int> indexById;
-    for (int index = 0; index < synchronized.size(); ++index) {
-        if (!synchronized[index].id.isEmpty()) { indexById.insert(synchronized[index].id, index); }
-    }
-
+    const auto configurations = replicas;
     QList<WindowInfo> sources;
     try {
         if (windowCatalog_) { sources = windowCatalog_->windows(); }
     } catch (const NativeException&) {
     }
 
-    QHash<QString, ReplicaConfig> required;
-    QHash<QString, WindowInfo> selectedSources;
-    const auto templates = colorLogicTemplates();
-    int positionIndex = synchronized.size();
-    for (auto& binding : config_.logicBindings) {
-        if (!binding.enabled) { continue; }
-        // Wait for the source so adding a row cannot create a redundant placeholder.
-        if (binding.sourceTitle.isEmpty() && binding.windowIds.isEmpty()) { continue; }
-        auto unassigned = binding;
-        unassigned.windowIds.clear();
-        const auto plan = planLogicBinding(unassigned, config_.colorRules, templates, 1);
-        if (!plan.error.isEmpty()) { continue; }
-
-        const auto* chosen = resolveLogicBindingSource(binding, sources);
-        const bool sourceResolved = chosen != nullptr;
-
-        for (auto window : plan.windows) {
-            const auto templateId = window.id.mid(QStringLiteral("logic:%1:").arg(binding.id).size());
-            const auto previousId = binding.windowIds.value(templateId, window.id);
-            const auto compatible = [&](const ReplicaConfig& candidate, bool allowUnbound) {
-                if (candidate.sourceTitle != binding.sourceTitle
-                    && !(allowUnbound && candidate.sourceTitle.isEmpty())) { return false; }
-                for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
-                    if (replicaController_.desiredConfig(it.key()).id != candidate.id || !it.value()) { continue; }
-                    const auto source = it.value()->source();
-                    if (source && (source->title != binding.sourceTitle
-                        || source->processName.compare(binding.sourceProcessName, Qt::CaseInsensitive) != 0)) { return false; }
-                }
-                bool knownPreset = false;
-                for (const auto& other : config_.logicBindings) {
-                    for (auto it = other.windowIds.cbegin(); it != other.windowIds.cend(); ++it) {
-                        if (it.value() != candidate.id) { continue; }
-                        if (it.key() != templateId) { return false; }
-                        knownPreset = true;
-                        if (other.id != binding.id && candidate.sourceTitle.isEmpty()
-                            && other.sourceTitle != binding.sourceTitle) { return false; }
-                    }
-                }
-                if (!knownPreset && candidate.id.startsWith(QStringLiteral("logic:"))) {
-                    if (!candidate.id.endsWith(QStringLiteral(":") + templateId)) { return false; }
-                    knownPreset = true;
-                }
-                return knownPreset || candidate.capturedRegion == window.capturedRegion;
-            };
-            int reuse = -1;
-            // Keep a saved association even after the user fine-tunes its rectangle.
-            const auto previous = indexById.constFind(previousId);
-            if (previous != indexById.cend() && compatible(synchronized.at(*previous), false)) {
-                reuse = *previous;
+    QMultiHash<QString, WindowInfo> activeSources;
+    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
+        if (it.value()) {
+            if (const auto source = it.value()->source()) {
+                activeSources.insert(replicaController_.desiredConfig(it.key()).id, *source);
             }
-            for (int index = 0; reuse < 0 && index < synchronized.size(); ++index) {
-                if (compatible(synchronized.at(index), false)) { reuse = index; }
-            }
-            if (reuse < 0 && previous != indexById.cend()
-                && compatible(synchronized.at(*previous), true)) { reuse = *previous; }
-            for (int index = 0; reuse < 0 && index < synchronized.size(); ++index) {
-                if (compatible(synchronized.at(index), true)) { reuse = index; }
-            }
-            // Startup refreshes can run before saved windows have been restored.
-            // Keep their saved associations until materialization is requested.
-            if (reuse < 0 && !createMissing) { continue; }
-            if (reuse >= 0) {
-                window.id = synchronized.at(reuse).id;
-            } else if (indexById.contains(window.id)) {
-                // A different source still uses this instance's original window.
-                window.id = QStringLiteral("logic:%1:%2:%3").arg(binding.id,
-                    QUuid::createUuid().toString(QUuid::WithoutBraces), templateId);
-            }
-            binding.windowIds.insert(templateId, window.id);
-            const auto existing = indexById.constFind(window.id);
-            if (existing == indexById.cend()) {
-                window.visible = true;
-                window.position = QPoint(x() + width() + 18 + (positionIndex % 10) * 24,
-                    y() + 40 + (positionIndex % 10) * 24);
-                window.sourceTitle = binding.sourceTitle;
-                indexById.insert(window.id, synchronized.size());
-                synchronized.append(window);
-                ++positionIndex;
-            } else {
-                const auto targets = window.statisticsColors;
-                window = synchronized.at(existing.value());
-                window.statisticsColors = targets;
-                window.sourceTitle = binding.sourceTitle;
-                synchronized[existing.value()] = window;
-            }
-            required.insert(window.id, window);
-            if (sourceResolved) { selectedSources.insert(window.id, *chosen); }
         }
     }
-
-    if (!materialize) { return synchronized; }
+    auto plan = planLogicReplicas(configurations, config_.logicBindings, config_.colorRules,
+        colorLogicTemplates(), sources, activeSources, QPoint(x() + width() + 18, y() + 40),
+        createMissing);
+    config_.logicBindings = std::move(plan.bindings);
+    if (!materialize) { return std::move(plan.configurations); }
 
     // Source and region changes emit synchronous signals while this batch is
     // still being applied. Refresh bindings only after the batch is complete.
@@ -174,87 +91,60 @@ QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
         const auto configId = replicaController_.desiredConfig(id).id;
         activeIds.insert(configId, id);
         if (auto* row = rows_.value(id, nullptr)) {
-            const bool managed = required.contains(configId);
+            const bool managed = plan.required.contains(configId);
             row->sourceCombo()->setEnabled(!managed);
             row->sourceCombo()->setToolTip(managed ? QStringLiteral("源窗口由逻辑列表统一管理")
                 : QStringLiteral("选择该小窗绑定的 EVE 窗口"));
         }
     }
     const auto oldDormant = replicaController_.dormantConfigs();
-    QHash<QString, ReplicaConfig> dormantById;
-    for (const auto& config : oldDormant) { dormantById.insert(config.id, config); }
+    const auto restore = planLogicReplicaRestore(plan,
+        QSet<QString>(activeIds.keyBegin(), activeIds.keyEnd()), oldDormant,
+        config_.restoreWindowsWithGame, createMissing);
 
-    QList<ReplicaConfig> dormantToKeep;
-    QList<ReplicaConfig> replicasToRestore;
-    QSet<QString> handledDormant;
-    for (const auto& dormant : oldDormant) {
-        if (activeIds.contains(dormant.id) && required.contains(dormant.id)) { continue; }
-        if (!required.contains(dormant.id)) {
-            dormantToKeep.append(dormant);
-            continue;
-        }
-        const auto updated = required.value(dormant.id);
-        handledDormant.insert(dormant.id);
-        if (updated.sourceTitle.isEmpty() || selectedSources.contains(updated.id)
-            || !config_.restoreWindowsWithGame) {
-            replicasToRestore.append(updated);
-        } else {
-            dormantToKeep.append(updated);
-        }
-    }
-
-    for (auto it = required.cbegin(); it != required.cend(); ++it) {
+    for (auto it = plan.required.cbegin(); it != plan.required.cend(); ++it) {
         const auto id = it.key();
         const auto& config = it.value();
-        if (activeIds.contains(id)) {
-            const auto replicaId = activeIds.value(id);
-            replicaController_.setDesiredConfig(replicaId, config);
-            auto* window = windows_.value(replicaId, nullptr);
-            if (!window) { continue; }
-            window->setStatisticsColors(config.statisticsColors);
-            if (auto* row = rows_.value(replicaId, nullptr)) {
-                if (row->statisticsColors() != config.statisticsColors) { row->setStatisticsColors(config.statisticsColors); }
-                row->sourceCombo()->setEnabled(false);
-                row->sourceCombo()->setToolTip(QStringLiteral("源窗口由逻辑列表统一管理"));
-            }
-            const auto selected = selectedSources.constFind(id);
-            if (selected != selectedSources.cend()) {
-                const auto current = window->source();
-                if (!current || current->hwnd != selected->hwnd) {
-                    window->selectSource(selected.value());
-                    if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {
-                        window->setCapturedRegion(config.capturedRegion);
-                    }
-                }
-            } else {
-                const auto current = window->source();
-                if (current && (config.sourceTitle.isEmpty() || current->title != config.sourceTitle)) {
-                    window->selectSource(WindowInfo{});
-                }
-                if (!window->source()) {
-                    if (auto* row = rows_.value(replicaId, nullptr)) { row->setSourceTitle(config.sourceTitle); }
-                }
-            }
-            continue;
+        const auto active = activeIds.constFind(id);
+        if (active == activeIds.cend()) { continue; }
+        const auto replicaId = active.value();
+        replicaController_.setDesiredConfig(replicaId, config);
+        auto* window = windows_.value(replicaId, nullptr);
+        if (!window) { continue; }
+        window->setStatisticsColors(config.statisticsColors);
+        if (auto* row = rows_.value(replicaId, nullptr)) {
+            if (row->statisticsColors() != config.statisticsColors) { row->setStatisticsColors(config.statisticsColors); }
+            row->sourceCombo()->setEnabled(false);
+            row->sourceCombo()->setToolTip(QStringLiteral("源窗口由逻辑列表统一管理"));
         }
-        if (dormantById.contains(id)) { continue; }
-        if (!createMissing) { continue; }
-        if (config_.restoreWindowsWithGame && !config.sourceTitle.isEmpty()
-            && !selectedSources.contains(id)) {
-            dormantToKeep.append(config);
+        const auto selected = plan.selectedSources.constFind(id);
+        if (selected != plan.selectedSources.cend()) {
+            const auto current = window->source();
+            if (!current || current->hwnd != selected->hwnd) {
+                window->selectSource(selected.value());
+                if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {
+                    window->setCapturedRegion(config.capturedRegion);
+                }
+            }
         } else {
-            replicasToRestore.append(config);
+            const auto current = window->source();
+            if (current && (config.sourceTitle.isEmpty() || current->title != config.sourceTitle)) {
+                window->selectSource(WindowInfo{});
+            }
+            if (!window->source()) {
+                if (auto* row = rows_.value(replicaId, nullptr)) { row->setSourceTitle(config.sourceTitle); }
+            }
         }
     }
 
-    if (dormantToKeep != oldDormant || !handledDormant.isEmpty()) {
+    if (restore.dormant != oldDormant) {
         replicaController_.clearDormant();
-        for (const auto& config : dormantToKeep) { replicaController_.appendDormant(config); }
+        for (const auto& config : restore.dormant) { replicaController_.appendDormant(config); }
     }
-    for (const auto& config : replicasToRestore) { restoreReplica(config, sources); }
+    for (const auto& config : restore.toRestore) { restoreReplica(config, sources); }
     refreshReplicaFilters();
     refreshReplicaGroups();
-    return synchronized;
+    return std::move(plan.configurations);
 }
 
 void MainWindow::refreshLogicBindings(bool force)

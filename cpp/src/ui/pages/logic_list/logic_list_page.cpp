@@ -1,6 +1,6 @@
 #include "ui/common/editor_dialogs.h"
 #include "ui/pages/logic_list/logic_list_page.h"
-#include "ui/logic_binding_source.h"
+#include "features/color_rule/logic_binding_source.h"
 #include "ui/common/page_widgets.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
 #include <QApplication>

@@ -1,6 +1,7 @@
 #include <stdexcept>
 #include <QtTest>
 #include <QTemporaryDir>
+#include <QTimer>
 #include "config/json_config_store.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include <QSemaphore>
@@ -371,6 +372,67 @@ private slots:
         QCOMPARE(catalog.windows().first().title, QStringLiteral("Alpha"));
     }
 
+    void cachedReadsDoNotExtendPresenceLifetime()
+    {
+        qint64 now = 0;
+        int calls = 0;
+        WindowCatalog catalog([&]() -> QList<WindowInfo> {
+            if (++calls == 1) { return {{1, QStringLiteral("Alpha")}}; }
+            return {};
+        }, [&] { return now; });
+
+        QCOMPARE(catalog.windows().size(), 1);
+        now = 1499;
+        QVERIFY(catalog.isWindowPresent(1));
+        QCOMPARE(calls, 1);
+        now = 2000;
+        QVERIFY(!catalog.isWindowPresent(1));
+        QCOMPARE(calls, 2);
+    }
+
+    void forcedRefreshSharesItsOwnPresenceDeadlineEvenOnFailure()
+    {
+        qint64 now = 0;
+        int calls = 0;
+        bool fail = false;
+        WindowCatalog catalog([&]() -> QList<WindowInfo> {
+            ++calls;
+            if (fail) { throw std::runtime_error("enumeration failed"); }
+            return {{1, QStringLiteral("Alpha")}};
+        }, [&] { return now; });
+
+        QVERIFY(catalog.isWindowPresent(1));
+        now = 400;
+        QCOMPARE(catalog.windows(true).size(), 1);
+        now = 2000;
+        QVERIFY(catalog.isWindowPresent(1));
+        QCOMPARE(calls, 2);
+
+        fail = true;
+        now = 2100;
+        QVERIFY_EXCEPTION_THROWN(static_cast<void>(catalog.windows(true)), std::runtime_error);
+        fail = false;
+        now = 4099;
+        QVERIFY_EXCEPTION_THROWN(static_cast<void>(catalog.isWindowPresent(1)), std::runtime_error);
+        QCOMPARE(calls, 3);
+        now = 4100;
+        QVERIFY(catalog.isWindowPresent(1));
+        QCOMPARE(calls, 4);
+    }
+
+    void enablingMonitoringAgainKeepsThePendingTick()
+    {
+        WindowCatalog catalog([] { return QList<WindowInfo>{}; }, [] { return 0; });
+        catalog.setMonitoring(true);
+        const auto* timer = catalog.findChild<QTimer*>();
+        QVERIFY(timer && timer->isActive());
+        const int id = timer->timerId();
+        catalog.setMonitoring(true);
+        QCOMPARE(timer->timerId(), id);
+        catalog.setMonitoring(false);
+        QVERIFY(!timer->isActive());
+    }
+
     void fortyReplicaChecksShareFiveAccountSnapshotAndObserveExit()
     {
         qint64 now = 0;
@@ -409,7 +471,7 @@ private slots:
             return {};
         }, [&] { return now; });
         for (int replica = 0; replica < 40; ++replica) {
-            QVERIFY_EXCEPTION_THROWN(catalog.isWindowPresent(1), std::runtime_error);
+            QVERIFY_EXCEPTION_THROWN(static_cast<void>(catalog.isWindowPresent(1)), std::runtime_error);
         }
         QCOMPARE(calls, 1);
         fail = false;
@@ -421,7 +483,7 @@ private slots:
         // A failed UI refresh must not turn a previous empty result into proof
         // that a newly bound source has exited.
         for (int replica = 0; replica < 40; ++replica) {
-            QVERIFY_EXCEPTION_THROWN(catalog.isWindowPresent(1), std::runtime_error);
+            QVERIFY_EXCEPTION_THROWN(static_cast<void>(catalog.isWindowPresent(1)), std::runtime_error);
         }
         QCOMPARE(calls, 3);
         fail = false;

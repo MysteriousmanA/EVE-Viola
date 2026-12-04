@@ -1,4 +1,5 @@
 #include "ui/replica_window.h"
+#include "app/activation_coordinator.h"
 
 #include <utility>
 
@@ -11,6 +12,7 @@
 ReplicaWindow::ReplicaWindow(
     ReplicaId replicaId,
     NativeGateway& gateway,
+    ActivationCoordinator& activation,
     StatisticsCoordinator& statisticsCoordinator,
     AudioFeedbackManager& audioFeedbackManager,
     ClosedCallback onClosed,
@@ -18,6 +20,7 @@ ReplicaWindow::ReplicaWindow(
     : QWidget(parent)
     , replicaId_(replicaId)
     , gateway_(gateway)
+    , activation_(activation)
     , statisticsCoordinator_(statisticsCoordinator)
     , audioFeedbackManager_(audioFeedbackManager)
     , onClosed_(std::move(onClosed))
@@ -57,7 +60,7 @@ ReplicaWindow::~ReplicaWindow()
 {
     colorLogicEngine_.resetNotificationObservation();
     statisticsCoordinator_.cancelFrame(replicaId_);
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     statisticsCoordinator_.remove(replicaId_);
     audioFeedbackManager_.cancelReplica(replicaId_);
 }

@@ -10,7 +10,6 @@
 #include <QJsonObject>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include "app/activation_coordinator.h"
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
 #include "runtime/performance_recorder.h"
@@ -216,15 +215,6 @@ void ThumbnailHandle::reset() noexcept
 
 NativeGateway::NativeGateway(NativeFunctions functions)
     : functions_(functions)
-    , activation_(std::make_unique<ActivationCoordinator>(
-          [activate = functions.activateWindow](std::uintptr_t hwnd) {
-              std::uintptr_t observed = 0;
-              const auto status = activate(hwnd, &observed);
-              if (status != 0) {
-                  throw NativeException(QStringLiteral("激活 EVE 窗口"), status, observed);
-              }
-              return observed;
-          }))
 {
     manualActivationPool_.setMaxThreadCount(1);
     if (!functions_.isComplete()) {
@@ -322,23 +312,7 @@ QFuture<std::optional<NativeException>> NativeGateway::activateWindowAsync(std::
         });
 }
 
-void NativeGateway::noteInputPressed() noexcept { activation_->noteInputPressed(); }
-void NativeGateway::noteInputReleased() noexcept { activation_->noteInputReleased(); }
-void NativeGateway::setAutomaticActivationMouseQuietPeriodMs(int milliseconds) noexcept
-{ activation_->setAutomaticActivationMouseQuietPeriodMs(milliseconds); }
-void NativeGateway::queueAutomaticActivation(std::uint64_t id, std::uintptr_t hwnd,
-    int cooldown, QString event, QString name, QString title)
-{ activation_->queueAutomaticActivation(id, hwnd, cooldown, std::move(event), std::move(name), std::move(title)); }
-void NativeGateway::setAutomaticTriggerActive(std::uint64_t id, bool active)
-{ activation_->setAutomaticTriggerActive(id, active); }
-void NativeGateway::cancelAutomaticActivation(std::uint64_t id)
-{ activation_->cancelAutomaticActivation(id); }
-void NativeGateway::flushAutomaticActivations() { activation_->flushAutomaticActivations(); }
-void NativeGateway::flushAutomaticActivationsAsync() { activation_->flushAutomaticActivationsAsync(); }
-bool NativeGateway::activateWindowWithCooldown(std::uintptr_t hwnd, int cooldown, std::uintptr_t* observed)
-{ return activation_->activateWindowWithCooldown(hwnd, cooldown, observed); }
 NativeGateway::~NativeGateway() = default;
-ActivationCoordinator& NativeGateway::activationCoordinator() noexcept { return *activation_; }
 
 QImage NativeGateway::captureWindow(std::uintptr_t hwnd) const
 {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "config/config_types.h"
-#include "platform/native_gateway.h"
+#include "platform/window_info.h"
 
 inline const WindowInfo* resolveLogicBindingSource(
     const LogicBindingConfig& binding, const QList<WindowInfo>& sources)

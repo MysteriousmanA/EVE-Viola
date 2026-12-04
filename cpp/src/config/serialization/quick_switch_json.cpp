@@ -88,7 +88,7 @@ QJsonArray radialAccountsToJson(const QList<RadialAccountConfig>& configs)
     }
     return result;
 }
-void parseQuickSwitchConfig(const QJsonObject& object, AppConfig& config)
+void parseQuickSwitchConfig(const QJsonObject& object, QuickSwitchConfig& config)
 {
     const QJsonValue previousClientKeysValue = object.value(QStringLiteral("previousClientKeys"));
     const QJsonValue nextClientKeysValue = object.value(QStringLiteral("nextClientKeys"));
@@ -117,7 +117,7 @@ void parseQuickSwitchConfig(const QJsonObject& object, AppConfig& config)
     config.radialSwitchRecentSeconds = qBound(1,
         object.value(QStringLiteral("radialSwitchRecentSeconds")).toInt(10), 3600);
 }
-QJsonObject quickSwitchConfigToJson(const AppConfig& config)
+QJsonObject quickSwitchConfigToJson(const QuickSwitchConfig& config)
 {
     const QStringList previousClientKeys = normalizeQuickSwitchKeys(config.previousClientKeys);
     const QStringList nextClientKeys =

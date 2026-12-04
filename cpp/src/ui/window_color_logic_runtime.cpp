@@ -2,6 +2,9 @@
 #include "ui/replica_window.h"
 #include "ui/audio_feedback_manager.h"
 #include <QScopedValueRollback>
+#include <algorithm>
+#include <limits>
+#include <utility>
 
 namespace {
 // Separate request owners from runtime replica IDs.
@@ -11,9 +14,9 @@ WindowColorLogicRuntime::WindowColorLogicRuntime(AudioFeedbackManager& audio, QO
     : QObject(parent), audio_(audio)
 {
     clock_.start();
-    timer_.setInterval(250);
+    timer_.setSingleShot(true);
+    timer_.setTimerType(Qt::PreciseTimer);
     connect(&timer_, &QTimer::timeout, this, &WindowColorLogicRuntime::refresh);
-    timer_.start();
     connect(&audio_, &AudioFeedbackManager::feedbackCompleted, this,
         [this](quint64 owner, quint64 token) { if (owner == requestOwner(token)) { finish(token, true); } });
     connect(&audio_, &AudioFeedbackManager::feedbackFailed, this,
@@ -28,7 +31,10 @@ void WindowColorLogicRuntime::configure(const QList<ColorRule>& rules,
         if (!rules.contains(pending_.value(token).rule)) { cancel(token); }
     }
     for (const auto& previous : rules_) {
-        if (!rules.contains(previous)) { triggeredRules_.remove(previous.number); }
+        if (!rules.contains(previous)) {
+            triggeredRules_.remove(previous.number);
+            recentAccountTriggers_.remove(previous.number);
+        }
     }
     rules_ = rules;
     middleClickSwitches_ = middleClickSwitches;
@@ -50,6 +56,8 @@ void WindowColorLogicRuntime::attach(const QString& id, ReplicaWindow* window)
     connect(window, &ReplicaWindow::colorStatisticsChanged, this,
         [this, id](const PixelStatistics& statistics) { observe(id, statistics); });
     connect(window, &ReplicaWindow::pixelStatisticsUnavailable, this, [this, id] { invalidate(id); });
+    // Source invalidation precedes rebinding. Recheck account labels once the new HWND is known.
+    connect(window, &ReplicaWindow::sourceTitleChanged, this, &WindowColorLogicRuntime::refresh);
     connect(window, &ReplicaWindow::sharedLogicToggleRequested, this,
         [this, id] { toggleRulesForWindow(id); });
     connect(window, &ReplicaWindow::closed, this, [this, id] { detach(id); });
@@ -74,10 +82,13 @@ void WindowColorLogicRuntime::detach(const QString& id)
 }
 void WindowColorLogicRuntime::observe(const QString& id, const PixelStatistics& statistics)
 {
-    if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb) { return; }
+    if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb || !engine_.watches(id)) { return; }
+    const auto now = clock_.elapsed();
+    // Cancel expired feedback before a late sample can make its condition true again.
+    if (scheduledExpiry_ && now >= *scheduledExpiry_) { refresh(); }
     const auto window = windows_.value(id);
     if (!window || window->statisticsIntervalMs() <= 0) { return; }
-    const auto triggers = engine_.observe(id, statistics, clock_.elapsed(),
+    const auto triggers = engine_.observe(id, statistics, now,
         qMax(3000, window->statisticsIntervalMs() * 2), mode_ == DesktopPetMode::Fish);
     // Publish every detected trigger before any feedback can finish, jump state,
     // or synchronously notify observers. Eligibility lasts ten seconds from detection.
@@ -88,7 +99,7 @@ void WindowColorLogicRuntime::observe(const QString& id, const PixelStatistics& 
                 {trigger.rule, static_cast<quintptr>(target->source()->hwnd), clock_.elapsed() + 10000});
         }
     }
-    refreshAccountTriggers();
+    if (!triggers.isEmpty()) { refreshAccountTriggers(); }
     {
         const QScopedValueRollback guard(batchingRefresh_, true);
         for (const auto& trigger : triggers) {
@@ -117,11 +128,12 @@ void WindowColorLogicRuntime::invalidate(const QString& id)
 }
 void WindowColorLogicRuntime::refreshAccountTriggers()
 {
+    if (recentAccountTriggers_.isEmpty() && accountTriggers_.isEmpty()) { return; }
     const auto now = clock_.elapsed();
     for (auto it = recentAccountTriggers_.begin(); it != recentAccountTriggers_.end();) {
         const auto target = windows_.value(it->rule.targetReplicaId);
         if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb || now >= it->expiresAt
-            || !rules_.contains(it->rule) || !target || !target->source()
+            || !target || !target->source()
             || static_cast<quintptr>(target->source()->hwnd) != it->hwnd) {
             it = recentAccountTriggers_.erase(it);
         } else { ++it; }
@@ -159,38 +171,48 @@ void WindowColorLogicRuntime::refresh()
     for (int number : triggeredRules_.values()) {
         if (!engine_.conditionMet(number, clock_.elapsed())) { triggeredRules_.remove(number); }
     }
-    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
-        bool active = false;
-        QColor borderColor;
-        if (!stopped_ && mode_ == DesktopPetMode::Resident) {
-            for (const auto& rule : rules_) {
-                bool hasBorderTargets = false;
-                bool selectedBorder = false;
-                for (const auto& setting : rule.windowSwitches) {
-                    if (!setting.borderColor.isValid()) { continue; }
-                    hasBorderTargets = true;
-                    selectedBorder = selectedBorder || setting.replicaId == it.key();
+    QHash<QString, QColor> borders;
+    QSet<QString> flashing;
+    if (!stopped_ && mode_ == DesktopPetMode::Resident) {
+        for (const auto& rule : std::as_const(rules_)) {
+            if (!engine_.ruleActive(rule.number)) { continue; }
+            const bool flash = triggeredRules_.contains(rule.number);
+            bool hasBorderTargets = false;
+            for (const auto& setting : rule.windowSwitches) {
+                if (!setting.borderColor.isValid()) { continue; }
+                hasBorderTargets = true;
+                // First configured border wins. Every matching rule can still request flashing.
+                if (!borders.contains(setting.replicaId)) {
+                    borders.insert(setting.replicaId, setting.borderColor);
                 }
-                // Feedback uses its own target; flashing follows the selected state borders.
-                // Preserve the default target for rules without explicit border settings.
-                const bool flashTarget = hasBorderTargets ? selectedBorder : rule.targetReplicaId == it.key();
-                active = active || (triggeredRules_.contains(rule.number) && flashTarget
-                    && engine_.conditionMet(rule.number, clock_.elapsed()));
-                if (!borderColor.isValid() && engine_.ruleActive(rule.number)) {
-                    for (const auto& setting : rule.windowSwitches) {
-                        if (setting.replicaId == it.key() && setting.borderColor.isValid()) {
-                            borderColor = setting.borderColor;
-                            break;
-                        }
-                    }
-                }
+                if (flash) { flashing.insert(setting.replicaId); }
             }
-        }
-        if (it.value()) {
-            it.value()->setSharedLogicBorderColor(borderColor);
-            it.value()->setSharedFlashActive(active);
+            if (flash && !hasBorderTargets) { flashing.insert(rule.targetReplicaId); }
         }
     }
+    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
+        if (it.value()) {
+            it.value()->setSharedLogicBorderColor(borders.value(it.key()));
+            it.value()->setSharedFlashActive(flashing.contains(it.key()));
+        }
+    }
+    scheduleExpiry();
+}
+void WindowColorLogicRuntime::scheduleExpiry()
+{
+    auto next = engine_.nextExpiry();
+    for (const auto& trigger : std::as_const(recentAccountTriggers_)) {
+        if (!next || trigger.expiresAt < *next) { next = trigger.expiresAt; }
+    }
+    if (stopped_ || !next) {
+        timer_.stop();
+        scheduledExpiry_.reset();
+        return;
+    }
+    if (timer_.isActive() && scheduledExpiry_ == next) { return; }
+    scheduledExpiry_ = next;
+    const auto delay = std::clamp<qint64>(*next - clock_.elapsed(), 0, std::numeric_limits<int>::max());
+    timer_.start(static_cast<int>(delay));
 }
 void WindowColorLogicRuntime::toggleRulesForWindow(const QString& id)
 {

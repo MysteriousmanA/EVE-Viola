@@ -69,6 +69,85 @@ class StatisticsCoordinatorTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sleepsUntilActualDeadlineAndStopsWithoutRegistrations()
+    {
+        qint64 now = 0;
+        ManualExecutor executor;
+        StatisticsCoordinator coordinator([&] { return now; },
+            [](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { executor.submit(std::move(task)); });
+        auto* timer = coordinator.findChild<QTimer*>();
+        QVERIFY(timer);
+        coordinator.upsert(1, 77, std::nullopt, 60000);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        QVERIFY(!timer->isActive()); // Completion is the only useful wakeup.
+        now = 125;
+        executor.runFirst();
+        QVERIFY(timer->isActive());
+        QCOMPARE(timer->interval(), 59875);
+        coordinator.remove(1);
+        QVERIFY(!timer->isActive());
+    }
+
+    void editsDoNotPostponeOverdueSamplesOrUseTransientSourcePhases()
+    {
+        qint64 now = 0;
+        ManualExecutor executor;
+        QList<std::uintptr_t> captured;
+        StatisticsCoordinator coordinator([&] { return now; },
+            [&](std::uintptr_t source, const QList<std::optional<QRect>>& regions) {
+                captured.append(source);
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { executor.submit(std::move(task)); });
+        coordinator.upsert(1, 11, std::nullopt, 3000);
+        coordinator.upsert(2, 22, std::nullopt, 3000);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        now = 100;
+        coordinator.upsert(3, 33, std::nullopt, 1500);
+        coordinator.remove(3);
+        executor.runFirst(); // Completion must not cancel the pending planning pass.
+        QVERIFY(coordinator.findChild<QTimer*>()->isActive());
+        now = 1501;
+        coordinator.upsert(2, 22, QRect(1, 2, 3, 4), 3000);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        now = 3001;
+        coordinator.upsert(2, 22, QRect(2, 2, 3, 4), 3000);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        QCOMPARE(captured, QList<std::uintptr_t>({11, 22, 11}));
+    }
+
+    void longPauseSkipsMissedBeatsWithoutReplayingOrDoubleCounting()
+    {
+        qint64 now = 0;
+        ManualExecutor executor;
+        StatisticsCoordinator coordinator([&] { return now; },
+            [](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { executor.submit(std::move(task)); });
+        coordinator.upsert(1, 11, std::nullopt, 1500);
+        coordinator.processDue();
+        now = 86400000;
+        coordinator.processDue();
+        coordinator.processDue();
+        QCOMPARE(coordinator.diagnostics().skippedIntervals, quint64{57600});
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        now += 1499;
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 0);
+        ++now;
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+    }
+
     void alignsHarmonicIntervals_data()
     {
         QTest::addColumn<bool>("sameSource");
@@ -360,6 +439,40 @@ private slots:
         QCOMPARE(ready.count(), 3); // Rephasing still respects the source cooldown.
         const auto result = qvariant_cast<PixelStatistics>(ready.last()[1]);
         QCOMPARE(result.count({QStringLiteral("#00ff00"), 0}), qsizetype{1});
+    }
+
+    void busyFrameWorkersDeferPlanningAndMergeNewlyDueRegions()
+    {
+        qint64 now = 0;
+        ManualExecutor executor;
+        QList<std::optional<QRect>> captured;
+        StatisticsCoordinator coordinator([&] { return now; },
+            [&](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+                captured = regions;
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { executor.submit(std::move(task)); },
+            [](std::uintptr_t) { return QImage(1, 1, QImage::Format_RGB32); }, nullptr);
+        QVERIFY(coordinator.requestFrame(1, 101));
+        QVERIFY(coordinator.requestFrame(2, 102));
+        coordinator.upsert(3, 103, QRect(0, 0, 1, 1), 1500);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 2);
+        QCOMPARE(coordinator.diagnostics().activeBatches, 0);
+        auto* timer = coordinator.findChild<QTimer*>();
+        QVERIFY(timer && !timer->isActive());
+        coordinator.cancelFrame(1); // Still occupies a worker until the task finishes.
+        now = 100;
+        coordinator.upsert(4, 103, QRect(1, 0, 1, 1), 1500);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 2);
+        executor.runFirst();
+        QVERIFY(timer->isActive());
+        coordinator.processDue();
+        QCOMPARE(coordinator.diagnostics().activeBatches, 1);
+        executor.runFirst();
+        executor.runFirst();
+        QCOMPARE(captured.size(), 2);
+        QVERIFY(coordinator.isIdle());
     }
 
     void changingStatisticsRegistrationDoesNotCancelAnInteractiveFrame()

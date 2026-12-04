@@ -4,9 +4,9 @@
 
 #ifdef Q_OS_WIN
 
-QuickSwitchService::Impl::Impl(QuickSwitchService* service, NativeGateway& nativeGateway)
+QuickSwitchService::Impl::Impl(QuickSwitchService* service, ActivationCoordinator& activationCoordinator)
     : owner(service)
-    , gateway(nativeGateway)
+    , activation(activationCoordinator)
 {
     for (auto& direction : keyboardDirections) {
         direction.store(kNoDirection, std::memory_order_relaxed);

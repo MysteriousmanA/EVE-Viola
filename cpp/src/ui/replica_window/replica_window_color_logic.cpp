@@ -1,11 +1,12 @@
 #include "ui/replica_window.h"
+#include "app/activation_coordinator.h"
 
 void ReplicaWindow::setColorRules(const QList<ColorRule>& rules)
 {
     if (appliedColorRules_ == rules) { return; }
     colorLogicEngine_.resetNotificationObservation();
     appliedColorRules_ = rules;
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     applyColorLogicEffects(colorLogicEngine_.setRules(rules));
     syncStatisticsRegistration();
     emit settingsChanged();
@@ -18,7 +19,7 @@ void ReplicaWindow::setColorLogicSlot(int slotIndex, int ruleNumber)
     }
     if (colorLogicEngine_.ruleNumberForSlot(slotIndex) == ruleNumber) { return; }
     colorLogicEngine_.resetNotificationObservation();
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     applyColorLogicEffects(colorLogicEngine_.setSlotRule(slotIndex, ruleNumber));
     syncStatisticsRegistration();
     emit settingsChanged();
@@ -32,7 +33,7 @@ void ReplicaWindow::setColorLogicEnabled(bool enabled)
     colorLogicEngine_.resetNotificationObservation();
     applyColorLogicEffects(colorLogicEngine_.setEnabled(enabled));
     if (!enabled) {
-        gateway_.cancelAutomaticActivation(replicaId_);
+        activation_.cancelAutomaticActivation(replicaId_);
     }
     applyColorLogicBorder();
     emit settingsChanged();
@@ -45,7 +46,7 @@ void ReplicaWindow::setActiveColorLogicSlot(int slotIndex)
         return;
     }
     colorLogicEngine_.resetNotificationObservation();
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     applyColorLogicEffects(colorLogicEngine_.setActiveSlot(slotIndex));
     applyColorLogicBorder();
     emit settingsChanged();
@@ -141,7 +142,7 @@ void ReplicaWindow::cancelSharedColorLogic(quint64 token) { sharedPopupCallbacks
 void ReplicaWindow::setSharedFlashActive(bool active)
 {
     if (flashActive_ == active) { return; }
-    gateway_.setAutomaticTriggerActive(replicaId_, active);
-    if (!active) { gateway_.cancelAutomaticActivation(replicaId_); }
+    activation_.setAutomaticTriggerActive(replicaId_, active);
+    if (!active) { activation_.cancelAutomaticActivation(replicaId_); }
     setFlashActive(active);
 }

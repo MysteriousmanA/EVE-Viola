@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QWidget>
 #include "features/quick_switch/quick_switch_service.h"
+#include "features/quick_switch/radial_account_order.h"
 #include "runtime/runtime_logger.h"
 #include "platform/window_catalog.h"
 #include "ui/radial_switch_overlay.h"
@@ -68,7 +69,7 @@ RadialAccountClients buildRadialAccountClients(
 
 } // namespace
 AccountSwitchController::AccountSwitchController(NativeGateway& gateway, WindowCatalog& catalog,
-    const AppConfig& config, QuickSwitchService& service, QWidget* host)
+    const QuickSwitchConfig& config, QuickSwitchService& service, QWidget* host)
     : QObject(host), gateway_(gateway), catalog_(catalog), config_(config), quickSwitchService_(service)
 {
     clock_.start();

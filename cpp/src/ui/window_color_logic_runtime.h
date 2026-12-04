@@ -30,6 +30,7 @@ private:
     void observe(const QString& id, const PixelStatistics& statistics);
     void invalidate(const QString& id);
     void refresh();
+    void scheduleExpiry();
     void execute(quint64 token);
     void finish(quint64 token, bool success);
     void cancel(quint64 token);
@@ -45,6 +46,7 @@ private:
     QHash<quint64, Pending> pending_;
     QElapsedTimer clock_;
     QTimer timer_;
+    std::optional<qint64> scheduledExpiry_;
     DesktopPetMode mode_{DesktopPetMode::Resident};
     bool stopped_{};
     bool batchingRefresh_{};

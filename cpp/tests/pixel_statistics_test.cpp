@@ -46,6 +46,51 @@ class PixelStatisticsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void plannedScanMatchesIndependentReferenceOnOffsetRows()
+    {
+        QImage image(53, 19, QImage::Format_ARGB32);
+        QRandomGenerator random(0x53219u);
+        for (int y = 0; y < image.height(); ++y) {
+            auto* row = reinterpret_cast<QRgb*>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x) {
+                row[x] = random.generate();
+            }
+        }
+        const QList<PixelColorTarget> targets{
+            {QStringLiteral("#010203"), 63}, {QStringLiteral("#fefdfc"), 63},
+            {QStringLiteral("#808080"), 96}, {QStringLiteral("#808080"), 255}};
+        const auto plan = compilePixelStatisticsPlan(targets);
+        for (const int width : {1, 7, 16, 37}) {
+            const QRect region(3, 2, width, 13);
+            const auto result = calculatePlannedPixelStatistics(image.constBits(),
+                image.width(), image.height(), image.bytesPerLine(), region, plan);
+            QCOMPARE(result.pixelCount, region.width() * region.height());
+            qsizetype red = 0, white = 0, blue = 0;
+            QList<qsizetype> hits(targets.size(), 0);
+            for (int y = region.top(); y <= region.bottom(); ++y) {
+                for (int x = region.left(); x <= region.right(); ++x) {
+                    const QRgb pixel = image.pixel(x, y);
+                    const int r = qRed(pixel), g = qGreen(pixel), b = qBlue(pixel);
+                    red += referenceIsRed(pixel);
+                    const int low = std::min({r, g, b});
+                    white += low >= 180 && std::max({r, g, b}) - low <= 40;
+                    blue += std::max({std::abs(r - 48), std::abs(g - 79), std::abs(b - 91)}) <= 16;
+                    for (qsizetype i = 0; i < targets.size(); ++i) {
+                        const QColor target(targets[i].color);
+                        hits[i] += std::max({std::abs(r - target.red()), std::abs(g - target.green()),
+                            std::abs(b - target.blue())}) <= targets[i].tolerance;
+                    }
+                }
+            }
+            QCOMPARE(result.redCount, red);
+            QCOMPARE(result.whiteCount, white);
+            QCOMPARE(result.blueCount, blue);
+            for (qsizetype i = 0; i < targets.size(); ++i) {
+                QCOMPARE(result.count(targets[i]), hits[i]);
+            }
+        }
+    }
+
     void compiledPlanPreservesClippingStrideAndCanBeReused()
     {
         // Two visible pixels per row, with a third padding pixel that must not count.

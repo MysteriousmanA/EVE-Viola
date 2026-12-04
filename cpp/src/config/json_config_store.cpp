@@ -67,7 +67,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     parseApplicationOptions(root, loaded);
     const bool migrateSizeLock = loaded.lockReplicaSize
         && !root.contains(QStringLiteral("lockedReplicaSizeIds"));
-    parseQuickSwitchConfig(root, loaded);
+    parseQuickSwitchConfig(root, loaded.quickSwitch);
     std::array<QJsonObject, kPresetCount> presetRoots;
     for (int index = 0; index < kPresetCount; ++index) {
         if (!readJsonObject(

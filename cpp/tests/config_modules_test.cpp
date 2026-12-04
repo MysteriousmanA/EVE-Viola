@@ -21,16 +21,16 @@ private slots:
     void radialRecentSecondsDefaultRoundTripAndBounds()
     {
         AppConfig config;
-        parseQuickSwitchConfig({}, config);
-        QCOMPARE(config.radialSwitchRecentSeconds, 10);
-        config.radialSwitchRecentSeconds = 37;
+        parseQuickSwitchConfig({}, config.quickSwitch);
+        QCOMPARE(config.quickSwitch.radialSwitchRecentSeconds, 10);
+        config.quickSwitch.radialSwitchRecentSeconds = 37;
         AppConfig decoded;
-        parseQuickSwitchConfig(quickSwitchConfigToJson(config), decoded);
-        QCOMPARE(decoded.radialSwitchRecentSeconds, 37);
-        parseQuickSwitchConfig({{QStringLiteral("radialSwitchRecentSeconds"), -1}}, decoded);
-        QCOMPARE(decoded.radialSwitchRecentSeconds, 1);
-        parseQuickSwitchConfig({{QStringLiteral("radialSwitchRecentSeconds"), 99999}}, decoded);
-        QCOMPARE(decoded.radialSwitchRecentSeconds, 3600);
+        parseQuickSwitchConfig(quickSwitchConfigToJson(config.quickSwitch), decoded.quickSwitch);
+        QCOMPARE(decoded.quickSwitch.radialSwitchRecentSeconds, 37);
+        parseQuickSwitchConfig({{QStringLiteral("radialSwitchRecentSeconds"), -1}}, decoded.quickSwitch);
+        QCOMPARE(decoded.quickSwitch.radialSwitchRecentSeconds, 1);
+        parseQuickSwitchConfig({{QStringLiteral("radialSwitchRecentSeconds"), 99999}}, decoded.quickSwitch);
+        QCOMPARE(decoded.quickSwitch.radialSwitchRecentSeconds, 3600);
     }
     void statisticsIntervalsMigrateLegacyFastValuesAndPreserveDisabledAndSlowValues()
     {
@@ -63,8 +63,8 @@ private slots:
         replica.position = QPoint(-1920, 100);
         replica.capturedRegion = QRect(10, 20, 80, 90);
         config.replicas.append(replica);
-        config.previousClientKeys = {QStringLiteral("Mouse4")};
-        config.nextClientKeys = {QStringLiteral("KeyboardVK:41:0")};
+        config.quickSwitch.previousClientKeys = {QStringLiteral("Mouse4")};
+        config.quickSwitch.nextClientKeys = {QStringLiteral("KeyboardVK:41:0")};
         const auto section = replicasSectionToJson(config);
         QVERIFY(section.value(QStringLiteral("replicas")).isArray());
         QVERIFY(section.value(QStringLiteral("keepInTray")).toBool());
@@ -74,12 +74,12 @@ private slots:
         AppConfig decoded;
         decoded.replicas = parseReplicas(section.value(QStringLiteral("replicas")).toArray());
         parseApplicationOptions(section, decoded);
-        parseQuickSwitchConfig(section, decoded);
+        parseQuickSwitchConfig(section, decoded.quickSwitch);
         QCOMPARE(decoded.replicas, config.replicas);
         QCOMPARE(decoded.keepInTray, config.keepInTray);
         QCOMPARE(decoded.automaticActivationCooldownMs, config.automaticActivationCooldownMs);
-        QCOMPARE(decoded.previousClientKeys, config.previousClientKeys);
-        QCOMPARE(decoded.nextClientKeys, config.nextClientKeys);
+        QCOMPARE(decoded.quickSwitch.previousClientKeys, config.quickSwitch.previousClientKeys);
+        QCOMPARE(decoded.quickSwitch.nextClientKeys, config.quickSwitch.nextClientKeys);
         PresetConfig preset;
         preset.name = QStringLiteral("test");
         preset.hasConfig = true;
@@ -107,17 +107,17 @@ private slots:
                         QJsonObject{{QStringLiteral("windowTitle"), QStringLiteral("B")},
                                     {QStringLiteral("position"), 1}}}}};
         AppConfig config;
-        parseQuickSwitchConfig(object, config);
-        QCOMPARE(config.previousClientKeys, QStringList{QStringLiteral("PageUp")});
-        QCOMPARE(config.nextClientKeys, QStringList{QStringLiteral("Mouse5")});
-        QCOMPARE(config.radialSwitchKey, kDefaultRadialSwitchKey);
-        QCOMPARE(config.radialAccounts.size(), 2);
-        QCOMPARE(config.radialAccounts.first().windowTitle, QStringLiteral("A"));
-        QCOMPARE(config.radialAccounts.last().position, 2);
+        parseQuickSwitchConfig(object, config.quickSwitch);
+        QCOMPARE(config.quickSwitch.previousClientKeys, QStringList{QStringLiteral("PageUp")});
+        QCOMPARE(config.quickSwitch.nextClientKeys, QStringList{QStringLiteral("Mouse5")});
+        QCOMPARE(config.quickSwitch.radialSwitchKey, kDefaultRadialSwitchKey);
+        QCOMPARE(config.quickSwitch.radialAccounts.size(), 2);
+        QCOMPARE(config.quickSwitch.radialAccounts.first().windowTitle, QStringLiteral("A"));
+        QCOMPARE(config.quickSwitch.radialAccounts.last().position, 2);
         AppConfig roundTrip;
-        parseQuickSwitchConfig(quickSwitchConfigToJson(config), roundTrip);
-        QCOMPARE(roundTrip.radialAccounts, config.radialAccounts);
-        QCOMPARE(roundTrip.previousClientKeys, config.previousClientKeys);
+        parseQuickSwitchConfig(quickSwitchConfigToJson(config.quickSwitch), roundTrip.quickSwitch);
+        QCOMPARE(roundTrip.quickSwitch.radialAccounts, config.quickSwitch.radialAccounts);
+        QCOMPARE(roundTrip.quickSwitch.previousClientKeys, config.quickSwitch.previousClientKeys);
         QCOMPARE(normalizeQuickSwitchKeys(
                      {QStringLiteral("Mouse4"), QStringLiteral("Mouse4"), QStringLiteral("bad")}),
                  QStringList{QStringLiteral("Mouse4")});
@@ -128,9 +128,9 @@ private slots:
         AppConfig config;
         parseQuickSwitchConfig({{QStringLiteral("previousClientKey"), QStringLiteral("Mouse4")},
                                 {QStringLiteral("nextClientKey"), QStringLiteral("Mouse5")}},
-                               config);
-        QCOMPARE(config.previousClientKeys, QStringList{QStringLiteral("Mouse4")});
-        QCOMPARE(config.nextClientKeys, QStringList{QStringLiteral("Mouse5")});
+                               config.quickSwitch);
+        QCOMPARE(config.quickSwitch.previousClientKeys, QStringList{QStringLiteral("Mouse4")});
+        QCOMPARE(config.quickSwitch.nextClientKeys, QStringList{QStringLiteral("Mouse5")});
         int nextNumber = 1;
         const auto rules =
             parseColorRules(QJsonArray{QJsonObject{

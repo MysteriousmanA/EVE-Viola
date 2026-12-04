@@ -6,7 +6,7 @@
 #include "runtime/runtime_logger.h"
 #include <exception>
 #include <QJsonObject>
-QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, AppConfig &config,
+QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickSwitchConfig &config,
                                              QuickSwitchService &service, WindowCatalog &catalog,
                                              AccountSwitchController &accounts)
     : QObject(&page), quickSwitchPage_(&page), config_(config), quickSwitchService_(&service),

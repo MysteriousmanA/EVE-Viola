@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "app/activation_coordinator.h"
 #include "features/color_rule/color_rule_config.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "features/region_preset/preset_service.h"
@@ -60,7 +61,7 @@ void MainWindow::showConfigurationLoadWarning(const QString& loadError)
 
 void MainWindow::refreshConfigurationPages()
 {
-    gateway_.setAutomaticActivationMouseQuietPeriodMs(
+    activation_->setAutomaticActivationMouseQuietPeriodMs(
         config_.automaticActivationMouseQuietPeriodMs);
     refreshRegionPresets();
     refreshColorRules();

@@ -22,29 +22,39 @@ void WindowColorLogicEngine::configure(const QList<ColorRule>& rules, bool prese
             updated.append(std::move(state));
         }
     }
-    states_ = updated;
+    states_ = std::move(updated);
+    stateIndexes_.clear();
+    inputs_.clear();
+    for (qsizetype i = 0; i < states_.size(); ++i) {
+        const auto& rule = states_.at(i).rule;
+        if (!stateIndexes_.contains(rule.number)) { stateIndexes_.insert(rule.number, i); }
+        // Include inactive rules too. A jump or toggle can enable them without
+        // reconfiguration. Preserve rule order and visit each rule once per sample.
+        for (const auto& c : rule.windowConditions) {
+            if (c.replicaId.isEmpty() || c.isEmpty() || !pixelColorValue(c.pixel).isValid()) { continue; }
+            auto& input = inputs_[c.replicaId];
+            if (input.rules.isEmpty() || input.rules.last() != i) { input.rules.append(i); }
+            const PixelColorTarget target{c.pixel, c.tolerance};
+            if (!input.colors.contains(target)) { input.colors.append(target); }
+        }
+    }
     if (!preserveUnchanged) { samples_.clear(); }
     for (auto it = samples_.begin(); it != samples_.end();) {
-        if (requiredColors(it.key()).isEmpty()) { it = samples_.erase(it); }
+        if (!watches(it.key())) { it = samples_.erase(it); }
         else { ++it; }
     }
 }
 
 bool WindowColorLogicEngine::ruleActive(int number) const
 {
-    for (const auto& state : states_) {
-        if (state.rule.number == number) { return state.active; }
-    }
-    return false;
+    const auto index = stateIndexes_.constFind(number);
+    return index != stateIndexes_.cend() && states_.at(index.value()).active;
 }
 
 bool WindowColorLogicEngine::conditionMet(int number, qint64 now) const
 {
-    for (const auto& state : states_) {
-        if (state.rule.number != number) { continue; }
-        return conditionMet(state, now);
-    }
-    return false;
+    const auto index = stateIndexes_.constFind(number);
+    return index != stateIndexes_.cend() && conditionMet(states_.at(index.value()), now);
 }
 
 bool WindowColorLogicEngine::conditionMet(const State& state, qint64 now) const
@@ -79,18 +89,19 @@ void WindowColorLogicEngine::refreshConditions(qint64 now)
 QList<WindowLogicTrigger> WindowColorLogicEngine::observe(const QString& id,
     const PixelStatistics& statistics, qint64 now, int validityMs, bool notificationOnly)
 {
+    // A replacement may arrive before the event loop delivers the expiry timer.
+    // Observe the gap first so a fresh match can trigger again.
+    expire(now);
+    const auto input = inputs_.constFind(id);
+    if (input == inputs_.cend()) { return {}; }
     samples_.insert(id, {statistics, now + qMax(1, validityMs)});
-    refreshConditions(now);
     QList<WindowLogicTrigger> result;
-    for (auto& state : states_) {
-        bool affected = false;
-        for (const auto& condition : state.rule.windowConditions) {
-            affected = affected || condition.replicaId == id;
-        }
-        if (!affected) { continue; }
+    for (const auto index : input->rules) {
+        auto& state = states_[index];
         const bool met = conditionMet(state, now);
         const bool trigger = met && !state.pending && (!state.met || state.replay);
         state.met = met;
+        if (!met) { state.replay = false; }
         if (trigger) {
             state.replay = false;
             state.pending = ++nextToken_;
@@ -106,7 +117,22 @@ void WindowColorLogicEngine::invalidate(const QString& id, qint64 now)
     samples_.remove(id);
     refreshConditions(now);
 }
-void WindowColorLogicEngine::expire(qint64 now) { refreshConditions(now); }
+void WindowColorLogicEngine::expire(qint64 now)
+{
+    const auto removed = samples_.removeIf([now](QHash<QString, Sample>::iterator it) {
+        return it.value().expiresAt <= now;
+    });
+    if (removed) { refreshConditions(now); }
+}
+
+std::optional<qint64> WindowColorLogicEngine::nextExpiry() const
+{
+    std::optional<qint64> next;
+    for (const auto& sample : samples_) {
+        if (!next || sample.expiresAt < *next) { next = sample.expiresAt; }
+    }
+    return next;
+}
 
 void WindowColorLogicEngine::resetObservations()
 {
@@ -164,18 +190,11 @@ bool WindowColorLogicEngine::pending(quint64 token) const
 }
 QList<PixelColorTarget> WindowColorLogicEngine::requiredColors(const QString& id) const
 {
-    QList<PixelColorTarget> result;
-    for (const auto& state : states_) {
-        for (const auto& c : state.rule.windowConditions) {
-            const PixelColorTarget target{c.pixel, c.tolerance};
-            if (c.replicaId == id && !c.isEmpty() && pixelColorValue(c.pixel).isValid()
-                && !result.contains(target)) { result.append(target); }
-        }
-    }
-    return result;
+    const auto input = inputs_.constFind(id);
+    return input == inputs_.cend() ? QList<PixelColorTarget>{} : input->colors;
 }
 int WindowColorLogicEngine::triggerCount(int number) const
 {
-    for (const auto& state : states_) { if (state.rule.number == number) { return state.count; } }
-    return 0;
+    const auto index = stateIndexes_.constFind(number);
+    return index == stateIndexes_.cend() ? 0 : states_.at(index.value()).count;
 }

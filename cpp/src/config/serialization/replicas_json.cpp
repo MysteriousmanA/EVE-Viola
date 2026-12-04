@@ -122,7 +122,7 @@ QJsonObject replicasSectionToJson(const AppConfig& config)
     for (auto it = options.begin(); it != options.end(); ++it) {
         section.insert(it.key(), it.value());
     }
-    const auto keys = quickSwitchConfigToJson(config);
+    const auto keys = quickSwitchConfigToJson(config.quickSwitch);
     for (auto it = keys.begin(); it != keys.end(); ++it) {
         section.insert(it.key(), it.value());
     }

@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "app/activation_coordinator.h"
 #include "ui/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
 
@@ -29,6 +30,9 @@ MainWindow::MainWindow(NativeGateway& gateway, QWidget* parent)
 MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget* parent)
     : QMainWindow(parent)
     , gateway_(gateway)
+    , activation_(std::make_unique<ActivationCoordinator>([&gateway](std::uintptr_t hwnd) {
+        return gateway.activateWindow(hwnd);
+    }))
     , configStore_(std::move(configDirectory))
 {
     statisticsCoordinator_ = new StatisticsCoordinator(gateway_, this);
@@ -41,7 +45,7 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     const auto petSettings = DesktopPetSettingsStore(configStore_.directoryPath()).load();
     runtimePolicy_.desktopPetMode = desktopPetModeFromKey(
         petSettings.settings.value(QStringLiteral("mode")).toString());
-    quickSwitchService_ = new QuickSwitchService(gateway_, this);
+    quickSwitchService_ = std::make_unique<QuickSwitchService>(*activation_, this);
     windowCatalog_ = &gateway_.windowCatalog();
     initializeAccountSwitchController();
     initializeRegionCaptureController();

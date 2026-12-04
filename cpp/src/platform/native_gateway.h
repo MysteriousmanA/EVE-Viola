@@ -14,29 +14,17 @@
 #include <QThreadPool>
 #include <QList>
 #include <QJsonObject>
-#include <QMetaType>
 #include <QRect>
 #include <QSize>
 #include <QString>
 
 #include "eve_viola_native.h"
 #include "features/replica/pixel_statistics_calculator.h"
+#include "platform/window_info.h"
 
-class ActivationCoordinator;
 class WindowCatalog;
 
 inline constexpr std::uint32_t kExpectedNativeApiVersion = 3;
-
-struct WindowInfo {
-    std::uintptr_t hwnd{};
-    QString title;
-    // Native enumeration verifies exefile.exe before returning each EVE window.
-    QString processName{QStringLiteral("exefile.exe")};
-
-    friend bool operator==(const WindowInfo&, const WindowInfo&) = default;
-};
-
-Q_DECLARE_METATYPE(WindowInfo)
 
 struct NativeFunctions {
     decltype(&eve_viola_api_version) apiVersion{};
@@ -114,7 +102,6 @@ class NativeGateway final {
 public:
     explicit NativeGateway(NativeFunctions functions = NativeFunctions::linked());
     ~NativeGateway();
-    [[nodiscard]] ActivationCoordinator& activationCoordinator() noexcept;
     [[nodiscard]] WindowCatalog& windowCatalog();
 
     [[nodiscard]] QList<WindowInfo> listEveWindows() const;
@@ -124,24 +111,6 @@ public:
     void resumeThumbnailSource(std::uintptr_t hwnd) const;
     std::uintptr_t activateWindow(std::uintptr_t hwnd) const;
     [[nodiscard]] QFuture<std::optional<NativeException>> activateWindowAsync(std::uintptr_t hwnd);
-    void noteInputPressed() noexcept;
-    void noteInputReleased() noexcept;
-    void setAutomaticActivationMouseQuietPeriodMs(int milliseconds) noexcept;
-    void queueAutomaticActivation(
-        std::uint64_t replicaId,
-        std::uintptr_t hwnd,
-        int cooldownMs,
-        QString triggerEventId = {},
-        QString smallWindowName = {},
-        QString sourceWindowTitle = {});
-    void setAutomaticTriggerActive(std::uint64_t replicaId, bool active);
-    void cancelAutomaticActivation(std::uint64_t replicaId);
-    void flushAutomaticActivations();
-    void flushAutomaticActivationsAsync();
-    [[nodiscard]] bool activateWindowWithCooldown(
-        std::uintptr_t hwnd,
-        int cooldownMs,
-        std::uintptr_t* observedForegroundHwnd = nullptr);
     [[nodiscard]] QImage captureWindow(std::uintptr_t hwnd) const;
     [[nodiscard]] std::function<QImage(std::uintptr_t)> frameCaptureFunction() const;
     [[nodiscard]] QList<std::optional<PixelStatistics>> captureWindowStatistics(
@@ -153,7 +122,6 @@ public:
 
 private:
     NativeFunctions functions_;
-    std::unique_ptr<ActivationCoordinator> activation_;
     std::unique_ptr<WindowCatalog> windowCatalog_;
     // Serialize manual clicks across replicas without blocking the application thread.
     QThreadPool manualActivationPool_;

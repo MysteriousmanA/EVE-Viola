@@ -51,6 +51,7 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
             auto window = std::make_unique<ReplicaWindow>(
                 replicaId,
                 gateway_,
+                *activation_,
                 *statisticsCoordinator_,
                 *audioFeedbackManager_,
                 [this, removeFromManager = std::move(removeFromManager)](

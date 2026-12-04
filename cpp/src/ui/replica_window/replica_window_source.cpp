@@ -1,4 +1,5 @@
 #include "ui/replica_window.h"
+#include "app/activation_coordinator.h"
 
 #include <utility>
 #include <QLabel>
@@ -44,7 +45,7 @@ void ReplicaWindow::closeUnavailableSource(const QString& title)
     thumbnail_.reset();
     source_.reset();
     sourceCheckTimer_->stop();
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     statisticsCoordinator_.remove(replicaId_);
     emit pixelStatisticsUnavailable();
     emit sourceUnavailable(unavailableTitle);
@@ -144,7 +145,7 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
     if (sourceClosing_ || closedNotified_) { return; }
     colorLogicEngine_.resetNotificationObservation();
     cancelRegionCapture();
-    gateway_.cancelAutomaticActivation(replicaId_);
+    activation_.cancelAutomaticActivation(replicaId_);
     statisticsCoordinator_.remove(replicaId_);
     emit pixelStatisticsUnavailable();
     thumbnail_.reset();
@@ -195,7 +196,7 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
         });
         thumbnail_.reset();
         source_.reset();
-        gateway_.cancelAutomaticActivation(replicaId_);
+        activation_.cancelAutomaticActivation(replicaId_);
         sourceCheckTimer_->stop();
         statisticsCoordinator_.remove(replicaId_);
         if (source.hwnd != 0 && !sourceWindowPresent(source.hwnd)) {

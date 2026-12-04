@@ -4,6 +4,7 @@
 #include "features/quick_switch/quick_switch_keys.h"
 #include "features/quick_switch/quick_switch_service_impl.h"
 #include "platform/native_gateway.h"
+#include "app/activation_coordinator.h"
 
 class QuickSwitchServiceTest final : public QObject {
     Q_OBJECT
@@ -45,11 +46,12 @@ private slots:
             return std::int32_t{0};
         };
         NativeGateway gateway(functions);
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([&gateway](std::uintptr_t hwnd) { return gateway.activateWindow(hwnd); });
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
-        const auto flushActivation = [&gateway] {
-            gateway.queueAutomaticActivation(1, 123, 0);
-            gateway.flushAutomaticActivations();
+        const auto flushActivation = [&activation] {
+            activation.queueAutomaticActivation(1, 123, 0);
+            activation.flushAutomaticActivations();
         };
         MSLLHOOKSTRUCT mouse{};
         // Outside any window, so no EVE target can qualify this click.
@@ -131,12 +133,13 @@ private slots:
             return std::int32_t{0};
         };
         NativeGateway gateway(functions);
-        gateway.setAutomaticActivationMouseQuietPeriodMs(100);
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([&gateway](std::uintptr_t hwnd) { return gateway.activateWindow(hwnd); });
+        activation.setAutomaticActivationMouseQuietPeriodMs(100);
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
-        const auto flushActivation = [&gateway] {
-            gateway.queueAutomaticActivation(1, 123, 0);
-            gateway.flushAutomaticActivations();
+        const auto flushActivation = [&activation] {
+            activation.queueAutomaticActivation(1, 123, 0);
+            activation.flushAutomaticActivations();
         };
         KBDLLHOOKSTRUCT key{};
         key.vkCode = virtualKey;
@@ -178,12 +181,13 @@ private slots:
             return std::int32_t{0};
         };
         NativeGateway gateway(functions);
-        gateway.setAutomaticActivationMouseQuietPeriodMs(100);
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([&gateway](std::uintptr_t hwnd) { return gateway.activateWindow(hwnd); });
+        activation.setAutomaticActivationMouseQuietPeriodMs(100);
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
-        const auto flushActivation = [&gateway] {
-            gateway.queueAutomaticActivation(1, 123, 0);
-            gateway.flushAutomaticActivations();
+        const auto flushActivation = [&activation] {
+            activation.queueAutomaticActivation(1, 123, 0);
+            activation.flushAutomaticActivations();
         };
         KBDLLHOOKSTRUCT key{};
         const auto keyboardParameter = reinterpret_cast<LPARAM>(&key);
@@ -230,8 +234,8 @@ private slots:
     void syntheticRadialInputDoesNotReleasePhysicallyHeldKeys()
     {
 #ifdef Q_OS_WIN
-        NativeGateway gateway;
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
         KBDLLHOOKSTRUCT key{};
         key.vkCode = 'A';
@@ -254,8 +258,8 @@ private slots:
     void mappingsKeepKeyboardIdentitiesSeparateAndPreviousWinsConflicts()
     {
 #ifdef Q_OS_WIN
-        NativeGateway gateway;
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
         const QString normalEnter = quickSwitchKeyboardKey(VK_RETURN, false);
         const QString extendedEnter = quickSwitchKeyboardKey(VK_RETURN, true);
@@ -285,8 +289,8 @@ private slots:
     void capturedKeyIsConsumedOnceAndBothIdentitiesAreClearedOnRelease()
     {
 #ifdef Q_OS_WIN
-        NativeGateway gateway;
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
         QSignalSpy captured(&service, &QuickSwitchService::inputCaptured);
         auto state = QuickSwitchService::Impl::KeyState::Up;
@@ -314,8 +318,8 @@ private slots:
     void injectedCaptureIsSkippedAndMouseCaptureUsesTheSameNotificationPath()
     {
 #ifdef Q_OS_WIN
-        NativeGateway gateway;
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
         QSignalSpy captured(&service, &QuickSwitchService::inputCaptured);
         auto state = QuickSwitchService::Impl::KeyState::Up;
@@ -338,8 +342,8 @@ private slots:
     void cancelledRadialReleaseClearsStateAndReportsItsSession()
     {
 #ifdef Q_OS_WIN
-        NativeGateway gateway;
-        QuickSwitchService service(gateway);
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
         auto& impl = *service.impl_;
         const std::size_t index = VK_SPACE * 2;
         impl.keyStates[index] = QuickSwitchService::Impl::KeyState::RadialPending;
@@ -380,8 +384,8 @@ private slots:
     void queuedSignalsDoNotOutliveTheService()
     {
 #ifdef Q_OS_WIN
-        NativeGateway gateway;
-        auto service = std::make_unique<QuickSwitchService>(gateway);
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        auto service = std::make_unique<QuickSwitchService>(activation);
         QSignalSpy captured(service.get(), &QuickSwitchService::inputCaptured);
         service->impl_->postInputCaptured(QStringLiteral("Mouse4"));
         QCOMPARE(captured.count(), 0);

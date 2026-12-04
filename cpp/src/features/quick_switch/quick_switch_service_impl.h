@@ -35,7 +35,7 @@ struct QuickSwitchService::Impl {
         RadialPending,
     };
 
-    explicit Impl(QuickSwitchService* service, NativeGateway& nativeGateway);
+    explicit Impl(QuickSwitchService* service, ActivationCoordinator& activationCoordinator);
 
     static int keyboardIndexForKey(const QString& key);
 
@@ -107,7 +107,7 @@ struct QuickSwitchService::Impl {
         int captureVirtualKey, bool captureExtended, int captureMouseToken, bool allowCapture);
 
     QuickSwitchService* owner{};
-    NativeGateway& gateway;
+    ActivationCoordinator& activation;
     std::atomic<std::uint8_t> switchKeys{0};
     std::atomic<std::uint32_t> switchMappingVersion{0};
     std::atomic<int> radialSwitchKeyIndex{0x20 * 2};
@@ -142,7 +142,7 @@ struct QuickSwitchService::Impl {
 #else
 
 struct QuickSwitchService::Impl {
-    explicit Impl(QuickSwitchService*, NativeGateway&) {}
+    explicit Impl(QuickSwitchService*, ActivationCoordinator&) {}
 };
 
 #endif

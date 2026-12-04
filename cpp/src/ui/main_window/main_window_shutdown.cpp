@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "app/activation_coordinator.h"
 #include "ui/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
 

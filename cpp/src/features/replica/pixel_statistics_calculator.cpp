@@ -6,11 +6,28 @@
 // Changing the algorithm does not require changing the capture pipeline or UI.
 namespace {
 
-bool isWhitePixel(int red, int green, int blue)
+// Combine 0/1 comparisons with bitwise operators to avoid unpredictable
+// short-circuit branches while classifying each pixel.
+int whiteHit(int red, int green, int blue)
 {
-    const int brightest = std::max({red, green, blue});
-    const int darkest = std::min({red, green, blue});
-    return darkest >= 180 && brightest - darkest <= 40;
+    const int brightest = std::max(red, std::max(green, blue));
+    const int darkest = std::min(red, std::min(green, blue));
+    return int(darkest >= 180) & int(brightest - darkest <= 40);
+}
+
+int inRange(int channel, int low, int high)
+{
+    // A value below low wraps above the interval length after conversion.
+    return static_cast<unsigned>(channel - low) <= static_cast<unsigned>(high - low);
+}
+
+int eveBlueHit(int red, int green, int blue)
+{
+    // Keep the muted EVE blue distinct from neutral gray and pure RGB blue.
+    constexpr int tolerance = 16;
+    return inRange(red, 48 - tolerance, 48 + tolerance)
+         & inRange(green, 79 - tolerance, 79 + tolerance)
+         & inRange(blue, 91 - tolerance, 91 + tolerance);
 }
 
 } // namespace
@@ -20,16 +37,14 @@ bool isRedPixelRgb(QRgb pixel) noexcept
     const int red = qRed(pixel);
     const int green = qGreen(pixel);
     const int blue = qBlue(pixel);
-    const int maximum = std::max({red, green, blue});
-    const int minimum = std::min({red, green, blue});
-    const int delta = maximum - minimum;
-    if (red != maximum || maximum < 64) {
-        return false;
-    }
-
+    // The hue bound also guarantees red is the largest channel:
+    // max(g,b) = min(g,b) + abs(g-b) <= min(g,b) + delta/4.
+    const int minimum = std::min(green, blue);
+    const int delta = red - minimum;
+    const int hueLeft = 4 * std::abs(green - blue);
     const int saturationLeft = 100 * delta;
-    const int saturationRight = 45 * maximum;
-    if (saturationLeft < saturationRight) {
+    const int saturationRight = 45 * red;
+    if (int(red < 64) | int(hueLeft > delta) | int(saturationLeft < saturationRight)) {
         return false;
     }
     if (saturationLeft == saturationRight) {
@@ -40,10 +55,6 @@ bool isRedPixelRgb(QRgb pixel) noexcept
         }
     }
 
-    const int hueLeft = 4 * std::abs(green - blue);
-    if (hueLeft > delta) {
-        return false;
-    }
     if (hueLeft == delta) {
         const double r = red / 255.0;
         const double g = green / 255.0;
@@ -141,44 +152,37 @@ PixelStatistics calculatePlannedPixelStatistics(
     qsizetype redCount = 0;
     qsizetype whiteCount = 0;
     qsizetype blueCount = 0;
-    constexpr int eveBlueRed = 48;
-    constexpr int eveBlueGreen = 79;
-    constexpr int eveBlueBlue = 91;
-    // Keep the muted EVE blue distinct from neutral gray and pure RGB blue.
-    constexpr int eveBlueTolerance = 16;
     const auto& matchers = plan.matchers;
     QList<PixelColorCount> colors;
     colors.reserve(matchers.size());
     for (const auto& matcher : matchers) {
         colors.append({matcher.target, 0});
     }
+    auto* counts = colors.data();
+    const int columns = sampleRegion.width();
 
     for (int y = sampleRegion.top(); y <= sampleRegion.bottom(); ++y) {
         const auto* row = reinterpret_cast<const QRgb*>(
-            pixels + static_cast<qsizetype>(y) * bytesPerLine);
-        for (int x = sampleRegion.left(); x <= sampleRegion.right(); ++x) {
+            pixels + static_cast<qsizetype>(y) * bytesPerLine) + sampleRegion.left();
+        for (int x = 0; x < columns; ++x) {
             const int red = qRed(row[x]);
             const int green = qGreen(row[x]);
             const int blue = qBlue(row[x]);
-            if (isRedPixelRgb(row[x])) {
-                ++redCount;
+            redCount += isRedPixelRgb(row[x]);
+            whiteCount += whiteHit(red, green, blue);
+            blueCount += eveBlueHit(red, green, blue);
+        }
+
+        // Keep the row hot and the bounds constant across a contiguous scan.
+        for (qsizetype index = 0; index < matchers.size(); ++index) {
+            const auto& match = matchers[index];
+            int hits = 0;
+            for (int x = 0; x < columns; ++x) {
+                hits += inRange(qRed(row[x]), match.redMin, match.redMax)
+                      & inRange(qGreen(row[x]), match.greenMin, match.greenMax)
+                      & inRange(qBlue(row[x]), match.blueMin, match.blueMax);
             }
-            if (isWhitePixel(red, green, blue)) {
-                ++whiteCount;
-            }
-            if (std::abs(red - eveBlueRed) <= eveBlueTolerance
-                && std::abs(green - eveBlueGreen) <= eveBlueTolerance
-                && std::abs(blue - eveBlueBlue) <= eveBlueTolerance) {
-                ++blueCount;
-            }
-            for (qsizetype index = 0; index < matchers.size(); ++index) {
-                const auto& match = matchers[index];
-                if (red >= match.redMin && red <= match.redMax
-                    && green >= match.greenMin && green <= match.greenMax
-                    && blue >= match.blueMin && blue <= match.blueMax) {
-                    ++colors[index].count;
-                }
-            }
+            counts[index].count += hits;
         }
     }
 

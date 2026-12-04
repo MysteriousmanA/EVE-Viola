@@ -20,7 +20,7 @@ struct EnumerationContext {
     bool allocation_failed = false;
 };
 
-bool is_task_window(HWND hwnd) {
+bool is_task_window_candidate(HWND hwnd) {
     if (!IsWindowVisible(hwnd)) {
         return false;
     }
@@ -41,22 +41,24 @@ bool is_task_window(HWND hwnd) {
         return false;
     }
 
-    DWORD cloaked = 0;
-    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
-        return false;
-    }
     return true;
+}
+
+bool is_cloaked(HWND hwnd) {
+    DWORD cloaked = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked;
 }
 
 BOOL CALLBACK collect_eve_window(HWND hwnd, LPARAM parameter) {
     auto* context = reinterpret_cast<EnumerationContext*>(parameter);
-    if (!is_task_window(hwnd)) {
+    if (!is_task_window_candidate(hwnd)) {
         return TRUE;
     }
 
     wchar_t title[512]{};
     if (GetWindowTextW(hwnd, title, static_cast<int>(std::size(title))) <= 0 ||
         !eve_viola::matches_game_window_title(title) ||
+        is_cloaked(hwnd) ||
         !is_eve_client_window(hwnd)) {
         return TRUE;
     }

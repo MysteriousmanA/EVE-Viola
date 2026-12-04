@@ -2,7 +2,8 @@
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
     [switch]$SkipDeploy,
-    [string]$QtRoot = "D:\Programming\Qt\6.11.2\msvc2022_64"
+    [string]$QtRoot = "D:\Programming\Qt\6.11.2\msvc2022_64",
+    [switch]$CleanBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,7 +31,12 @@ if (-not $vcvars) {
 }
 
 $preset = if ($Configuration -eq "Debug") { "qt-debug" } else { "qt-release" }
-$command = 'call "{0}" >nul && set VSLANG=1033&& set QT_ROOT={1}&& "{2}" --preset {3} --fresh -DCMAKE_CXX_FLAGS_DEBUG="/Z7 /Ob0 /Od /RTC1" && "{2}" --build --preset {3}' -f $vcvars, $QtRoot, $cmake, $preset
+# CMake detects the localized /showIncludes prefix during configuration.
+# With a GBK console it can decode MSVC's UTF-8 output twice, leaving Ninja
+# unable to recognize any header dependencies on later incremental builds.
+$originalCodePage = (chcp.com) -replace '\D', ''
+$command = 'call "{0}" >nul && chcp.com 65001 >nul && set VSLANG=1033&& set "QT_ROOT={1}" && "{2}" --preset {3} --fresh -DCMAKE_CXX_FLAGS_DEBUG="/Z7 /Ob0 /Od /RTC1" && "{2}" --build --preset {3}' -f $vcvars, $QtRoot, $cmake, $preset
+if ($CleanBuild) { $command += ' --clean-first' }
 
 Push-Location -LiteralPath $projectRoot
 try {
@@ -38,7 +44,19 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Qt build failed with exit code $LASTEXITCODE"
     }
+
+    # A stale object with zero recorded includes can link successfully even
+    # after its class layout changes. Check a representative allocation site
+    # with the same Ninja binary CMake used (the VS and Qt versions may differ).
+    $buildDir = "build\$preset"
+    $generator = Select-String -LiteralPath "$buildDir\CMakeCache.txt" -Pattern '^CMAKE_MAKE_PROGRAM:[^=]+=(.+)$'
+    $configuredNinja = $generator.Matches[0].Groups[1].Value
+    $deps = & $configuredNinja -C $buildDir -t deps 'cpp/CMakeFiles/eve_viola_cpp_ui.dir/src/ui/main_window.cpp.obj'
+    if ($LASTEXITCODE -ne 0 -or !($deps -match '[/\\]window_color_logic_runtime\.h$')) {
+        throw "Ninja did not record the main window runtime header. Rebuild with -CleanBuild and check the MSVC /showIncludes language. See docs/qt-msvc-build-troubleshooting.md."
+    }
 } finally {
+    if ($originalCodePage) { chcp.com $originalCodePage | Out-Null }
     Pop-Location
 }
 

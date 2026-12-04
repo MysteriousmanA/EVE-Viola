@@ -4,7 +4,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QStringList>
-#include "config/app_config.h"
+#include "features/quick_switch/quick_switch_config.h"
 #include "platform/native_gateway.h"
 class QWidget;
 class QTimer;
@@ -15,7 +15,7 @@ class AccountSwitchController final : public QObject {
     Q_OBJECT
 public:
     AccountSwitchController(NativeGateway& gateway, WindowCatalog& catalog,
-        const AppConfig& config, QuickSwitchService& service, QWidget* host);
+        const QuickSwitchConfig& config, QuickSwitchService& service, QWidget* host);
     ~AccountSwitchController() override;
     void stop();
     void setInputCaptureActive(bool active);
@@ -43,7 +43,7 @@ private:
     QList<WindowInfo> triggerCandidates(const QList<WindowInfo>& clients) const;
     NativeGateway& gateway_;
     WindowCatalog& catalog_;
-    const AppConfig& config_;
+    const QuickSwitchConfig& config_;
     QuickSwitchService& quickSwitchService_;
     RadialSwitchOverlay* radialSwitchOverlay_{};
     QTimer* radialSwitchHoldTimer_{};

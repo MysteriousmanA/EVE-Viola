@@ -110,7 +110,9 @@ private:
     };
 
     void initialize();
+    void scheduleRephase();
     void rephaseRegistrations();
+    [[nodiscard]] bool sourceBusy(std::uintptr_t hwnd) const;
     [[nodiscard]] qint64 alignedPeriod(int intervalMs) const;
     [[nodiscard]] qint64 alignedDue(std::uintptr_t hwnd, int intervalMs, qint64 earliestMs) const;
     void dispatchBatch(std::uintptr_t hwnd, const QList<ReplicaId>& ids, qint64 nowMs);
@@ -143,6 +145,7 @@ private:
     std::optional<qint64> scheduleOriginMs_;
     QHash<std::uintptr_t, qint64> sourcePhasesMs_;
     bool phasesCommitted_{};
+    bool rephasePending_{};
     int baseIntervalMs_{};
     bool running_{false};
     bool ownsExecutor_{false};

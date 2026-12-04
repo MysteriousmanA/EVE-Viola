@@ -23,6 +23,7 @@
 #include "features/replica/statistics_coordinator.h"
 
 class AccountSwitchController;
+class ActivationCoordinator;
 class RegionCaptureController;
 class WindowCatalog;
 class QLabel;
@@ -62,6 +63,7 @@ class QuickSwitchService;
 class ScreenRegionCaptureOverlay;
 
 class MainWindow final : public QMainWindow {
+    friend class MainWindowTest;
     Q_OBJECT
 
 public:
@@ -163,6 +165,7 @@ private:
     void persistConfiguration();
 
     NativeGateway& gateway_;
+    std::unique_ptr<ActivationCoordinator> activation_;
     WindowCatalog* windowCatalog_{};
     AccountSwitchController* accountSwitchController_{};
     RegionCaptureController* regionCaptureController_{};
@@ -193,7 +196,7 @@ private:
     RadialSwitchOverlay* radialSwitchOverlay_{};
     PagePartitionPage* pagePartitionPage_{};
     DesktopPetPage* desktopPetPage_{};
-    QuickSwitchService* quickSwitchService_{};
+    std::unique_ptr<QuickSwitchService> quickSwitchService_;
     QTimer* persistTimer_{};
     QTimer* replicaOverlapOrderTimer_{};
     QSystemTrayIcon* trayIcon_{};

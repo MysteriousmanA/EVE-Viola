@@ -15,6 +15,7 @@
 #include <QStringList>
 #include <QUuid>
 
+#include "features/quick_switch/quick_switch_config.h"
 #include "features/replica/pixel_statistics_calculator.h"
 
 inline constexpr int kStatisticsIntervalDisabledMs = 0;
@@ -32,23 +33,6 @@ inline constexpr int kAutomaticActivationMouseQuietPeriodMinimumMs = 100;
 inline constexpr int kAutomaticActivationMouseQuietPeriodMaximumMs = 10000;
 inline constexpr int kAutomaticActivationMouseQuietPeriodStepMs = 100;
 inline constexpr int kDefaultAutomaticActivationMouseQuietPeriodMs = 1500;
-
-inline const QString kDefaultPreviousClientKey{QStringLiteral("PageUp")};
-inline const QString kDefaultNextClientKey{QStringLiteral("PageDown")};
-inline const QString kDefaultRadialSwitchKey{QStringLiteral("KeyboardVK:20:0")};
-
-struct QuickSwitchKeyboardInput {
-    int virtualKey{};
-    bool extended{};
-};
-
-struct RadialAccountConfig {
-    QString windowTitle;
-    QString nickname;
-    int position{1};
-
-    bool operator==(const RadialAccountConfig&) const = default;
-};
 
 inline constexpr int kColorRulePixelValueMinimum = 0;
 inline constexpr int kColorRulePixelValueMaximum = 5000;
@@ -245,11 +229,7 @@ struct AppConfig {
     bool activateSourceOnColorLogicTrigger{true};
     int automaticActivationCooldownMs{kDefaultAutomaticActivationCooldownMs};
     int automaticActivationMouseQuietPeriodMs{kDefaultAutomaticActivationMouseQuietPeriodMs};
-    QStringList previousClientKeys{QStringLiteral("PageUp")};
-    QStringList nextClientKeys{QStringLiteral("PageDown")};
-    QString radialSwitchKey{kDefaultRadialSwitchKey};
-    int radialSwitchRecentSeconds{10};
-    QList<RadialAccountConfig> radialAccounts;
+    QuickSwitchConfig quickSwitch;
 };
 
 inline QList<PixelColorTarget> regionColorTolerances(const AppConfig& config, const QString& name)

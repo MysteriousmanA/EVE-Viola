@@ -1,6 +1,7 @@
 #pragma once
 
-#include "config/config_types.h"
+#include "features/quick_switch/quick_switch_config.h"
+#include <optional>
 
 [[nodiscard]] QString quickSwitchKeyboardKey(int virtualKey, bool extended);
 [[nodiscard]] std::optional<QuickSwitchKeyboardInput> quickSwitchKeyboardInput(const QString& key);

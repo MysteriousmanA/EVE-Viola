@@ -16,6 +16,24 @@ class WindowColorLogicEngineTest final : public QObject {
         return r;
     }
 private slots:
+    void indexesOnlyRelevantInputsAndRebuildsAfterEdits() {
+        auto rule = jointRule();
+        rule.windowConditions[1].replicaId = "A";
+        WindowColorLogicEngine engine;
+        engine.configure({rule});
+        QVERIFY(engine.watches("A"));
+        QVERIFY(!engine.watches("B"));
+        QCOMPARE(engine.requiredColors("A").size(), 2);
+        QVERIFY(engine.observe("B", {10, 2, 0}, 0, 100).isEmpty());
+        QVERIFY(!engine.nextExpiry());
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 1, 100).size(), 1);
+        for (auto& condition : rule.windowConditions) { condition.replicaId = "B"; }
+        engine.configure({rule}, true);
+        QVERIFY(!engine.watches("A"));
+        QVERIFY(!engine.nextExpiry());
+        QCOMPARE(engine.observe("B", {10, 2, 0}, 2, 100).size(), 1);
+    }
+
     void incrementalConfigurationPreservesPendingAndJumpState() {
         auto first = jointRule(); first.postTriggerAction = PostTriggerAction::Jump; first.jumpToRule = 2;
         auto second = first; second.number = 2; second.enabled = false;
@@ -83,6 +101,25 @@ private slots:
         QCOMPARE(e.observe("B", {10, 0, 0}, 104, 100).size(), 1);
         e.expire(204);
         QVERIFY(!e.conditionMet(1, 204));
+    }
+    void replacingAnExpiredSampleRearmsEvenBeforeTheTimerRuns() {
+        WindowColorLogicEngine engine;
+        engine.configure({jointRule()});
+        QVERIFY(!engine.nextExpiry());
+        engine.observe("A", {10, 2, 0}, 0, 100);
+        const auto triggers = engine.observe("B", {10, 0, 0}, 1, 300);
+        QCOMPARE(triggers.size(), 1);
+        engine.complete(triggers.first().token, true);
+        QCOMPARE(engine.nextExpiry().value_or(-1), 100);
+        engine.expire(99);
+        QVERIFY(engine.conditionMet(1, 99));
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 100, 500).size(), 1);
+        QCOMPARE(engine.nextExpiry().value_or(-1), 301);
+        engine.expire(301);
+        QVERIFY(!engine.conditionMet(1, 301));
+        QCOMPARE(engine.nextExpiry().value_or(-1), 600);
+        engine.invalidate("A", 302);
+        QVERIFY(!engine.nextExpiry());
     }
     void boundsOrTriggersOutsideTheRange() {
         auto rule = jointRule();

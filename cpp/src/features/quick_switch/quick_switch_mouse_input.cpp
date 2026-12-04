@@ -1,6 +1,6 @@
 #include "features/quick_switch/quick_switch_service_impl.h"
 
-#include "platform/native_gateway.h"
+#include "app/activation_coordinator.h"
 
 #ifdef Q_OS_WIN
 
@@ -61,10 +61,10 @@ LRESULT QuickSwitchService::Impl::handleMouseEvent(WPARAM message, LPARAM parame
             static_cast<std::size_t>(buttonIndex)];
         if (keyDown && !buttonPressed) {
             buttonPressed = true;
-            gateway.noteInputPressed();
+            activation.noteInputPressed();
         } else if (keyUp && buttonPressed) {
             buttonPressed = false;
-            gateway.noteInputReleased();
+            activation.noteInputReleased();
         }
     }
 
@@ -94,7 +94,7 @@ void QuickSwitchService::Impl::releaseTrackedMouseButtons() noexcept
     for (bool& pressed : mouseButtonStates) {
         if (pressed) {
             pressed = false;
-            gateway.noteInputReleased();
+            activation.noteInputReleased();
         }
     }
 }
