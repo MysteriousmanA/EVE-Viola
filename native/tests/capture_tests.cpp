@@ -18,11 +18,15 @@ void require(bool condition, const char* message) {
     if (!condition) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
 
-struct PaintState { bool alternate{}; int prints{}; };
+struct PaintState { bool alternate{}; int prints{}; int activations{}; };
 LRESULT CALLBACK paintWindow(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_NCCREATE) {
         const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE) {
+        auto* state = reinterpret_cast<PaintState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        ++state->activations;
     }
     if (message == WM_PRINTCLIENT || message == WM_PRINT || message == WM_PAINT) {
         auto* state = reinterpret_cast<PaintState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -55,11 +59,11 @@ LRESULT CALLBACK paintWindow(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 
 class SourceWindow final {
 public:
-    SourceWindow(int width, int height) {
+    SourceWindow(int width, int height, DWORD style = kSourceStyle, int x = -20000, int y = -20000) {
         RECT rect{0, 0, width, height};
-        AdjustWindowRectEx(&rect, kSourceStyle, FALSE, 0);
+        AdjustWindowRectEx(&rect, style, FALSE, 0);
         hwnd = CreateWindowExW(0, L"EVEViolaCaptureTest", L"Capture regression",
-                               kSourceStyle, -20000, -20000,
+                               style, x, y,
                                rect.right - rect.left, rect.bottom - rect.top,
                                nullptr, nullptr, GetModuleHandleW(nullptr), &state);
         require(hwnd != nullptr, "create hidden source window");
@@ -180,6 +184,33 @@ void thumbnailRelationshipReplacement() {
     require(eve_viola_thumbnail_destroy(current) == 0, "release final DWM relationship");
 }
 
+void dispatchMessages() {
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+void minimizeBehind(HWND source, HWND other) {
+    // Establish the other active window first. SW_MINIMIZE on an active window
+    // starts a separate asynchronous foreground transfer that can outlive setup.
+    SetActiveWindow(other);
+    ShowWindow(source, SW_SHOWMINNOACTIVE);
+    dispatchMessages();
+    require(IsIconic(source) && GetActiveWindow() != source, "source minimized and inactive");
+}
+
+void waitForRestore(HWND window) {
+    const auto deadline = GetTickCount64() + 2000;
+    while (GetTickCount64() < deadline) {
+        dispatchMessages();
+        if (!IsIconic(window)) { return; }
+        Sleep(1);
+    }
+    require(false, "source restored before timeout");
+}
+
 void minimizedThumbnailSourceResumesInBackground() {
     SourceWindow source(73, 51);
     SourceWindow other(146, 102);
@@ -187,22 +218,11 @@ void minimizedThumbnailSourceResumesInBackground() {
     const HWND foreground = GetForegroundWindow();
     RECT original{};
     GetWindowRect(source.hwnd, &original);
-    const auto wait_for_restore = [&source] {
-        const auto deadline = GetTickCount64() + 1000;
-        while (IsIconic(source.hwnd) && GetTickCount64() < deadline) {
-            MSG message{};
-            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
-            Sleep(1);
-        }
-    };
     for (int i = 0; i < 3; ++i) {
         ShowWindow(source.hwnd, SW_SHOWMINNOACTIVE);
         require(IsIconic(source.hwnd), "source minimized as by Show Desktop");
         require(eve_viola_resume_thumbnail_source(hwnd) == 0, "request background restore");
-        wait_for_restore();
+        waitForRestore(source.hwnd);
         require(!IsIconic(source.hwnd), "source can render without clicking the thumbnail");
         require(GetForegroundWindow() == foreground, "background restore preserves foreground");
         RECT restored{};
@@ -225,52 +245,137 @@ void minimizedThumbnailSourceResumesInBackground() {
     ShowWindow(source.hwnd, SW_SHOWMINNOACTIVE);
     const HWND foreground_before_resume = GetForegroundWindow();
     require(eve_viola_resume_thumbnail_source(hwnd) == 0, "resume maximized source");
-    wait_for_restore();
+    waitForRestore(source.hwnd);
     require(!IsIconic(source.hwnd) && IsZoomed(source.hwnd), "preserve maximized source state");
     require(GetForegroundWindow() == foreground_before_resume, "maximized restore preserves focus");
 }
 
-void busyThumbnailSourceDoesNotBlockRestoreRequest() {
+RECT windowBounds(HWND window) {
+    RECT bounds{};
+    require(GetWindowRect(window, &bounds), "read source bounds");
+    return bounds;
+}
+
+void checkBackgroundRoundTrip(SourceWindow& source, bool observe = true) {
     SourceWindow other(146, 102);
-    const HWND foreground = GetForegroundWindow();
+    const auto hwnd = reinterpret_cast<std::uintptr_t>(source.hwnd);
+    const auto monitor = MonitorFromWindow(source.hwnd, MONITOR_DEFAULTTONULL);
+    const auto dpi = GetDpiForWindow(source.hwnd);
+    const auto before = windowBounds(source.hwnd);
+    const bool maximized = IsZoomed(source.hwnd) != FALSE;
+    if (observe) {
+        require(eve_viola_resume_thumbnail_source(hwnd) == 0, "observe visible source");
+    }
+    minimizeBehind(source.hwnd, other.hwnd);
+    const int activations = source.state.activations;
+    // The game owns a different input queue in production.
+    std::atomic<bool> done{};
+    std::thread requester([hwnd, &done] {
+        require(eve_viola_resume_thumbnail_source(hwnd) == 0, "resume on original monitor");
+        done = true;
+    });
+    while (!done) {
+        dispatchMessages();
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+    }
+    requester.join();
+    waitForRestore(source.hwnd);
+    const auto after = windowBounds(source.hwnd);
+    require(!IsIconic(source.hwnd) && (IsZoomed(source.hwnd) != FALSE) == maximized,
+            "restore original show state");
+    require(MonitorFromWindow(source.hwnd, MONITOR_DEFAULTTONULL) == monitor
+                && GetDpiForWindow(source.hwnd) == dpi, "restore original monitor and DPI");
+    require(EqualRect(&before, &after), "restore original physical bounds");
+    require(source.state.activations == activations, "background resume never activates the source");
+}
+
+void thumbnailSourcePreservesMonitorAndSize() {
+    std::vector<RECT> work_areas;
+    require(EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+        MONITORINFO info{sizeof(info)};
+        if (!GetMonitorInfoW(monitor, &info)) { return FALSE; }
+        reinterpret_cast<std::vector<RECT>*>(data)->push_back(info.rcWork);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&work_areas)) && !work_areas.empty(), "enumerate test monitors");
+
+    std::vector<RECT> maximized_bounds;
+    for (const auto& work : work_areas) {
+        SourceWindow source(400, 280, WS_OVERLAPPEDWINDOW, work.left + 48, work.top + 48);
+        const auto normal = windowBounds(source.hwnd);
+        checkBackgroundRoundTrip(source);
+        ShowWindow(source.hwnd, SW_SHOWMAXIMIZED);
+        require(IsZoomed(source.hwnd), "maximize source on test monitor");
+        checkBackgroundRoundTrip(source);
+        maximized_bounds.push_back(windowBounds(source.hwnd));
+        ShowWindow(source.hwnd, SW_RESTORE);
+        const auto restored = windowBounds(source.hwnd);
+        require(EqualRect(&normal, &restored), "maximize round trip preserves normal bounds");
+        // The user can restore manually and press Win+D between two observations.
+        checkBackgroundRoundTrip(source, false);
+
+    }
+    for (std::size_t i = 0; work_areas.size() > 1 && i < work_areas.size(); ++i) {
+        const auto& work = work_areas[i];
+        SourceWindow source(400, 280, WS_OVERLAPPEDWINDOW, work.left + 48, work.top + 48);
+        const auto normal = windowBounds(source.hwnd);
+        // A maximized window can move while its normal placement still points
+        // at the old monitor. Use the next screen's actual maximized bounds.
+        ShowWindow(source.hwnd, SW_SHOWMAXIMIZED);
+        const auto& target = maximized_bounds[(i + 1) % work_areas.size()];
+        require(SetWindowPos(source.hwnd, nullptr, target.left, target.top,
+                             target.right - target.left, target.bottom - target.top,
+                             SWP_NOACTIVATE | SWP_NOZORDER) && IsZoomed(source.hwnd),
+                "move maximized source to another monitor");
+        checkBackgroundRoundTrip(source);
+        ShowWindow(source.hwnd, SW_RESTORE);
+        const auto moved_normal = windowBounds(source.hwnd);
+        require(moved_normal.right - moved_normal.left == normal.right - normal.left
+                    && moved_normal.bottom - moved_normal.top == normal.bottom - normal.top,
+                "moving a maximized source preserves its normal physical size");
+    }
+}
+
+void busyThumbnailSourceDoesNotBlockRestoreRequest(bool maximized) {
+    SourceWindow other(146, 102);
     std::atomic<HWND> source_hwnd{};
     std::atomic<bool> pump_messages{};
     bool restored_behind_other = false;
     std::thread source_thread([&] {
-        SourceWindow source(73, 51);
-        ShowWindow(source.hwnd, SW_SHOWMINNOACTIVE);
+        SourceWindow sibling(146, 102);
+        SourceWindow source(400, 280, WS_OVERLAPPEDWINDOW, 40, 40);
+        if (maximized) { ShowWindow(source.hwnd, SW_SHOWMAXIMIZED); }
+        const auto before = windowBounds(source.hwnd);
+        const auto monitor = MonitorFromWindow(source.hwnd, MONITOR_DEFAULTTONULL);
+        minimizeBehind(source.hwnd, sibling.hwnd);
+        const int activations = source.state.activations;
         source_hwnd = source.hwnd;
         // Simulate a game thread that is temporarily busy and not dispatching.
         while (!pump_messages) { Sleep(1); }
-        const auto deadline = GetTickCount64() + 2000;
-        while (GetTickCount64() < deadline) {
-            MSG message{};
-            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
-            if (!IsIconic(source.hwnd)) { break; }
-            Sleep(1);
-        }
-        if (!IsIconic(source.hwnd)) {
-            for (HWND previous = GetWindow(source.hwnd, GW_HWNDPREV); previous;
-                 previous = GetWindow(previous, GW_HWNDPREV)) {
-                if (previous == other.hwnd) { restored_behind_other = true; break; }
-            }
+        waitForRestore(source.hwnd);
+        const auto after = windowBounds(source.hwnd);
+        require((IsZoomed(source.hwnd) != FALSE) == maximized, "duplicate requests preserve show state");
+        require(EqualRect(&before, &after)
+                    && MonitorFromWindow(source.hwnd, MONITOR_DEFAULTTONULL) == monitor,
+                "duplicate requests preserve source monitor and bounds");
+        require(source.state.activations == activations, "busy source resumes without activation");
+        for (HWND previous = GetWindow(source.hwnd, GW_HWNDPREV); previous;
+             previous = GetWindow(previous, GW_HWNDPREV)) {
+            if (previous == other.hwnd) { restored_behind_other = true; break; }
         }
     });
     const auto ready_deadline = GetTickCount64() + 2000;
     while (!source_hwnd && GetTickCount64() < ready_deadline) { Sleep(1); }
     require(source_hwnd != nullptr, "busy source is ready");
     const auto start = GetTickCount64();
-    const auto status = eve_viola_resume_thumbnail_source(
-        reinterpret_cast<std::uintptr_t>(source_hwnd.load()));
+    const auto hwnd = reinterpret_cast<std::uintptr_t>(source_hwnd.load());
+    const auto status = eve_viola_resume_thumbnail_source(hwnd);
+    const auto duplicate = eve_viola_resume_thumbnail_source(hwnd);
     const auto elapsed = GetTickCount64() - start;
     pump_messages = true;
     source_thread.join();
-    require(status == 0 && elapsed < 500, "restore request does not wait for busy game thread");
+    require(status == 0 && duplicate == 0 && elapsed < 500,
+            "restore requests do not wait for busy game thread");
     require(restored_behind_other, "cross-thread restore resumes behind other windows");
-    require(GetForegroundWindow() == foreground, "cross-thread restore preserves focus");
 }
 
 void independentWorkerSurfaces() {
@@ -307,7 +412,9 @@ int main() {
     frameOwnershipAndClientCoordinates();
     thumbnailRelationshipReplacement();
     minimizedThumbnailSourceResumesInBackground();
-    busyThumbnailSourceDoesNotBlockRestoreRequest();
+    thumbnailSourcePreservesMonitorAndSize();
+    busyThumbnailSourceDoesNotBlockRestoreRequest(false);
+    busyThumbnailSourceDoesNotBlockRestoreRequest(true);
     independentWorkerSurfaces();
     std::puts("PASS: native client pixels, legacy ABI, retained frames, resizing, worker isolation, GDI lifecycle, DWM renewal");
     return 0;

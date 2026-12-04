@@ -1,5 +1,6 @@
 #include "native_platform.h"
 #include "native_status.h"
+#include "window_restore.h"
 #include "eve_viola_native.h"
 #include <dwmapi.h>
 
@@ -20,26 +21,7 @@ std::int32_t eve_viola_resume_thumbnail_source(std::uintptr_t hwnd) {
     if (!IsWindow(window) || GetAncestor(window, GA_ROOT) != window) {
         return kInvalidArgument;
     }
-    if (!IsIconic(window)) {
-        return kOk;
-    }
-    // Win+D minimizes the game as well. DWM can retain its last frame until
-    // the game renders again; re-registering the thumbnail cannot fix that.
-    // Never use SW_RESTORE/SetForegroundWindow here: focus belongs to the user.
-    constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
-                           SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
-    if (!SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, flags)) {
-        return kActivationFailed;
-    }
-    if (GetWindowThreadProcessId(window, nullptr) == GetCurrentThreadId()) {
-        ShowWindow(window, SW_SHOWNOACTIVATE);
-    } else if (!ShowWindowAsync(window, SW_SHOWNOACTIVATE)) {
-        return kActivationFailed;
-    }
-    if (!SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, flags)) {
-        return kActivationFailed;
-    }
-    return kOk;
+    return restore_minimized_window(window, RestoreMode::background) ? kOk : kActivationFailed;
 }
 
 std::int32_t eve_viola_thumbnail_create(
@@ -59,6 +41,7 @@ std::int32_t eve_viola_thumbnail_create(
         return hresult_status(result);
     }
     *thumbnail = reinterpret_cast<std::uintptr_t>(native_thumbnail);
+    observe_window_placement(reinterpret_cast<HWND>(source));
     return kOk;
 }
 

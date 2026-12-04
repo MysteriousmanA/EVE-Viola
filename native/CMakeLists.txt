@@ -20,6 +20,8 @@ add_library(eve_viola_native SHARED
     src/window_enumeration.cpp
     src/window_thumbnail.cpp
     src/window_activation.cpp
+    src/window_restore.cpp
+    src/window_restore.h
     src/window_capture_pixels.cpp
     src/window_capture_frame.cpp
     src/native_platform.h

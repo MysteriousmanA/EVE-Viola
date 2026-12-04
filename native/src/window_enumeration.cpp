@@ -3,6 +3,7 @@
 #include "eve_viola_native.h"
 #include "core.h"
 #include "eve_window_identity.h"
+#include "window_restore.h"
 #include <dwmapi.h>
 #include <algorithm>
 #include <cwchar>
@@ -60,6 +61,7 @@ BOOL CALLBACK collect_eve_window(HWND hwnd, LPARAM parameter) {
         return TRUE;
     }
 
+    observe_window_placement(hwnd);
     EveWindowInfo item{};
     item.hwnd = reinterpret_cast<std::uintptr_t>(hwnd);
     wcscpy_s(item.title, title);

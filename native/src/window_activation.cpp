@@ -2,6 +2,7 @@
 #include "native_status.h"
 #include "eve_viola_native.h"
 #include "eve_window_identity.h"
+#include "window_restore.h"
 #include <array>
 
 using namespace eve_viola::native_detail;
@@ -61,8 +62,8 @@ std::int32_t eve_viola_activate_window(
 
     // A user click normally grants foreground permission. Try that path before
     // joining input queues: attaching first couples us to a busy game thread.
-    if (IsIconic(window)) {
-        ShowWindowAsync(window, SW_RESTORE);
+    if (!restore_minimized_window(window, RestoreMode::activate)) {
+        return kActivationFailed;
     }
     SetForegroundWindow(window);
     HWND foreground = GetForegroundWindow();
