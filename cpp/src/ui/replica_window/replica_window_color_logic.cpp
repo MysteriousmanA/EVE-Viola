@@ -115,12 +115,20 @@ void ReplicaWindow::evaluateColorLogic(const PixelStatistics& statistics)
     applyColorLogicEffects(colorLogicEngine_.observe(statistics));
 }
 
+void ReplicaWindow::setGlobalColorLogicManaged(bool managed)
+{
+    if (globalColorLogicManaged_ == managed) { return; }
+    globalColorLogicManaged_ = managed;
+    syncStatisticsRegistration();
+    if (managed && logicRequiredColors_.isEmpty()) { emit pixelStatisticsUnavailable(); }
+}
+
 void ReplicaWindow::setLogicRequiredColors(const QList<PixelColorTarget>& colors)
 {
     if (logicRequiredColors_ == colors) { return; }
     logicRequiredColors_ = colors;
-    emit pixelStatisticsUnavailable();
     syncStatisticsRegistration();
+    emit pixelStatisticsUnavailable();
 }
 void ReplicaWindow::executeSharedColorLogic(int ruleNumber, quint64 token, bool popup,
     std::function<void()> completed)

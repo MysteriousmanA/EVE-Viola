@@ -6,6 +6,7 @@
 #include <QGridLayout>
 #include <QPushButton>
 #include <QStringList>
+#include <QStyle>
 #include "config/config_validation.h"
 #include "features/replica/pixel_statistics.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
@@ -20,11 +21,19 @@ void ReplicaRow::initializeStatisticsControls()
     new QGridLayout(pixelStatisticsHost_);
     setStatisticsColors(statisticsColors_);
 
+    statisticsStatus_ = new QLabel(QStringLiteral("未统计"));
+    statisticsStatus_->setObjectName(QStringLiteral("statisticsStatus"));
+    statisticsStatus_->setAccessibleName(QStringLiteral("统计状态"));
+    statisticsStatus_->setAlignment(Qt::AlignCenter);
+    statisticsStatus_->setToolTip(QStringLiteral(
+        "统计中表示已开始周期采样。没有生效的逻辑使用此区域、源窗口不可用、"
+        "统计间隔为 0 或处于免打扰模式时，显示未统计。"));
+
     statisticsInterval_ = new ScrollPassthroughCombo;
     statisticsInterval_->setObjectName(QStringLiteral("statisticsInterval"));
     statisticsInterval_->setToolTip(QStringLiteral(
-        "像素统计刷新间隔，0 表示不统计。同一游戏窗口的统计截图完成后至少间隔 1.5 秒；"
-        "多个到期区域共用截图。"));
+        "仅当正在运行的逻辑使用此小窗判断条件时才统计像素。间隔设为 0 可关闭统计。"
+        "同一游戏窗口的统计截图至少间隔 1.5 秒，多个到期区域共用截图。"));
     statisticsInterval_->addItem(statisticsIntervalLabel(kStatisticsIntervalDisabledMs),
         kStatisticsIntervalDisabledMs);
     for (int milliseconds = kStatisticsIntervalMinimumMs;
@@ -42,6 +51,34 @@ void ReplicaRow::initializeStatisticsControls()
         [this](int) {
             emit statisticsIntervalChanged(statisticsInterval_->currentData().toInt());
         });
+}
+
+static void showSamplingStatus(QLabel* label, bool active, const QString& text)
+{
+    label->setText(text);
+    if (label->property("sampling").toBool() == active) { return; }
+    label->setProperty("sampling", active);
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+    label->update();
+}
+
+void ReplicaRow::updateCollapsedStatus(int active, int total, const QString& details)
+{
+    const QString text = active == 0 ? QStringLiteral("未统计")
+        : total == 1 ? QStringLiteral("统计中")
+                     : QStringLiteral("统计中 %1/%2").arg(active).arg(total);
+    showSamplingStatus(collapsedStatisticsStatus_, active > 0, text);
+    collapsedStatisticsStatus_->setToolTip(details);
+}
+
+void ReplicaRow::setSamplingActive(bool active)
+{
+    if (samplingActive_ == active) { return; }
+    samplingActive_ = active;
+    showSamplingStatus(statisticsStatus_, active, active ? QStringLiteral("统计中") : QStringLiteral("未统计"));
+    if (collapsed_) { updateCollapsedStatus(active, 1, statisticsStatus_->toolTip()); }
+    emit samplingActiveChanged();
 }
 
 void ReplicaRow::setPixelStatistics(qint64 redCount, qint64 whiteCount)

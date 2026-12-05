@@ -33,6 +33,8 @@ class ReplicaListPage final : public QWidget
     QList<QList<ReplicaRow *>> replicaGroups() const;
     QList<ReplicaRow *> orderedRows() const;
     bool matchesCurrentFilters(const ReplicaRow *row) const;
+    void refreshCollapsedStatistics(const QList<ReplicaId> &members);
+    QHash<ReplicaId, QList<ReplicaId>> collapsedGroups_;
     QList<ReplicaId> orderedIds_;
     QHash<ReplicaId, ReplicaRow *> rows_;
     QHash<ReplicaId, ReplicaWindow *> windows_;

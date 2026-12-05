@@ -161,7 +161,7 @@ private:
     QWidget* buildLogicListPage();
     QList<ReplicaConfig> synchronizeLogicBindingReplicas(
         const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing = true);
-    void refreshLogicBindings(bool force = false);
+    void refreshLogicBindings(bool force = false, bool createMissing = false);
     void persistConfiguration();
 
     NativeGateway& gateway_;

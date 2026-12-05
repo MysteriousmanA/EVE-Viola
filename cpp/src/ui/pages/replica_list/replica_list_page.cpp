@@ -158,12 +158,43 @@ QList<QList<ReplicaRow *>> ReplicaListPage::replicaGroups() const
     });
     return groups;
 }
+void ReplicaListPage::refreshCollapsedStatistics(const QList<ReplicaId> &members)
+{
+    if (members.isEmpty()) { return; }
+    auto *representative = rows_.value(members.first());
+    if (!representative) { return; }
+
+    QStringList details;
+    QList<StatisticsWorkloadInput> requests;
+    int active = 0;
+    for (const auto id : members) {
+        const auto *row = rows_.value(id);
+        if (!row) { continue; }
+        details.append(QStringLiteral("#%1  %2  %3")
+                           .arg(id, 2, 10, QLatin1Char('0'))
+                           .arg(row->currentRegionFilterName(),
+                                row->samplingActive() ? QStringLiteral("统计中") : QStringLiteral("未统计")));
+        if (!row->samplingActive()) { continue; }
+        ++active;
+        const auto *window = windows_.value(id);
+        if (window && window->source().has_value()) {
+            requests.append({window->source()->hwnd, window->sourceFrameSize(),
+                             window->capturedRegion(), window->statisticsIntervalMs()});
+        }
+    }
+    const auto workload = estimateStatisticsWorkload(requests);
+    representative->setCollapsedStatistics(active, members.size(), details.join(QLatin1Char('\n')),
+                                             workload.capturePixelsPerSecond,
+                                             workload.scanPixelsPerSecond);
+}
+
 void ReplicaListPage::refreshReplicaGroups()
 {
     if (listLayout_ == nullptr) {
         return;
     }
     int matchingRowCount = 0;
+    collapsedGroups_.clear();
     const auto groups = replicaGroups();
     int layoutIndex = 1;
     for (const auto &group : groups) {
@@ -193,28 +224,19 @@ void ReplicaListPage::refreshReplicaGroups()
         if (matchingRows.isEmpty()) {
             continue;
         }
-        StatisticsWorkloadEstimate workload;
         if (collapsed) {
-            QList<StatisticsWorkloadInput> matchingWindows;
-            matchingWindows.reserve(matchingRows.size());
-            for (const auto *row : matchingRows) {
-                const auto *window = windows_.value(row->replicaId(), nullptr);
-                if (window && window->source().has_value()) {
-                    matchingWindows.append({window->source()->hwnd, window->sourceFrameSize(),
-                                            window->capturedRegion(),
-                                            window->statisticsIntervalMs()});
-                }
-            }
-            workload = estimateStatisticsWorkload(matchingWindows);
+            // A hidden member can change the visible summary without regrouping the list.
+            QList<ReplicaId> members;
+            for (const auto *row : matchingRows) { members.append(row->replicaId()); }
+            for (const auto id : std::as_const(members)) { collapsedGroups_.insert(id, members); }
+            refreshCollapsedStatistics(members);
         }
         const int representativeIndex = collapsed ? 0 : matchingRows.size() / 2;
         for (int index = 0; index < matchingRows.size(); ++index) {
             auto *row = matchingRows[index];
             const bool representative = index == representativeIndex;
             row->setVisible(!collapsed || representative);
-            row->setGroupPresentation(index, matchingRows.size(), representative,
-                                      workload.capturePixelsPerSecond,
-                                      workload.scanPixelsPerSecond);
+            row->setGroupPresentation(index, matchingRows.size(), representative);
         }
     }
     synchronizingReplicaGroupCollapse_ = false;
@@ -390,6 +412,9 @@ QList<ReplicaRow *> ReplicaListPage::orderedRows() const
 }
 void ReplicaListPage::addRow(ReplicaRow *row)
 {
+    connect(row, &ReplicaRow::samplingActiveChanged, this, [this, id = row->replicaId()] {
+        refreshCollapsedStatistics(collapsedGroups_.value(id));
+    });
     listLayout_->insertWidget(listLayout_->count() - 1, row);
 }
 void ReplicaListPage::ensureRowVisible(ReplicaRow *row)

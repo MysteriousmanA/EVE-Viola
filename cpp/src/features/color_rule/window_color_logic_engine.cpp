@@ -191,7 +191,13 @@ bool WindowColorLogicEngine::pending(quint64 token) const
 QList<PixelColorTarget> WindowColorLogicEngine::requiredColors(const QString& id) const
 {
     const auto input = inputs_.constFind(id);
-    return input == inputs_.cend() ? QList<PixelColorTarget>{} : input->colors;
+    if (input == inputs_.cend()) { return {}; }
+    // Keep a shared window's targets stable across jumps. Only the last active
+    // reader leaving should stop sampling and invalidate the window's sample.
+    for (const auto index : input->rules) {
+        if (states_.at(index).active) { return input->colors; }
+    }
+    return {};
 }
 int WindowColorLogicEngine::triggerCount(int number) const
 {

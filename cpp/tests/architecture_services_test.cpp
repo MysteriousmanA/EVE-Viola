@@ -165,6 +165,29 @@ private slots:
         QCOMPARE(controller.dormantConfigs(), plan.dormant);
         QVERIFY(PresetService::takeRestorable(controller, {{3, known.sourceTitle}}).isEmpty());
     }
+    void presetCollisionKeepsBindingAvailableForOtherPresets()
+    {
+        AppConfig config;
+        LogicBindingConfig a; a.ruleNumber = 1; a.sourceTitle = "EVE - A";
+        LogicBindingConfig b; b.ruleNumber = 1; b.sourceTitle = "EVE - B";
+        config.logicBindings = {a, b};
+        QVERIFY(PresetService::save(config, 0, {}));
+        config.logicBindings[1].sourceTitle = a.sourceTitle;
+        QVERIFY(PresetService::save(config, 1, {}));
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.logicBindings.size(), 2);
+        QVERIFY(config.logicBindings[1].sourceTitle.isEmpty());
+        QVERIFY(PresetService::load(config, 1));
+        QCOMPARE(config.logicBindings[0].sourceTitle, a.sourceTitle);
+        QVERIFY(config.logicBindings[1].sourceTitle.isEmpty());
+        QVERIFY(!config.logicBindings[1].enabled);
+        QVERIFY(PresetService::load(config, 0));
+        QCOMPARE(config.logicBindings[1].sourceTitle, b.sourceTitle);
+    }
     void presetsRecordLogicWindowOwnership_data()
     {
         QTest::addColumn<int>("windowCount");

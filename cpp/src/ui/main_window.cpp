@@ -2,6 +2,7 @@
 #include "app/activation_coordinator.h"
 #include "ui/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
+#include "ui/replica_row.h"
 
 #include <utility>
 
@@ -36,6 +37,10 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     , configStore_(std::move(configDirectory))
 {
     statisticsCoordinator_ = new StatisticsCoordinator(gateway_, this);
+    connect(statisticsCoordinator_, &StatisticsCoordinator::samplingChanged, this,
+        [this](ReplicaId id, bool active) {
+            if (auto* row = rows_.value(id)) { row->setSamplingActive(active); }
+        });
     audioFeedbackManager_ = new AudioFeedbackManager(this);
     windowColorLogicRuntime_ = new WindowColorLogicRuntime(*audioFeedbackManager_, this);
     logicBindingRuntime_ = new LogicBindingRuntime(*windowColorLogicRuntime_, this);

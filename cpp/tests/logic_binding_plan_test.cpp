@@ -173,6 +173,23 @@ private slots:
         QCOMPARE(actual.logicBindings, config.logicBindings);
         QCOMPARE(actual.colorRules, config.colorRules);
     }
+    void legacyDuplicatesKeepFirstEnabledBindingPerAccountAndRule() {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        LogicBindingConfig off; off.ruleNumber = 7; off.sourceTitle = "EVE - A"; off.enabled = false;
+        LogicBindingConfig on = off; on.id = "enabled"; on.enabled = true;
+        on.sourceProcessName = "EXEFILE.EXE"; on.windowIds.insert("A", "saved");
+        LogicBindingConfig duplicate = on; duplicate.id = "duplicate";
+        LogicBindingConfig other = off; other.id = "other"; other.ruleNumber = 8;
+        LogicBindingConfig unbound = off; unbound.id = "unbound"; unbound.sourceTitle.clear();
+        config.logicBindings = {off, on, duplicate, other, unbound};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        AppConfig loaded;
+        QVERIFY2(store.load(loaded, &error), qPrintable(error));
+        QCOMPARE(loaded.logicBindings, (QList<LogicBindingConfig>{on, other, unbound}));
+    }
     void legacyBoundRulesBecomeUnownedTemplatesAndOneBindingOnce() {
         AppConfig config; config.colorRules = {rule()}; config.replicas = templates();
         for (auto& window : config.replicas) { window.sourceTitle = "EVE - A"; }

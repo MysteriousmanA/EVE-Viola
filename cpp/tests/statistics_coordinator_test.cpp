@@ -69,6 +69,33 @@ class StatisticsCoordinatorTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void samplingStatusTracksRunningRegistrationsOnly()
+    {
+        ManualExecutor executor;
+        StatisticsCoordinator coordinator([] { return qint64{0}; },
+            [](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { executor.submit(std::move(task)); });
+        QSignalSpy changes(&coordinator, &StatisticsCoordinator::samplingChanged);
+        coordinator.stop();
+        coordinator.upsert(7, 123, std::nullopt, 1500);
+        QVERIFY(changes.isEmpty());
+        coordinator.start();
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(changes.first()[0].toULongLong(), 7u);
+        QVERIFY(changes.first()[1].toBool());
+        coordinator.upsert(7, 123, std::nullopt, 3000);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        QCOMPARE(changes.size(), 1);
+        coordinator.stop();
+        QCOMPARE(changes.size(), 2);
+        QVERIFY(!changes.last()[1].toBool());
+        coordinator.start();
+        QCOMPARE(changes.size(), 2);
+    }
+
     void sleepsUntilActualDeadlineAndStopsWithoutRegistrations()
     {
         qint64 now = 0;

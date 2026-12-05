@@ -1,5 +1,6 @@
 #include "config/json_config_store.h"
 #include "config/config_types.h"
+#include "config/logic_binding_keys.h"
 #include "config/json_document_io.h"
 #include "config/serialization/region_presets_json.h"
 #include "config/serialization/color_rules_json.h"
@@ -126,6 +127,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
             }
         }
     }
+    normalizeLogicBindings(loaded);
     config = std::move(loaded);
     return true;
 }

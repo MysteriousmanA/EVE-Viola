@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -43,10 +44,13 @@ void ReplicaRow::buildContentLayout()
     scaleGroupLayout->addWidget(new QLabel(QStringLiteral("缩放系数")));
     scaleGroupLayout->addWidget(scaleEdit_);
 
-    auto* intervalLayout = new QVBoxLayout;
-    intervalLayout->setSpacing(2);
-    intervalLayout->addWidget(new QLabel(QStringLiteral("统计间隔")));
-    intervalLayout->addWidget(statisticsInterval_);
+    auto* intervalLayout = new QGridLayout;
+    intervalLayout->setHorizontalSpacing(12);
+    intervalLayout->setVerticalSpacing(2);
+    intervalLayout->addWidget(new QLabel(QStringLiteral("统计间隔")), 0, 0);
+    intervalLayout->addWidget(statisticsInterval_, 1, 0);
+    intervalLayout->addWidget(new QLabel(QStringLiteral("统计状态")), 0, 1);
+    intervalLayout->addWidget(statisticsStatus_, 1, 1);
 
     auto* regionRowLayout = new QHBoxLayout;
     regionRowLayout->setSpacing(12);
@@ -78,6 +82,7 @@ void ReplicaRow::buildContentLayout()
     measurementsLayout->setSpacing(12);
     measurementsLayout->addLayout(pixelLayout, 1);
     measurementsLayout->addLayout(intervalLayout);
+    measurementsLayout->setAlignment(intervalLayout, Qt::AlignVCenter);
 
     contentHost_ = new QWidget;
     auto* contentLayout = new QVBoxLayout(contentHost_);
@@ -136,6 +141,12 @@ void ReplicaRow::buildRowLayout()
     collapsedPixelStatistics_->installEventFilter(this);
     collapsedPixelStatistics_->hide();
     layout->addWidget(collapsedPixelStatistics_, 1);
+    collapsedStatisticsStatus_ = new QLabel;
+    collapsedStatisticsStatus_->setObjectName(QStringLiteral("collapsedStatisticsStatus"));
+    collapsedStatisticsStatus_->setAccessibleName(QStringLiteral("统计状态"));
+    collapsedStatisticsStatus_->setAlignment(Qt::AlignCenter);
+    collapsedStatisticsStatus_->hide();
+    layout->addWidget(collapsedStatisticsStatus_, 0, Qt::AlignVCenter);
     layout->addLayout(actionsLayout);
 }
 

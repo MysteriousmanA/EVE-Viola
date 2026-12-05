@@ -1,5 +1,6 @@
 #include "ui/common/editor_dialogs.h"
 #include "ui/pages/logic_list/logic_list_page.h"
+#include "config/logic_binding_keys.h"
 #include "features/color_rule/logic_binding_source.h"
 #include "ui/common/page_widgets.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
@@ -15,8 +16,8 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QTableWidget>
-#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -36,16 +37,16 @@ LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(PageWidgets::makeHeading(QStringLiteral("逻辑列表")));
     layout->addWidget(PageWidgets::makeDescription(QStringLiteral(
-        "单击添加逻辑后选择源窗口，或长按添加逻辑批量选择账号。该实例的所有区域条件槽及跳转逻辑共用此来源；同一逻辑可添加多份。")));
+        "点击“添加逻辑”，选择逻辑并勾选一个或多个账号。每个账号的同一逻辑只能添加一次，停用后仍保留。")));
     auto* actions = new QHBoxLayout;
-    rules_ = new QComboBox;
-    rules_->setObjectName(QStringLiteral("logicDefinitionChoice"));
     auto* add = new QPushButton(QStringLiteral("＋ 添加逻辑"));
     add->setObjectName(QStringLiteral("addLogicBinding"));
-    add->setToolTip(QStringLiteral("单击添加一条逻辑；长按选择要添加的账号"));
+    add->setToolTip(QStringLiteral("选择图色逻辑和账号"));
     auto* refresh = new QPushButton(QStringLiteral("刷新源窗口"));
     refresh->setObjectName(QStringLiteral("refreshLogicSources"));
-    actions->addWidget(rules_, 1); actions->addWidget(add); actions->addWidget(refresh);
+    actions->addStretch();
+    actions->addWidget(add);
+    actions->addWidget(refresh);
     layout->addLayout(actions);
     auto* filters = new QHBoxLayout;
     sourceFilter_ = new QComboBox;
@@ -91,21 +92,7 @@ LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
     table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     layout->addWidget(table_, 1);
-    auto* holdTimer = new QTimer(add);
-    holdTimer->setSingleShot(true);
-    holdTimer->setInterval(600);
-    connect(add, &QPushButton::pressed, holdTimer, qOverload<>(&QTimer::start));
-    connect(add, &QPushButton::released, holdTimer, &QTimer::stop);
-    connect(holdTimer, &QTimer::timeout, this, [this, add] {
-        if (!add->isDown() || !add->isEnabled() || rules_->currentData().toInt() <= 0) { return; }
-        // Consume the held press so releasing it cannot also add an unbound row.
-        add->setDown(false);
-        chooseSourcesForAddition();
-    });
-    connect(add, &QPushButton::clicked, this, [this, holdTimer] {
-        holdTimer->stop();
-        if (rules_->currentData().toInt() > 0) { emit addRequested(rules_->currentData().toInt()); }
-    });
+    connect(add, &QPushButton::clicked, this, &LogicListPage::chooseLogicAndSources);
     connect(refresh, &QPushButton::clicked, this, &LogicListPage::refreshRequested);
 }
 
@@ -113,8 +100,8 @@ bool LogicListPage::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::Wheel) {
         const auto* widget = qobject_cast<QWidget*>(watched);
-        // Include dynamically created row controls and combo-box popups.
-        if (widget && (widget == this || isAncestorOf(widget))) {
+        // Keep the page's wheel guard, but allow scrolling the account picker.
+        if (widget && (widget == this || isAncestorOf(widget)) && !qobject_cast<QDialog*>(widget->window())) {
             event->accept();
             return true;
         }
@@ -122,59 +109,106 @@ bool LogicListPage::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
-void LogicListPage::chooseSourcesForAddition()
+void LogicListPage::chooseLogicAndSources()
 {
-    const int number = rules_->currentData().toInt();
     EditorDialogs::Dialog dialog(this);
     dialog.setObjectName(QStringLiteral("logicSourceSelectionDialog"));
-    dialog.setWindowTitle(QStringLiteral("选择要添加逻辑的账号"));
+    dialog.setWindowTitle(QStringLiteral("添加逻辑"));
     dialog.resize(420, 360);
     auto* layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(QStringLiteral("为勾选的账号添加：%1").arg(rules_->currentText())));
+    layout->addWidget(new QLabel(QStringLiteral("图色逻辑")));
+    auto* rules = new QComboBox;
+    rules->setObjectName(QStringLiteral("logicDefinitionChoice"));
+    for (const auto& rule : lastRules_) {
+        rules->addItem(QStringLiteral("#%1 %2").arg(rule.number).arg(rule.note), rule.number);
+    }
+    if (rules->count()) {
+        rules->setCurrentIndex(qMax(0, rules->findData(lastAddedRule_)));
+    } else {
+        rules->setPlaceholderText(QStringLiteral("请先在“图色逻辑”页创建逻辑"));
+        rules->setEnabled(false);
+    }
+    layout->addWidget(rules);
+    layout->addWidget(new QLabel(QStringLiteral("账号（可多选）")));
     auto* choices = new QListWidget;
     choices->setObjectName(QStringLiteral("logicSourceChoices"));
+    QSet<QString> seen;
     for (const auto& source : lastSources_) {
+        const auto key = logicAccountKey(source.title, source.processName);
+        if (source.title.isEmpty() || seen.contains(key)) { continue; }
+        seen.insert(key);
         auto* item = new QListWidgetItem(sourceDisplayName(source.title), choices);
         item->setData(Qt::UserRole, QVariant::fromValue(source));
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Unchecked);
     }
     if (choices->count() == 0) {
         layout->addWidget(new QLabel(QStringLiteral("未找到可用账号，请关闭后刷新源窗口。")));
     }
     layout->addWidget(choices, 1);
-    auto* selectAll = new QCheckBox(QStringLiteral("全选"));
+    auto* selectAll = new QCheckBox(QStringLiteral("全选可用账号"));
     selectAll->setObjectName(QStringLiteral("selectAllLogicSources"));
-    selectAll->setEnabled(choices->count() > 0);
     layout->addWidget(selectAll);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("添加"));
-    buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+    auto* confirm = buttons->button(QDialogButtonBox::Ok);
+    confirm->setText(QStringLiteral("添加"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
     layout->addWidget(buttons);
-    connect(selectAll, &QCheckBox::toggled, choices, [choices](bool checked) {
+
+    const auto updateSelection = [choices, selectAll, confirm] {
+        int available = 0, checked = 0;
         for (int i = 0; i < choices->count(); ++i) {
-            choices->item(i)->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
-        }
-    });
-    connect(choices, &QListWidget::itemChanged, &dialog, [choices, selectAll, buttons] {
-        int checked = 0;
-        for (int i = 0; i < choices->count(); ++i) {
-            if (choices->item(i)->checkState() == Qt::Checked) { ++checked; }
+            const auto* item = choices->item(i);
+            if (!(item->flags() & Qt::ItemIsEnabled)) { continue; }
+            ++available;
+            if (item->checkState() == Qt::Checked) { ++checked; }
         }
         const QSignalBlocker blocker(selectAll);
-        selectAll->setChecked(checked > 0 && checked == choices->count());
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(checked > 0);
+        selectAll->setEnabled(available > 0);
+        selectAll->setChecked(available > 0 && checked == available);
+        confirm->setEnabled(checked > 0);
+    };
+    const auto updateAccounts = [this, rules, choices, updateSelection] {
+        const QSignalBlocker blocker(choices);
+        const int number = rules->currentData().toInt();
+        const auto owners = logicBindingOwners(lastBindings_);
+        for (int i = 0; i < choices->count(); ++i) {
+            auto* item = choices->item(i);
+            const auto source = item->data(Qt::UserRole).value<WindowInfo>();
+            const bool taken = owners.contains({number, logicAccountKey(source.title, source.processName)});
+            const bool available = number > 0 && !taken;
+            item->setText(sourceDisplayName(source.title) + (taken ? QStringLiteral("（已添加）") : QString{}));
+            item->setFlags(item->flags().setFlag(Qt::ItemIsEnabled, available));
+            if (!available) { item->setCheckState(Qt::Unchecked); }
+        }
+        updateSelection();
+    };
+    connect(rules, &QComboBox::currentIndexChanged, &dialog, updateAccounts);
+    connect(choices, &QListWidget::itemChanged, &dialog, updateSelection);
+    connect(selectAll, &QCheckBox::toggled, &dialog, [choices, updateSelection](bool checked) {
+        const QSignalBlocker blocker(choices);
+        for (int i = 0; i < choices->count(); ++i) {
+            auto* item = choices->item(i);
+            if (item->flags() & Qt::ItemIsEnabled) {
+                item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+            }
+        }
+        updateSelection();
     });
+    updateAccounts();
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) { return; }
     QList<WindowInfo> selected;
     for (int i = 0; i < choices->count(); ++i) {
         const auto* item = choices->item(i);
-        if (item->checkState() == Qt::Checked) { selected.append(item->data(Qt::UserRole).value<WindowInfo>()); }
+        if ((item->flags() & Qt::ItemIsEnabled) && item->checkState() == Qt::Checked) {
+            selected.append(item->data(Qt::UserRole).value<WindowInfo>());
+        }
     }
-    if (!selected.isEmpty()) { emit addForSourcesRequested(number, selected); }
+    if (!selected.isEmpty()) {
+        lastAddedRule_ = rules->currentData().toInt();
+        emit addForSourcesRequested(lastAddedRule_, selected);
+    }
 }
 void LogicListPage::setConfiguration(const QList<ColorRule>& rules,
     const QList<LogicBindingConfig>& bindings, const QList<WindowInfo>& sources,
@@ -182,15 +216,11 @@ void LogicListPage::setConfiguration(const QList<ColorRule>& rules,
 {
     if (lastRules_ == rules && lastBindings_ == bindings && lastSources_ == sources && lastStatuses_ == statuses) { return; }
     lastRules_ = rules; lastBindings_ = bindings; lastSources_ = sources; lastStatuses_ = statuses;
-    const int selected = rules_->currentData().toInt();
-    const QSignalBlocker blocker(rules_);
-    rules_->clear();
+    const auto owners = logicBindingOwners(bindings);
     QHash<int, QString> labels;
     for (const auto& rule : rules) {
-        const auto label = QStringLiteral("#%1 %2").arg(rule.number).arg(rule.note);
-        labels.insert(rule.number, label); rules_->addItem(label, rule.number);
+        labels.insert(rule.number, QStringLiteral("#%1 %2").arg(rule.number).arg(rule.note));
     }
-    rules_->setCurrentIndex(qMax(0, rules_->findData(selected)));
     const auto selectedSourceFilter = sourceFilter_->currentData();
     const int selectedLogicFilter = logicFilter_->currentData().toInt();
     const QSignalBlocker sourceFilterBlocker(sourceFilter_);
@@ -220,8 +250,7 @@ void LogicListPage::setConfiguration(const QList<ColorRule>& rules,
     for (int index = 0; index < bindings.size(); ++index) {
         const auto& binding = bindings[index];
         // Keep the group stable when a source disappears or restarts.
-        const auto key = binding.sourceProcessName.toCaseFolded()
-            + QChar(0) + binding.sourceTitle;
+        const auto key = logicAccountKey(binding.sourceTitle, binding.sourceProcessName);
         auto groupIndex = groupIndices.value(key, -1);
         if (groupIndex < 0) {
             groupIndex = groups_.size();
@@ -271,8 +300,14 @@ void LogicListPage::setConfiguration(const QList<ColorRule>& rules,
         int selectedSource = 0;
         const auto* resolved = resolveLogicBindingSource(binding, sources);
         for (const auto& window : sources) {
-            source->addItem(sourceDisplayName(window.title),
+            const int owner = owners.value({binding.ruleNumber, logicAccountKey(window.title, window.processName)}, -1);
+            const bool taken = owner >= 0 && owner != index;
+            source->addItem(sourceDisplayName(window.title) + (taken ? QStringLiteral("（已添加）") : QString{}),
                 QVariant::fromValue(window));
+            if (taken) {
+                auto* model = qobject_cast<QStandardItemModel*>(source->model());
+                model->item(source->count() - 1)->setEnabled(false);
+            }
             if (&window == resolved) {
                 selectedSource = source->count() - 1;
             }

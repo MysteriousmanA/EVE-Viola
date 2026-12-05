@@ -160,7 +160,8 @@ void StatisticsCoordinator::upsert(
     if (!scheduleOriginMs_) { scheduleOriginMs_ = nowMs; }
     // Keep an already due sample eligible when its region/targets are edited
     // just before dispatch. The new version still invalidates any old result.
-    const bool sameSchedule = existing != registrations_.cend()
+    const bool added = existing == registrations_.cend();
+    const bool sameSchedule = !added
         && existing->hwnd == hwnd && existing->intervalMs == intervalMs;
     const auto earliestMs = sameSchedule ? existing->nextDueMs
         : (phasesCommitted_ ? nowMs : *scheduleOriginMs_);
@@ -175,12 +176,14 @@ void StatisticsCoordinator::upsert(
         normalizedTargets,
     });
     scheduleRephase();
+    if (running_ && added) { emit samplingChanged(id, true); }
 }
 
 void StatisticsCoordinator::remove(ReplicaId id)
 {
     if (registrations_.remove(id)) {
         scheduleRephase();
+        if (running_) { emit samplingChanged(id, false); }
     }
 }
 
@@ -191,6 +194,7 @@ void StatisticsCoordinator::start()
     }
     running_ = true;
     scheduleRephase();
+    for (const auto id : registrations_.keys()) { emit samplingChanged(id, true); }
 }
 
 void StatisticsCoordinator::stop()
@@ -198,6 +202,7 @@ void StatisticsCoordinator::stop()
     if (!running_ && !ownsExecutor_) {
         return;
     }
+    const auto activeIds = running_ ? registrations_.keys() : QList<ReplicaId>{};
     running_ = false;
     if (timer_ != nullptr) {
         timer_->stop();
@@ -208,6 +213,7 @@ void StatisticsCoordinator::stop()
     phasesCommitted_ = false;
     rephasePending_ = false;
     frameRequests_.clear();
+    for (const auto id : activeIds) { emit samplingChanged(id, false); }
 }
 
 bool StatisticsCoordinator::isIdle() const noexcept

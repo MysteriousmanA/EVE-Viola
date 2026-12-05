@@ -83,6 +83,8 @@ void ReplicaRow::setCollapsed(bool collapsed)
     badge_->setVisible(!collapsed);
     contentHost_->setVisible(!collapsed);
     collapsedPixelStatistics_->setVisible(collapsed);
+    if (collapsed) { updateCollapsedStatus(samplingActive_, 1, statisticsStatus_->toolTip()); }
+    collapsedStatisticsStatus_->setVisible(collapsed);
     closeButton_->setVisible(!collapsed);
     copyButton_->setVisible(!collapsed);
     syncActionRow_->setVisible(collapsed);
@@ -92,12 +94,21 @@ void ReplicaRow::setCollapsed(bool collapsed)
     updateGeometry();
 }
 
-void ReplicaRow::setGroupPresentation(
-    int memberIndex,
-    int memberCount,
-    bool representative,
+void ReplicaRow::setCollapsedStatistics(
+    int active, int total, const QString& details,
     double estimatedCapturePixelsPerSecond,
     double estimatedScanPixelsPerSecond)
+{
+    updateCollapsedStatus(active, total, details);
+    performanceEstimateLabel_->setText(
+        active == 0
+            ? QStringLiteral("性能预估\n统计未运行")
+            : QStringLiteral("性能预估\n捕获 %1 · 扫描 %2")
+                  .arg(formatEstimatedPixelRate(estimatedCapturePixelsPerSecond),
+                       formatEstimatedPixelRate(estimatedScanPixelsPerSecond)));
+}
+
+void ReplicaRow::setGroupPresentation(int memberIndex, int memberCount, bool representative)
 {
     const int safeCount = qMax(1, memberCount);
     sourceDetails_->setVisible(representative);
@@ -113,12 +124,6 @@ void ReplicaRow::setGroupPresentation(
     syncActionRow_->setVisible(collapsed_ && representative);
     syncToButton_->setVisible(collapsed_ && representative);
     performanceEstimateLabel_->setVisible(collapsed_ && representative);
-    performanceEstimateLabel_->setText(
-        estimatedCapturePixelsPerSecond == 0.0 && estimatedScanPixelsPerSecond == 0.0
-            ? QStringLiteral("性能预估\n统计未运行")
-            : QStringLiteral("性能预估\n捕获 %1 · 扫描 %2")
-                  .arg(formatEstimatedPixelRate(estimatedCapturePixelsPerSecond),
-                       formatEstimatedPixelRate(estimatedScanPixelsPerSecond)));
     if (collapsedGroupSummary) {
         sourceCell_->setMinimumWidth(0);
         sourceCell_->setMaximumWidth(QWIDGETSIZE_MAX);

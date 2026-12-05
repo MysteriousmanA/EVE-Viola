@@ -27,6 +27,8 @@ private:
     struct Pending { ColorRule rule; QString target; bool executing{}; };
     struct RecentTrigger { ColorRule rule; quintptr hwnd{}; qint64 expiresAt{}; };
     void refreshAccountTriggers();
+    QList<PixelColorTarget> samplingColors(const QString& id) const;
+    void syncSampling();
     void observe(const QString& id, const PixelStatistics& statistics);
     void invalidate(const QString& id);
     void refresh();

@@ -1,4 +1,5 @@
 #include "features/region_preset/preset_service.h"
+#include "config/logic_binding_keys.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include <QSet>
 
@@ -121,6 +122,7 @@ bool PresetService::load(AppConfig& config, int slot)
         }
         binding = bindingForSnapshot(binding, config, config.replicas, !savedBindings.has_value());
     }
+    normalizeLogicBindings(config);
     return true;
 }
 bool PresetService::remove(AppConfig& config, int slot)

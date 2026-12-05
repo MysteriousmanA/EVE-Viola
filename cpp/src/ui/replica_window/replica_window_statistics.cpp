@@ -48,7 +48,9 @@ void ReplicaWindow::setStatisticsInterval(int milliseconds)
 
 void ReplicaWindow::syncStatisticsRegistration()
 {
-    if (!statisticsEnabled_ || !source_.has_value()) {
+    // Keep the configured interval intact while no active logic needs this window.
+    if (!statisticsEnabled_ || !source_.has_value()
+        || (globalColorLogicManaged_ && logicRequiredColors_.isEmpty())) {
         statisticsCoordinator_.remove(replicaId_);
         return;
     }

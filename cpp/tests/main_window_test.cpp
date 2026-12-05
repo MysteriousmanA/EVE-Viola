@@ -62,6 +62,7 @@
 #include "ui/page_partition_page.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
+#include "ui/theme.h"
 #include "ui/pixel_color_editor.h"
 #include "ui/pages/color_rule/color_rule_dialog.h"
 #include "ui/pages/color_rule/color_rule_controller.h"
@@ -541,61 +542,71 @@ private slots:
         QVERIFY(!resolveLogicBindingSource(binding, sources)); // Matching title in another process is insufficient.
     }
 
-    void logicListLongPressSelectsAccounts_data()
+    void logicListChoosesRuleAndAccounts_data()
     {
-        QTest::addColumn<int>("mode");
-        QTest::newRow("selected-account") << 0;
-        QTest::newRow("select-all") << 1;
-        QTest::newRow("cancel") << 2;
-        QTest::newRow("no-accounts") << 3;
+        QTest::addColumn<QString>("mode");
+        for (const auto* mode : {"single", "all", "cancel", "no-accounts", "no-rules", "switch"}) {
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+        }
     }
 
-    void logicListLongPressSelectsAccounts()
+    void logicListChoosesRuleAndAccounts()
     {
-        QFETCH(int, mode);
+        QFETCH(QString, mode);
         LogicListPage page;
-        ColorRule rule; rule.number = 7; rule.note = QStringLiteral("告警");
+        ColorRule first; first.number = 7; first.note = QStringLiteral("告警");
+        ColorRule second; second.number = 8;
         const QList<WindowInfo> sources{{123, "EVE - A"}, {456, "EVE - B"}};
-        page.setConfiguration({rule}, {}, mode == 3 ? QList<WindowInfo>{} : sources, {});
+        LogicBindingConfig existing; existing.ruleNumber = 8;
+        existing.sourceTitle = sources[0].title; existing.enabled = false;
+        page.setConfiguration(mode == "no-rules" ? QList<ColorRule>{} : QList<ColorRule>{first, second},
+            {existing}, mode == "no-accounts" ? QList<WindowInfo>{} : sources, {});
         page.show();
+        QVERIFY(!page.findChild<QComboBox*>(QStringLiteral("logicDefinitionChoice")));
         auto* add = page.findChild<QPushButton*>(QStringLiteral("addLogicBinding"));
-        QSignalSpy single(&page, &LogicListPage::addRequested);
+        QVERIFY(add);
         QSignalSpy batch(&page, &LogicListPage::addForSourcesRequested);
-        QTest::mouseClick(add, Qt::LeftButton);
-        QCOMPARE(single.size(), 1);
-        single.clear();
         bool dialogSeen = false;
-        bool initiallyDisabled = false;
-        QTimer::singleShot(800, &page, [&] {
+        QTimer::singleShot(0, &page, [&] {
             auto* dialog = page.findChild<QDialog*>(QStringLiteral("logicSourceSelectionDialog"));
             if (!dialog) { return; }
+            const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) { dialog->reject(); } });
             dialogSeen = true;
+            auto* rules = dialog->findChild<QComboBox*>(QStringLiteral("logicDefinitionChoice"));
             auto* choices = dialog->findChild<QListWidget*>(QStringLiteral("logicSourceChoices"));
+            auto* all = dialog->findChild<QCheckBox*>(QStringLiteral("selectAllLogicSources"));
             auto* buttons = dialog->findChild<QDialogButtonBox*>();
-            initiallyDisabled = !buttons->button(QDialogButtonBox::Ok)->isEnabled();
-            QTest::mouseRelease(add, Qt::LeftButton);
-            if (mode == 0) {
-                choices->item(1)->setCheckState(Qt::Checked);
-                buttons->button(QDialogButtonBox::Ok)->click();
-            } else if (mode == 1) {
-                dialog->findChild<QCheckBox*>(QStringLiteral("selectAllLogicSources"))->click();
-                buttons->button(QDialogButtonBox::Ok)->click();
-            } else {
-                buttons->button(QDialogButtonBox::Cancel)->click();
+            QVERIFY(rules && choices && all && buttons);
+            auto* ok = buttons->button(QDialogButtonBox::Ok);
+            QVERIFY(!ok->isEnabled());
+            if (mode == "no-accounts" || mode == "no-rules") {
+                QVERIFY(!all->isEnabled());
+                return;
             }
+            QCOMPARE(rules->currentData().toInt(), 7);
+            QCOMPARE(choices->count(), 2);
+            if (mode == "single") {
+                choices->item(1)->setCheckState(Qt::Checked);
+            } else {
+                if (mode == "switch") {
+                    choices->item(0)->setCheckState(Qt::Checked);
+                    rules->setCurrentIndex(rules->findData(8));
+                    QVERIFY(!(choices->item(0)->flags() & Qt::ItemIsEnabled));
+                    QVERIFY(!ok->isEnabled());
+                }
+                all->click();
+            }
+            QVERIFY(ok->isEnabled());
+            buttons->button(mode == "cancel" ? QDialogButtonBox::Cancel : QDialogButtonBox::Ok)->click();
         });
-        QTest::mousePress(add, Qt::LeftButton);
-        QTest::qWait(950);
-        QVERIFY(dialogSeen);
-        QVERIFY(initiallyDisabled);
-        QCOMPARE(single.size(), 0);
-        QCOMPARE(batch.size(), mode < 2 ? 1 : 0);
-        if (mode < 2) {
-            QCOMPARE(batch.first()[0].toInt(), 7);
-            QCOMPARE(batch.first()[1].value<QList<WindowInfo>>(), mode == 0 ? QList<WindowInfo>{sources[1]} : sources);
-        }
         QTest::mouseClick(add, Qt::LeftButton);
-        QCOMPARE(single.size(), 1);
+        QVERIFY(dialogSeen);
+        const bool accepted = mode == "single" || mode == "all" || mode == "switch";
+        QCOMPARE(batch.size(), accepted ? 1 : 0);
+        if (accepted) {
+            QCOMPARE(batch.first()[0].toInt(), mode == "switch" ? 8 : 7);
+            QCOMPARE(batch.first()[1].value<QList<WindowInfo>>(), mode == "all" ? sources : QList<WindowInfo>{sources[1]});
+        }
     }
 
     void logicListBatchAdditionBindsAndPersistsEachAccount()
@@ -614,9 +625,24 @@ private slots:
         {
             MainWindow manager(gateway, directory.path());
             auto* page = manager.findChild<LogicListPage*>(); QVERIFY(page);
-            emit page->addForSourcesRequested(1, {{123, "EVE - A"}, {456, "EVE - B"}});
+            emit page->addForSourcesRequested(1, {{123, "EVE - A"}, {456, "EVE - B"}, {789, "EVE - A", "EXEFILE.EXE"}});
+            emit page->addForSourcesRequested(1, {{123, "EVE - A"}});
             QCoreApplication::processEvents();
             auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+            QCOMPARE(table->rowCount(), 4);
+            auto* firstSource = qobject_cast<QComboBox*>(table->cellWidget(logicDataRow(table, 0), 2));
+            QVERIFY(firstSource);
+            const auto id = firstSource->objectName().mid(QStringLiteral("logicBindingSource_").size());
+            emit page->sourceChanged(id, {456, "EVE - B"});
+            QCoreApplication::processEvents();
+            QCOMPARE(table->rowCount(), 4);
+            auto* remove = qobject_cast<QPushButton*>(table->cellWidget(logicDataRow(table, 1), 4));
+            QVERIFY(remove);
+            remove->click();
+            QCoreApplication::processEvents();
+            QCOMPARE(table->rowCount(), 2);
+            emit page->addForSourcesRequested(1, {{456, "EVE - B"}});
+            QCoreApplication::processEvents();
             QCOMPARE(table->rowCount(), 4);
             for (int row = 0; row < 2; ++row) {
                 QVERIFY(table->item(logicDataRow(table, row), 3)->text().contains(QStringLiteral("已绑定")));
@@ -763,13 +789,15 @@ private slots:
         setMockWindow(0, 123, L"EVE - A"); mockWindowCount = 1;
         NativeGateway gateway(functions()); MainWindow manager(gateway, directory.path());
         auto* page = manager.findChild<LogicListPage*>(); QVERIFY(page);
+        QTimer::singleShot(0, page, [page] {
+            auto* dialog = page->findChild<QDialog*>(QStringLiteral("logicSourceSelectionDialog"));
+            dialog->findChild<QCheckBox*>(QStringLiteral("selectAllLogicSources"))->click();
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
         page->findChild<QPushButton*>(QStringLiteral("addLogicBinding"))->click();
         QCoreApplication::processEvents();
         auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
         QCOMPARE(table->rowCount(), 2);
-        auto* source = qobject_cast<QComboBox*>(table->cellWidget(logicDataRow(table, 0), 2)); QVERIFY(source);
-        source->setCurrentIndex(1); emit source->activated(1);
-        QCoreApplication::processEvents();
         QVERIFY(table->item(logicDataRow(table, 0), 3)->text().contains(QStringLiteral("已绑定")));
         manager.close();
         AppConfig saved; QVERIFY2(store.load(saved, &error), qPrintable(error));
@@ -799,10 +827,13 @@ private slots:
         QCOMPARE(source->currentText(), QStringLiteral("Alice"));
         QVERIFY(!source->currentText().contains(QStringLiteral("EVE - ")));
         QCOMPARE(source->currentData().value<WindowInfo>().title, a.sourceTitle);
+        QVERIFY(!(source->model()->flags(source->model()->index(2, 0)) & Qt::ItemIsEnabled));
+        source = qobject_cast<QComboBox*>(table->cellWidget(logicDataRow(table, 1), 2));
+        QVERIFY(source->model()->flags(source->model()->index(2, 0)) & Qt::ItemIsEnabled);
         QSignalSpy changed(&page, &LogicListPage::sourceChanged);
         source->setCurrentIndex(2); emit source->activated(2);
         QCOMPARE(changed.size(), 1);
-        QCOMPARE(changed.first()[0].toString(), a.id);
+        QCOMPARE(changed.first()[0].toString(), b.id);
         QCOMPARE(changed.first()[1].value<WindowInfo>().title, c.sourceTitle);
         QCOMPARE(sourceFilter->itemText(sourceFilter->findData(a.sourceTitle)), QStringLiteral("Alice"));
         sourceFilter->setCurrentIndex(sourceFilter->findData(a.sourceTitle));
@@ -884,7 +915,8 @@ private slots:
         config.regionPresets = {{QStringLiteral("护盾"), replica.capturedRegion}};
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, presetId}};
-        config.colorRules = {rule};
+        ColorRule other = rule; other.number = 2;
+        config.colorRules = {rule, other};
         LogicBindingConfig binding; binding.id = "first"; binding.ruleNumber = 1;
         binding.sourceTitle = replica.sourceTitle;
         config.logicBindings = {binding};
@@ -901,12 +933,7 @@ private slots:
             QCOMPARE(first.first()->size(), replica.size);
             first.first()->setCapturedRegion(QRect(0, 0, 1, 1));
             auto* page = manager.findChild<LogicListPage*>();
-            page->findChild<QPushButton*>(QStringLiteral("addLogicBinding"))->click();
-            QCoreApplication::processEvents();
-            QCOMPARE(manager.replicaWindows().size(), 1);
-            auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
-            auto* source = qobject_cast<QComboBox*>(table->cellWidget(logicDataRow(table, 1), 2)); QVERIFY(source);
-            source->setCurrentIndex(1); emit source->activated(1);
+            emit page->addForSourcesRequested(2, {{123, "EVE - A"}});
             QCoreApplication::processEvents();
             QCOMPARE(manager.replicaWindows().size(), 1);
             manager.close();
@@ -1047,6 +1074,173 @@ private slots:
         }
         manager.close();
         mockWindowCount = 0;
+    }
+
+    void samplingStopsWhenLastBindingIsDisabledOrRemoved()
+    {
+        QTemporaryDir directory;
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("shared"), QRect(0, 0, 2, 1), 3000}};
+        const auto region = logicRegionPresetId(QStringLiteral("shared"));
+        ColorRule first; first.number = 1;
+        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, region}};
+        ColorRule second = first; second.number = 2;
+        config.colorRules = {first, second};
+        LogicBindingConfig a; a.ruleNumber = 1; a.sourceTitle = "EVE - A";
+        LogicBindingConfig b; b.ruleNumber = 2; b.sourceTitle = a.sourceTitle;
+        config.logicBindings = {a, b};
+        JsonConfigStore store(directory.path()); QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        setMockWindow(0, 123, L"EVE - A"); mockWindowCount = 1;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* page = manager.findChild<LogicListPage*>();
+        auto* runtime = manager.findChild<LogicBindingRuntime*>();
+        auto* scheduler = manager.findChild<StatisticsCoordinator*>();
+        auto* timer = scheduler->findChild<QTimer*>();
+        auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+        const auto shared = runtime->windowsForBinding(a.id);
+        QCOMPARE(shared.size(), 1);
+        QCOMPARE(runtime->windowsForBinding(b.id), shared);
+        auto* sample = shared.first();
+        auto* status = manager.replicaRows().first()->findChild<QLabel*>(QStringLiteral("statisticsStatus"));
+        QVERIFY(status);
+        QCOMPARE(status->text(), QStringLiteral("统计中"));
+        auto* unbound = manager.createReplica();
+        unbound->selectSource({123, a.sourceTitle});
+        unbound->setStatisticsInterval(1500);
+        auto* unboundStatus = manager.replicaRows().last()->findChild<QLabel*>(QStringLiteral("statisticsStatus"));
+        QVERIFY(unboundStatus);
+        QCOMPARE(unboundStatus->text(), QStringLiteral("未统计"));
+        manager.findChild<QPushButton*>(QStringLiteral("collapseAllReplicas"))->click();
+        auto* collapsed = manager.replicaRows().first()->findChild<QLabel*>(QStringLiteral("collapsedStatisticsStatus"));
+        QVERIFY(collapsed && !collapsed->isHidden());
+        QCOMPARE(collapsed->text(), QStringLiteral("统计中 1/2"));
+        QVERIFY(collapsed->toolTip().contains(QStringLiteral("未统计")));
+        auto* estimate = manager.replicaRows().first()->findChild<QLabel*>(QStringLiteral("replicaPerformanceEstimate"));
+        QVERIFY(estimate);
+        auto* filter = manager.findChild<QComboBox*>(QStringLiteral("replicaRegionFilter"));
+        QVERIFY(filter);
+        const int selected = filter->findData(manager.replicaRows().first()->currentRegionFilterName());
+        QVERIFY(selected > 0);
+        filter->setCurrentIndex(selected);
+        QCOMPARE(collapsed->text(), QStringLiteral("统计中"));
+        filter->setCurrentIndex(0);
+        QCOMPARE(collapsed->text(), QStringLiteral("统计中 1/2"));
+        sample->setStatisticsInterval(0);
+        QCOMPARE(collapsed->text(), QStringLiteral("未统计"));
+        QVERIFY(estimate->text().contains(QStringLiteral("统计未运行")));
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        sample->setStatisticsInterval(3000);
+        QCOMPARE(collapsed->text(), QStringLiteral("统计中 1/2"));
+        QVERIFY(!estimate->text().contains(QStringLiteral("统计未运行")));
+        QCOMPARE(status->text(), QStringLiteral("统计中"));
+        QSignalSpy cleared(sample, &ReplicaWindow::pixelStatisticsUnavailable);
+        QVERIFY(timer->isActive());
+        auto toggle = [table](int index) {
+            qobject_cast<QCheckBox*>(table->cellWidget(logicDataRow(table, index), 0))->click();
+        };
+        toggle(0);
+        QVERIFY(timer->isActive());
+        QCOMPARE(status->text(), QStringLiteral("统计中"));
+        QCOMPARE(cleared.size(), 0);
+        toggle(1);
+        QVERIFY(!timer->isActive());
+        QCOMPARE(collapsed->text(), QStringLiteral("未统计"));
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        QCOMPARE(cleared.size(), 1);
+        QCOMPARE(sample->statisticsIntervalMs(), 3000);
+        unbound->setCapturedRegion(QRect(0, 0, 1, 1));
+        sample->setStatisticsInterval(1500);
+        QVERIFY(!timer->isActive());
+        toggle(1);
+        QVERIFY(timer->isActive());
+        QCOMPARE(status->text(), QStringLiteral("统计中"));
+        auto* pet = manager.findChild<DesktopPetPage*>();
+        emit pet->accountLogicEnabledChanged(a.sourceTitle, false);
+        QVERIFY(!timer->isActive());
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        emit pet->accountLogicEnabledChanged(a.sourceTitle, true);
+        QVERIFY(timer->isActive());
+        QCOMPARE(status->text(), QStringLiteral("统计中"));
+        emit page->removeRequested(b.id);
+        QVERIFY(!timer->isActive());
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        manager.close();
+    }
+
+    void samplingFollowsJumpsAndDropsWorkFromBeforePause()
+    {
+        NativeGateway gateway(functions());
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        AudioFeedbackManager audio([](QObject* parent) { return new ControlledLogicAudioChannel(parent); });
+        qint64 now = 0;
+        QList<std::function<void()>> tasks;
+        StatisticsCoordinator scheduler([&] { return now; },
+            StatisticsCapture{[](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{10, 2, 1});
+            }}, [&](auto task) { tasks.append(std::move(task)); });
+        ReplicaWindow a(1, gateway, activation, scheduler, audio);
+        ReplicaWindow b(2, gateway, activation, scheduler, audio);
+        ReplicaWindow border(3, gateway, activation, scheduler, audio);
+        WindowColorLogicRuntime runtime(audio);
+        runtime.attach("a", &a); runtime.attach("b", &b); runtime.attach("border", &border);
+        for (auto* window : {&a, &b, &border}) {
+            window->selectSource({123, "EVE - A"});
+            window->setStatisticsInterval(1500);
+        }
+        auto* timer = scheduler.findChild<QTimer*>();
+        QVERIFY(!timer->isActive());
+        ColorRule first; first.number = 1; first.targetReplicaId = "a";
+        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, "a"}};
+        first.windowSwitches = {{"border", QColor(Qt::green), 2}};
+        first.postTriggerAction = PostTriggerAction::Jump; first.jumpToRule = 2;
+        ColorRule second; second.number = 2; second.enabled = false; second.targetReplicaId = "b";
+        second.windowConditions = {{QStringLiteral("白色"), ">=2", -1, "b"}};
+        runtime.configure({first, second}, {{"border", {1, 2}}});
+        QSignalSpy delivered(&scheduler, &StatisticsCoordinator::statisticsReady);
+        const auto finish = [&] {
+            tasks.takeFirst()();
+            QCoreApplication::sendPostedEvents(&scheduler, QEvent::MetaCall);
+        };
+        scheduler.processDue();
+        QCOMPARE(tasks.size(), 1);
+        runtime.setMode(DesktopPetMode::DoNotDisturb);
+        QVERIFY(!timer->isActive());
+        runtime.setMode(DesktopPetMode::Resident);
+        finish();
+        QVERIFY(delivered.isEmpty());
+        scheduler.processDue();
+        QVERIFY(tasks.isEmpty()); // The old capture still owns the source cooldown.
+        now += 1500;
+        scheduler.processDue();
+        QCOMPARE(tasks.size(), 1);
+        finish();
+        QCOMPARE(delivered.size(), 1);
+        QCOMPARE(delivered.first()[0].toULongLong(), 1u);
+        QCOMPARE(delivered.first()[1].toLongLong(), 2);
+        QCOMPARE(delivered.first()[2].toLongLong(), 1);
+        now += 1500;
+        scheduler.processDue();
+        QCOMPARE(tasks.size(), 1);
+        finish();
+        QCOMPARE(delivered.size(), 2);
+        QCOMPARE(delivered.last()[0].toULongLong(), 2u);
+        emit border.sharedLogicToggleRequested();
+        now += 1500;
+        scheduler.processDue();
+        QCOMPARE(tasks.size(), 1);
+        finish();
+        QCOMPARE(delivered.size(), 3);
+        QCOMPARE(delivered.last()[0].toULongLong(), 1u);
+        QCOMPARE(scheduler.diagnostics().failedBatches, 0u);
+        QCOMPARE(scheduler.diagnostics().skippedIntervals, 0u);
+        runtime.stop();
+        QVERIFY(!timer->isActive());
+        now += 60000;
+        scheduler.processDue();
+        QVERIFY(tasks.isEmpty());
     }
 
     void globalLogicIgnoresDisabledWindowStatistics()
@@ -1925,8 +2119,15 @@ private slots:
     void replicaRowOffersDisabledOrAtLeastOneAndAHalfSecondStatisticsIntervals()
     {
         ReplicaRow row(1);
+        row.setStyleSheet(kAppStyle);
+        row.show();
         auto* interval = row.findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
         QVERIFY(interval != nullptr);
+        auto* status = row.findChild<QLabel*>(QStringLiteral("statisticsStatus"));
+        QVERIFY(status && status->isVisible());
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        QVERIFY(status->geometry().left() > interval->geometry().right());
+        QCOMPARE(status->geometry().center().y(), interval->geometry().center().y());
         QCOMPARE(interval->count(), 19);
         QCOMPARE(interval->itemText(0), QStringLiteral("不统计"));
         QCOMPARE(interval->itemData(0).toInt(), 0);
@@ -2079,6 +2280,11 @@ private slots:
         QVERIFY(!summary->isVisible());
         row.setPixelStatistics(1, 2);
         row.setCollapsed(true);
+        auto* status = row.findChild<QLabel*>(QStringLiteral("collapsedStatisticsStatus"));
+        QVERIFY(status && status->isVisible());
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        row.setSamplingActive(true);
+        QCOMPARE(status->text(), QStringLiteral("统计中"));
         QVERIFY(!red->isVisible());
         QVERIFY(summary->isVisible());
         QCOMPARE(summary->text(), QStringLiteral("红色像素：1    白色像素：2    蓝色像素：0"));
@@ -2092,6 +2298,7 @@ private slots:
         QCOMPARE(summary->text(), QStringLiteral("红色像素：10    白色像素：12    蓝色像素：18"));
         row.setCollapsed(false);
         QVERIFY(!summary->isVisible());
+        QVERIFY(!status->isVisible());
         QCOMPARE(red->text(), QStringLiteral("红色像素：10"));
         row.setCollapsed(true);
         row.clearPixelStatistics();
@@ -2775,6 +2982,15 @@ private slots:
         QVERIFY(collapsedSummary != nullptr);
         QCOMPARE(collapsedSummary->minimumWidth(), 380);
         QCOMPARE(collapsedSummary->maximumWidth(), 380);
+        auto* status = visibleRow->findChild<QLabel*>(QStringLiteral("collapsedStatisticsStatus"));
+        QVERIFY(status && !status->isHidden());
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        rows[1]->setSamplingActive(true);
+        QCOMPARE(status->text(), QStringLiteral("统计中 1/3"));
+        QVERIFY(status->property("sampling").toBool());
+        rows[1]->setSamplingActive(false);
+        QCOMPARE(status->text(), QStringLiteral("未统计"));
+        QVERIFY(!status->property("sampling").toBool());
         QCOMPARE(visibleRow->sourceCombo()->currentText(), QStringLiteral("Alpha"));
         auto* expandButton = visibleRow->findChild<QPushButton*>(
             QStringLiteral("collapseReplica"));

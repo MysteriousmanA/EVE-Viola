@@ -13,7 +13,6 @@ public:
     void setConfiguration(const QList<ColorRule>& rules, const QList<LogicBindingConfig>& bindings,
         const QList<WindowInfo>& sources, const QHash<QString, QString>& statuses);
 signals:
-    void addRequested(int ruleNumber);
     void addForSourcesRequested(int ruleNumber, const QList<WindowInfo>& sources);
     void removeRequested(const QString& id);
     void sourceChanged(const QString& id, const WindowInfo& source);
@@ -23,7 +22,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     void applyFilters();
-    void chooseSourcesForAddition();
+    void chooseLogicAndSources();
     struct SourceGroup {
         QString key;
         QString title;
@@ -31,7 +30,7 @@ private:
         int headerRow{};
         QPushButton* toggle{};
     };
-    QComboBox* rules_{};
+    int lastAddedRule_{};
     QComboBox* sourceFilter_{};
     QComboBox* logicFilter_{};
     QTableWidget* table_{};

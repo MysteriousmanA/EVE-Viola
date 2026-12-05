@@ -254,6 +254,18 @@ QComboBox#statisticsInterval {
     min-width: 58px;
 }
 QComboBox#statisticsInterval:hover { border-color: #4D849C; }
+QLabel#statisticsStatus, QLabel#collapsedStatisticsStatus {
+    color: #A9BBC6;
+    background: #172630;
+    border: 1px solid #344B56;
+    border-radius: 4px;
+    padding: 3px 10px;
+}
+QLabel#statisticsStatus[sampling="true"], QLabel#collapsedStatisticsStatus[sampling="true"] {
+    color: #89E2BC;
+    background: #14332E;
+    border-color: #306054;
+}
 QLineEdit {
     background: #0F1B24;
     color: #E8F0F5;

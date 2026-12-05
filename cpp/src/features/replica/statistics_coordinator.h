@@ -77,6 +77,7 @@ public:
     [[nodiscard]] StatisticsDiagnostics diagnostics() const noexcept;
 
 signals:
+    void samplingChanged(ReplicaId id, bool active);
     void statisticsReady(ReplicaId id, qint64 redCount, qint64 whiteCount);
     void colorStatisticsReady(ReplicaId id, const PixelStatistics& statistics);
     void statisticsUnavailable(ReplicaId id);

@@ -95,7 +95,7 @@ public:
     [[nodiscard]] bool raiseOnClickEnabled() const noexcept;
     [[nodiscard]] bool automaticActivationEnabled() const noexcept;
     [[nodiscard]] int automaticActivationCooldownMs() const noexcept;
-    void setGlobalColorLogicManaged(bool managed) { globalColorLogicManaged_ = managed; }
+    void setGlobalColorLogicManaged(bool managed);
     void setLogicRequiredColors(const QList<PixelColorTarget>& colors);
     void executeSharedColorLogic(int ruleNumber, quint64 token, bool popup, std::function<void()> completed);
     void cancelSharedColorLogic(quint64 token);

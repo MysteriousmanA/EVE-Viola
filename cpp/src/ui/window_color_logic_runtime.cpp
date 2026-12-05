@@ -39,20 +39,32 @@ void WindowColorLogicRuntime::configure(const QList<ColorRule>& rules,
     rules_ = rules;
     middleClickSwitches_ = middleClickSwitches;
     engine_.configure(rules, true);
-    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
-        if (it.value()) { it.value()->setLogicRequiredColors(engine_.requiredColors(it.key())); }
-    }
+    syncSampling();
     refresh();
+}
+QList<PixelColorTarget> WindowColorLogicRuntime::samplingColors(const QString& id) const
+{
+    if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb) { return {}; }
+    return engine_.requiredColors(id);
+}
+void WindowColorLogicRuntime::syncSampling()
+{
+    // Changing targets synchronously invalidates samples. Refresh borders and
+    // timers once after all affected windows have updated their registrations.
+    const QScopedValueRollback guard(batchingRefresh_, true);
+    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
+        if (it.value()) { it.value()->setLogicRequiredColors(samplingColors(it.key())); }
+    }
 }
 void WindowColorLogicRuntime::attach(const QString& id, ReplicaWindow* window)
 {
-    if (id.isEmpty() || !window || windows_.value(id) == window) { return; }
+    if (id.isEmpty() || !window || window->isClosing() || windows_.value(id) == window) { return; }
     const auto previousId = idForWindow(window);
     if (!previousId.isEmpty()) { detach(previousId); }
     if (windows_.contains(id)) { detach(id); }
     windows_.insert(id, window);
     window->setGlobalColorLogicManaged(true);
-    window->setLogicRequiredColors(engine_.requiredColors(id));
+    window->setLogicRequiredColors(samplingColors(id));
     connect(window, &ReplicaWindow::colorStatisticsChanged, this,
         [this, id](const PixelStatistics& statistics) { observe(id, statistics); });
     connect(window, &ReplicaWindow::pixelStatisticsUnavailable, this, [this, id] { invalidate(id); });
@@ -61,7 +73,11 @@ void WindowColorLogicRuntime::attach(const QString& id, ReplicaWindow* window)
     connect(window, &ReplicaWindow::sharedLogicToggleRequested, this,
         [this, id] { toggleRulesForWindow(id); });
     connect(window, &ReplicaWindow::closed, this, [this, id] { detach(id); });
-    connect(window, &ReplicaWindow::destroyed, this, [this, id] { detach(id); });
+    connect(window, &ReplicaWindow::destroyed, this, [this, id] {
+        // QWidget can emit destroyed after ReplicaWindow's members are gone.
+        windows_.remove(id);
+        invalidate(id);
+    });
     refresh();
 }
 QString WindowColorLogicRuntime::idForWindow(const ReplicaWindow* window) const
@@ -75,6 +91,7 @@ void WindowColorLogicRuntime::detach(const QString& id)
 {
     if (auto window = windows_.take(id)) {
         disconnect(window, nullptr, this, nullptr);
+        if (!window->isClosing()) { window->setLogicRequiredColors({}); }
         window->setSharedFlashActive(false);
         window->setSharedLogicBorderColor({});
     }
@@ -224,7 +241,10 @@ void WindowColorLogicRuntime::toggleRulesForWindow(const QString& id)
     }
     triggeredRules_.remove(pair.first);
     triggeredRules_.remove(pair.second);
-    if (engine_.toggleRules(pair.first, pair.second)) { refresh(); }
+    if (engine_.toggleRules(pair.first, pair.second)) {
+        syncSampling();
+        refresh();
+    }
 }
 void WindowColorLogicRuntime::execute(quint64 token)
 {
@@ -260,6 +280,7 @@ void WindowColorLogicRuntime::finish(quint64 token, bool success)
         triggeredRules_.remove(completed.rule.number);
     }
     engine_.complete(token, success);
+    if (success && completed.rule.postTriggerAction == PostTriggerAction::Jump) { syncSampling(); }
     refresh();
 }
 void WindowColorLogicRuntime::cancel(quint64 token)
@@ -279,6 +300,7 @@ void WindowColorLogicRuntime::setMode(DesktopPetMode mode)
     triggeredRules_.clear();
     recentAccountTriggers_.clear();
     engine_.resetObservations();
+    syncSampling();
     refresh();
 }
 void WindowColorLogicRuntime::stop()
@@ -286,5 +308,6 @@ void WindowColorLogicRuntime::stop()
     stopped_ = true;
     timer_.stop();
     for (auto token : pending_.keys()) { cancel(token); }
+    syncSampling();
     refresh();
 }
