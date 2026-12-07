@@ -138,7 +138,20 @@ QMenu* FloatingPetWindow::buildContextMenu()
     auto* modes = new QActionGroup(menu);
     modes->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
     for (auto mode : {DesktopPetMode::Resident, DesktopPetMode::Fish, DesktopPetMode::DoNotDisturb}) {
-        auto* action = menu->addAction(desktopPetModeName(mode));
+        QAction* action = nullptr;
+        if (mode == DesktopPetMode::Resident) {
+            auto* residentMenu = menu->addMenu(desktopPetModeName(mode));
+            residentMenu->setObjectName(QStringLiteral("desktopPetResidentMenu"));
+            action = residentMenu->addAction(QStringLiteral("切换到常驻模式"));
+            residentMenu->addSeparator();
+            residentMenu->addAction(residentAstrBotAction_);
+            auto* indicator = residentMenu->menuAction();
+            indicator->setCheckable(true);
+            indicator->setChecked(mode_ == mode);
+            connect(action, &QAction::toggled, indicator, &QAction::setChecked);
+        } else {
+            action = menu->addAction(desktopPetModeName(mode));
+        }
         action->setObjectName(QStringLiteral("desktopPetMode_%1").arg(desktopPetModeKey(mode)));
         action->setCheckable(true);
         modes->addAction(action);

@@ -4,7 +4,6 @@
 #include "features/color_rule/logic_binding_source.h"
 #include "ui/common/page_widgets.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
-#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -32,29 +31,31 @@ QString sourceDisplayName(const QString& title)
 LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("logicListPage"));
-    qApp->installEventFilter(this);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(8);
     layout->addWidget(PageWidgets::makeHeading(QStringLiteral("逻辑列表")));
     layout->addWidget(PageWidgets::makeDescription(QStringLiteral(
-        "点击“添加逻辑”，选择逻辑并勾选一个或多个账号。每个账号的同一逻辑只能添加一次，停用后仍保留。")));
+        "为一个或多个账号启用已创建的图色规则。每个账号的同一规则只需添加一次，停用后仍保留。")));
     auto* actions = new QHBoxLayout;
     auto* add = new QPushButton(QStringLiteral("＋ 添加逻辑"));
     add->setObjectName(QStringLiteral("addLogicBinding"));
+    add->setProperty("accent", true);
     add->setToolTip(QStringLiteral("选择图色逻辑和账号"));
     auto* refresh = new QPushButton(QStringLiteral("刷新源窗口"));
     refresh->setObjectName(QStringLiteral("refreshLogicSources"));
-    actions->addStretch();
     actions->addWidget(add);
     actions->addWidget(refresh);
-    layout->addLayout(actions);
+    actions->addStretch(1);
     auto* filters = new QHBoxLayout;
-    sourceFilter_ = new QComboBox;
+    sourceFilter_ = new ReplicaRowUi::ScrollPassthroughCombo;
     sourceFilter_->setObjectName(QStringLiteral("logicSourceFilter"));
     sourceFilter_->addItem(QStringLiteral("全部源窗口"));
-    logicFilter_ = new QComboBox;
+    sourceFilter_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    logicFilter_ = new ReplicaRowUi::ScrollPassthroughCombo;
     logicFilter_->setObjectName(QStringLiteral("logicNameFilter"));
     logicFilter_->addItem(QStringLiteral("全部逻辑"), 0);
+    logicFilter_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     auto* resetFilters = new QPushButton(QStringLiteral("重置筛选"));
     resetFilters->setObjectName(QStringLiteral("resetLogicFilters"));
     filters->addWidget(new QLabel(QStringLiteral("源窗口")));
@@ -66,8 +67,8 @@ LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
     collapseAll->setObjectName(QStringLiteral("collapseAllLogicGroups"));
     auto* expandAll = new QPushButton(QStringLiteral("全部展开"));
     expandAll->setObjectName(QStringLiteral("expandAllLogicGroups"));
-    filters->addWidget(collapseAll);
-    filters->addWidget(expandAll);
+    actions->addWidget(collapseAll);
+    actions->addWidget(expandAll);
     connect(collapseAll, &QPushButton::clicked, this, [this] {
         for (const auto& group : groups_) { collapsedGroups_.insert(group.key); }
         applyFilters();
@@ -76,6 +77,7 @@ LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
         collapsedGroups_.clear();
         applyFilters();
     });
+    layout->addLayout(actions);
     layout->addLayout(filters);
     connect(sourceFilter_, &QComboBox::currentIndexChanged, this, &LogicListPage::applyFilters);
     connect(logicFilter_, &QComboBox::currentIndexChanged, this, &LogicListPage::applyFilters);
@@ -88,25 +90,20 @@ LogicListPage::LogicListPage(QWidget* parent) : QWidget(parent)
     table_->setHorizontalHeaderLabels({QStringLiteral("启用"), QStringLiteral("图色逻辑"),
         QStringLiteral("源窗口（全部条件槽共用）"), QStringLiteral("状态"), QStringLiteral("操作")});
     PageWidgets::configureTable(table_);
-    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    table_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    auto* header = table_->horizontalHeader();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(1, QHeaderView::Stretch);
+    header->setSectionResizeMode(2, QHeaderView::Stretch);
+    header->setSectionResizeMode(4, QHeaderView::Fixed);
+    header->resizeSection(4, 80);
+    emptyState_ = PageWidgets::makeDescription({});
+    layout->addWidget(emptyState_);
     layout->addWidget(table_, 1);
+    applyFilters();
     connect(add, &QPushButton::clicked, this, &LogicListPage::chooseLogicAndSources);
     connect(refresh, &QPushButton::clicked, this, &LogicListPage::refreshRequested);
-}
-
-bool LogicListPage::eventFilter(QObject* watched, QEvent* event)
-{
-    if (event->type() == QEvent::Wheel) {
-        const auto* widget = qobject_cast<QWidget*>(watched);
-        // Keep the page's wheel guard, but allow scrolling the account picker.
-        if (widget && (widget == this || isAncestorOf(widget)) && !qobject_cast<QDialog*>(widget->window())) {
-            event->accept();
-            return true;
-        }
-    }
-    return QWidget::eventFilter(watched, event);
 }
 
 void LogicListPage::chooseLogicAndSources()
@@ -336,6 +333,7 @@ void LogicListPage::applyFilters()
 {
     const auto source = sourceFilter_->currentData();
     const int ruleNumber = logicFilter_->currentData().toInt();
+    bool hasMatches = false;
     for (const auto& group : groups_) {
         const bool collapsed = collapsedGroups_.contains(group.key);
         int matching = 0;
@@ -347,6 +345,7 @@ void LogicListPage::applyFilters()
             table_->setRowHidden(bindingRows_[index], !matches || collapsed);
         }
         table_->setRowHidden(group.headerRow, matching == 0);
+        hasMatches |= matching > 0;
         group.toggle->setText(QStringLiteral("%1 %2 · %3 条逻辑")
             .arg(collapsed ? QStringLiteral("▶") : QStringLiteral("▼"),
                 group.title.isEmpty() ? QStringLiteral("未选择源窗口") : sourceDisplayName(group.title))
@@ -354,4 +353,10 @@ void LogicListPage::applyFilters()
         group.toggle->setToolTip(collapsed ? QStringLiteral("展开该源窗口的逻辑")
             : QStringLiteral("折叠该源窗口的逻辑"));
     }
+    emptyState_->setText(lastRules_.isEmpty()
+        ? QStringLiteral("请先在“图色逻辑”页新增规则。")
+        : lastBindings_.isEmpty()
+            ? QStringLiteral("还没有为账号添加规则。点击“添加逻辑”开始。")
+            : QStringLiteral("没有符合条件的逻辑，可点击“重置筛选”。"));
+    emptyState_->setVisible(!hasMatches);
 }

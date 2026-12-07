@@ -4,6 +4,7 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QWheelEvent>
 
 namespace ReplicaRowUi {
@@ -32,6 +33,17 @@ protected:
 class ScrollPassthroughDoubleSpinBox final : public QDoubleSpinBox {
 public:
     using QDoubleSpinBox::QDoubleSpinBox;
+
+protected:
+    void wheelEvent(QWheelEvent* event) override
+    {
+        event->ignore();
+    }
+};
+
+class ScrollPassthroughSpinBox final : public QSpinBox {
+public:
+    using QSpinBox::QSpinBox;
 
 protected:
     void wheelEvent(QWheelEvent* event) override

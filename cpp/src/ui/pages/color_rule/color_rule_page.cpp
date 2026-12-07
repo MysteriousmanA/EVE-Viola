@@ -17,7 +17,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSet>
 #include <QTableWidget>
@@ -29,11 +28,11 @@ using namespace PageWidgets;
 ColorRulePage::ColorRulePage(QWidget *parent) : QWidget(parent)
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(10);
     layout->addWidget(makeHeading(QStringLiteral("图色逻辑")));
     layout->addWidget(makeDescription(
-        QStringLiteral("条件槽直接选择区域预设，无需创建无主小窗；在“逻辑列表”添加实例，再统一选择源窗口。")));
+        QStringLiteral("先用区域预设设置触发条件和效果，再到“逻辑列表”为账号添加规则。")));
 
     auto *addButton = new QPushButton(QStringLiteral("＋ 新增规则"));
     addButton->setObjectName(QStringLiteral("addColorRule"));
@@ -46,13 +45,13 @@ ColorRulePage::ColorRulePage(QWidget *parent) : QWidget(parent)
     deleteButton_->setEnabled(false);
     auto *actions = new QHBoxLayout;
     actions->addWidget(addButton);
-    actions->addStretch(1);
     actions->addWidget(editButton_);
+    actions->addWidget(deleteButton_);
+    actions->addStretch(1);
     auto* tolerances = new QPushButton(QStringLiteral("颜色容差设置"));
     tolerances->setObjectName(QStringLiteral("colorToleranceSettings"));
     actions->addWidget(tolerances);
     connect(tolerances, &QPushButton::clicked, this, &ColorRulePage::colorTolerancesRequested);
-    actions->addWidget(deleteButton_);
     layout->addLayout(actions);
 
     table_ = new QTableWidget(0, 7);
@@ -66,6 +65,8 @@ ColorRulePage::ColorRulePage(QWidget *parent) : QWidget(parent)
         table_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Stretch);
     }
     table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    emptyState_ = makeDescription(QStringLiteral("还没有图色规则。点击“新增规则”开始。"));
+    layout->addWidget(emptyState_);
     layout->addWidget(table_, 1);
 
     connect(addButton, &QPushButton::clicked, this, &ColorRulePage::addRequested);
@@ -89,6 +90,7 @@ ColorRulePage::ColorRulePage(QWidget *parent) : QWidget(parent)
 
 void ColorRulePage::setRules(const QList<ColorRule> &rules)
 {
+    emptyState_->setVisible(rules.isEmpty());
     table_->setRowCount(rules.size());
     for (int row = 0; row < rules.size(); ++row) {
         const auto &rule = rules[row];

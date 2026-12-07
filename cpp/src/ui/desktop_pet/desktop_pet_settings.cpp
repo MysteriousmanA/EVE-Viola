@@ -35,7 +35,8 @@ void DesktopPetPage::loadSettings()
     petWindow_->setMode(mode_);
     localMessagesEnabled_->setChecked(settings.value(QStringLiteral("localMessagesEnabled")).toBool(true));
     const auto astrBot = AstrBotSettings::fromJson(settings.value(QStringLiteral("astrBot")).toObject());
-    astrBotEnabled_->setChecked(astrBot.enabled);
+    fishAstrBotEnabled_->setChecked(astrBot.fishEnabled);
+    residentAstrBotEnabled_->setChecked(astrBot.residentEnabled);
     astrBotServerUrl_->setText(astrBot.serverUrl);
     astrBotApiKey_->setText(astrBot.apiKey);
     astrBotUmo_->setText(astrBot.umo);

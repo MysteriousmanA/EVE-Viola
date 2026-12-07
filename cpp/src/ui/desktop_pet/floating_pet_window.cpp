@@ -1,5 +1,6 @@
 #include "ui/desktop_pet/floating_pet_window.h"
 
+#include <QAction>
 #include <QLabel>
 #include <QPainter>
 #include "ui/desktop_pet/avatar_painting.h"
@@ -11,6 +12,9 @@ FloatingPetWindow::FloatingPetWindow()
                            | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint)
 {
     setObjectName(QStringLiteral("desktopPetFloatingWindow"));
+    residentAstrBotAction_ = new QAction(QStringLiteral("启用 AstrBot 提醒"), this);
+    residentAstrBotAction_->setObjectName(QStringLiteral("desktopPetResidentAstrBotAction"));
+    residentAstrBotAction_->setCheckable(true);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setMouseTracking(true);

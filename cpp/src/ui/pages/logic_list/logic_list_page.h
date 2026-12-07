@@ -4,6 +4,7 @@
 #include "config/config_types.h"
 #include "platform/native_gateway.h"
 class QComboBox;
+class QLabel;
 class QTableWidget;
 class QPushButton;
 class LogicListPage final : public QWidget {
@@ -18,8 +19,6 @@ signals:
     void sourceChanged(const QString& id, const WindowInfo& source);
     void enabledChanged(const QString& id, bool enabled);
     void refreshRequested();
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     void applyFilters();
     void chooseLogicAndSources();
@@ -34,6 +33,7 @@ private:
     QComboBox* sourceFilter_{};
     QComboBox* logicFilter_{};
     QTableWidget* table_{};
+    QLabel* emptyState_{};
     QList<SourceGroup> groups_;
     QList<int> bindingRows_;
     QSet<QString> collapsedGroups_;

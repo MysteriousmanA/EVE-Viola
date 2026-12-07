@@ -5,3 +5,6 @@
 [[nodiscard]] QList<QString>
 orderedRadialAccountTitles(const QStringList& liveWindowTitles,
                            const QList<RadialAccountConfig>& accountConfigs);
+
+[[nodiscard]] QString radialAccountNickname(const QString& windowTitle,
+                                            const QList<RadialAccountConfig>& accountConfigs);

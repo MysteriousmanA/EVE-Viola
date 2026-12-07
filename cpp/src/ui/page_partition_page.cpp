@@ -1,5 +1,6 @@
 #include "ui/common/editor_dialogs.h"
 #include "ui/page_partition_page.h"
+#include "ui/replica_row/scroll_passthrough_controls.h"
 
 #include <algorithm>
 #include <functional>
@@ -541,21 +542,21 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     , model_(std::move(config))
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(8);
 
     auto* heading = new QLabel(QStringLiteral("页面分区"), this);
     heading->setObjectName(QStringLiteral("sectionTitle"));
     layout->addWidget(heading);
     layout->addWidget(makeDescription(QStringLiteral(
-        "在任意显示器上绘制置顶、鼠标穿透的辅助线，用于划分客户端页面区域。")));
+        "选择屏幕并添加辅助线来划分桌面。线条保持置顶，鼠标可点到线条下方的窗口。")));
 
     auto* settings = new QGroupBox(QStringLiteral("线条设置"), this);
     settings->setObjectName(QStringLiteral("pagePartitionSettingsPanel"));
     auto* settingsLayout = new QHBoxLayout(settings);
     settingsLayout->setContentsMargins(16, 18, 16, 12);
     settingsLayout->addWidget(new QLabel(QStringLiteral("默认粗细"), settings));
-    widthSpin_ = new QSpinBox(settings);
+    widthSpin_ = new ReplicaRowUi::ScrollPassthroughSpinBox(settings);
     widthSpin_->setObjectName(QStringLiteral("pagePartitionDefaultWidth"));
     widthSpin_->setRange(kPagePartitionLineWidthMinimum, kPagePartitionLineWidthMaximum);
     widthSpin_->setSuffix(QStringLiteral(" px"));
@@ -568,7 +569,7 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     selectedColorButton_->setObjectName(QStringLiteral("pagePartitionSelectedColor"));
     settingsLayout->addWidget(selectedColorButton_);
     onlyShowWhenEveDetectedCheck_ = new QCheckBox(
-        QStringLiteral("仅在检测到 EVE 客户端时显示线条"), settings);
+        QStringLiteral("仅检测到 EVE 窗口时显示"), settings);
     onlyShowWhenEveDetectedCheck_->setObjectName(
         QStringLiteral("pagePartitionOnlyShowWhenEveDetected"));
     onlyShowWhenEveDetectedCheck_->setToolTip(QStringLiteral(
@@ -576,15 +577,16 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     onlyShowWhenEveDetectedCheck_->setChecked(model_.config().onlyShowWhenEveDetected);
     settingsLayout->addWidget(onlyShowWhenEveDetectedCheck_);
     settingsLayout->addStretch(1);
-    layout->addWidget(settings);
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(new QLabel(QStringLiteral("屏幕选择"), this));
-    screenCombo_ = new QComboBox(this);
+    screenCombo_ = new ReplicaRowUi::ScrollPassthroughCombo(this);
     screenCombo_->setObjectName(QStringLiteral("pagePartitionScreenSelection"));
+    screenCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    screenCombo_->setMinimumContentsLength(12);
     screenCombo_->setToolTip(QStringLiteral(
         "指定添加新线条的目标屏幕；重新绘制已有线条时仍在原位置进行。"));
-    controls->addWidget(screenCombo_);
+    controls->addWidget(screenCombo_, 1);
     addButton_ = new QPushButton(QStringLiteral("添加新线条"), this);
     addButton_->setObjectName(QStringLiteral("addPagePartitionLine"));
     addButton_->setProperty("accent", true);
@@ -597,9 +599,8 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     controls->addWidget(addButton_);
     controls->addWidget(visibilityButton_);
     controls->addWidget(saveButton);
-    controls->addWidget(clearButton);
-    controls->addStretch(1);
     layout->addLayout(controls);
+    layout->addWidget(settings);
 
     auto* actions = new QHBoxLayout;
     auto* clearSelectionButton = new QPushButton(QStringLiteral("取消选中"), this);
@@ -610,11 +611,12 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     deleteButton_->setObjectName(QStringLiteral("deletePagePartitionLine"));
     undoButton_ = new QPushButton(QStringLiteral("撤销改动"), this);
     undoButton_->setObjectName(QStringLiteral("undoPagePartitionChange"));
-    actions->addWidget(clearSelectionButton);
     actions->addWidget(redrawButton_);
-    actions->addWidget(deleteButton_);
+    actions->addWidget(clearSelectionButton);
     actions->addWidget(undoButton_);
     actions->addStretch(1);
+    actions->addWidget(deleteButton_);
+    actions->addWidget(clearButton);
     layout->addLayout(actions);
 
     auto* table = new PartitionTable(0, 6, this);
@@ -644,6 +646,7 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     statusLabel_ = new QLabel(QStringLiteral("就绪"), this);
     statusLabel_->setObjectName(QStringLiteral("pagePartitionStatus"));
     statusLabel_->setProperty("status", QStringLiteral("muted"));
+    statusLabel_->setWordWrap(true);
     layout->addWidget(statusLabel_);
 
     connect(addButton_, &QPushButton::clicked, this, &PagePartitionPage::addLine);
@@ -1190,9 +1193,9 @@ void PagePartitionPage::refreshButtons()
 
 void PagePartitionPage::refreshColorButtons()
 {
-    defaultColorButton_->setText(model_.config().defaultColor.name());
+    defaultColorButton_->setToolTip(model_.config().defaultColor.name());
     defaultColorButton_->setStyleSheet(swatchStyle(model_.config().defaultColor));
-    selectedColorButton_->setText(model_.config().selectedColor.name());
+    selectedColorButton_->setToolTip(model_.config().selectedColor.name());
     selectedColorButton_->setStyleSheet(swatchStyle(model_.config().selectedColor));
 }
 

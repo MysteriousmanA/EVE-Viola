@@ -5,7 +5,6 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QScrollArea>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <QtTest>
@@ -118,15 +117,56 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(), expected);
     }
 
+    void deletingOneDuplicatePreservesOtherRowsAndRestoresEmptyHintWhenCleared()
+    {
+        ExpeditionTimingPage page;
+        auto* calculate = page.findChild<QPushButton*>(QStringLiteral("calculateExpeditionExpiry"));
+        auto* historyWidget = page.findChild<QWidget*>(QStringLiteral("expeditionHistory"));
+        QVERIFY(calculate != nullptr);
+        QVERIFY(historyWidget != nullptr);
+        auto* history = historyWidget->layout();
+        const auto deleteButton = [](QWidget* row) {
+            return row->findChild<QPushButton*>(QStringLiteral("deleteExpeditionResult"));
+        };
+
+        // All three results have identical text. Only the middle card should disappear.
+        calculate->click();
+        calculate->click();
+        calculate->click();
+        QCOMPARE(history->count(), 3);
+        auto* newest = history->itemAt(0)->widget();
+        auto* oldest = history->itemAt(2)->widget();
+        auto* removeMiddle = deleteButton(history->itemAt(1)->widget());
+        QVERIFY(removeMiddle != nullptr);
+        removeMiddle->click();
+        QCOMPARE(history->count(), 2);
+        QCOMPARE(history->itemAt(0)->widget(), newest);
+        QCOMPARE(history->itemAt(1)->widget(), oldest);
+
+        QVERIFY(deleteButton(newest) != nullptr);
+        QVERIFY(deleteButton(oldest) != nullptr);
+        deleteButton(newest)->click();
+        deleteButton(oldest)->click();
+        QCOMPARE(history->count(), 1);
+        auto* hint = qobject_cast<QLabel*>(history->itemAt(0)->widget());
+        QVERIFY(hint != nullptr);
+        QCOMPARE(hint->text(), QStringLiteral("设置远征信息后计算"));
+        QVERIFY(!hint->isHidden());
+
+        calculate->click();
+        QCOMPARE(history->count(), 1);
+        QVERIFY(deleteButton(history->itemAt(0)->widget()) != nullptr);
+    }
+
     void historyKeepsTenNewestResultsWithIndependentCopyButtons()
     {
         ExpeditionTimingPage page;
         auto* start = page.findChild<QDateTimeEdit*>(QStringLiteral("expeditionStartTime"));
         auto* calculate = page.findChild<QPushButton*>(QStringLiteral("calculateExpeditionExpiry"));
-        auto* scroll = page.findChild<QScrollArea*>(QStringLiteral("expeditionHistoryScroll"));
+        auto* historyWidget = page.findChild<QWidget*>(QStringLiteral("expeditionHistory"));
         QVERIFY(start != nullptr);
         QVERIFY(calculate != nullptr);
-        QVERIFY(scroll != nullptr);
+        QVERIFY(historyWidget != nullptr);
         for (int day = 1; day <= 12; ++day) {
             start->setDateTime(QDateTime(QDate(2026, 11, day), QTime(0, 0)));
             calculate->click();
@@ -134,7 +174,7 @@ private slots:
                 qMin(day, 10));
         }
 
-        auto* history = scroll->widget()->layout();
+        auto* history = historyWidget->layout();
         QCOMPARE(history->count(), 10);
         // Inspect display order and copy each retained result after all calculations.
         for (int index = 0; index < 10; ++index) {

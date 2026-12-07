@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QStyle>
+#include "features/replica_list/statistics_workload_estimator.h"
 #include "ui/replica_row/replica_row_constants.h"
 
 using namespace ReplicaRowUi;
@@ -13,16 +14,14 @@ namespace {
 
 QString formatEstimatedPixelRate(double pixelsPerSecond)
 {
-    if (pixelsPerSecond < 0.0) {
-        return QStringLiteral("待获取尺寸");
-    }
     if (pixelsPerSecond >= 1'000'000.0) {
         return QStringLiteral("%1 MP/s").arg(pixelsPerSecond / 1'000'000.0, 0, 'f', 2);
     }
     if (pixelsPerSecond >= 1000.0) {
         return QStringLiteral("%1 kP/s").arg(pixelsPerSecond / 1000.0, 0, 'f', 1);
     }
-    return QStringLiteral("%1 P/s").arg(pixelsPerSecond, 0, 'f', 1);
+    return QStringLiteral("%1 P/s").arg(pixelsPerSecond, 0, 'f',
+                                       pixelsPerSecond > 0.0 && pixelsPerSecond < 1.0 ? 2 : 1);
 }
 
 } // namespace
@@ -54,9 +53,10 @@ void ReplicaRow::initializeActionControls()
     performanceEstimateLabel_->setObjectName(QStringLiteral("replicaPerformanceEstimate"));
     performanceEstimateLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     performanceEstimateLabel_->setToolTip(
-        QStringLiteral("捕获：源窗口整帧像素数 × 每秒捕获次数；扫描：统计区域像素数 × 每秒扫描次数。\n"
-                       "按当前卡片的统计间隔估算，同来源同一时刻合并捕获，相同区域合并扫描。\n"
-                       "P/s 为像素/秒，kP/s 为千像素/秒，MP/s 为百万像素/秒；不是 CPU 占用率。"));
+        QStringLiteral("按源窗口的全部采样计划估算，包含筛选隐藏的区域。\n"
+                       "捕获按最近一次成功截图的客户区尺寸计算，扫描按截图范围内的区域像素计算。\n"
+                       "同一拍合并捕获和重复区域。实际吞吐受截图耗时、冷却和排队影响。\n"
+                       "P/s 为像素/秒，kP/s 为千像素/秒，MP/s 为百万像素/秒。"));
     performanceEstimateLabel_->hide();
     syncActionRow_ = new QWidget;
     auto* syncActionLayout = new QHBoxLayout(syncActionRow_);
@@ -96,16 +96,18 @@ void ReplicaRow::setCollapsed(bool collapsed)
 
 void ReplicaRow::setCollapsedStatistics(
     int active, int total, const QString& details,
-    double estimatedCapturePixelsPerSecond,
-    double estimatedScanPixelsPerSecond)
+    const StatisticsWorkloadEstimate& workload)
 {
     updateCollapsedStatus(active, total, details);
-    performanceEstimateLabel_->setText(
-        active == 0
-            ? QStringLiteral("性能预估\n统计未运行")
-            : QStringLiteral("性能预估\n捕获 %1 · 扫描 %2")
-                  .arg(formatEstimatedPixelRate(estimatedCapturePixelsPerSecond),
-                       formatEstimatedPixelRate(estimatedScanPixelsPerSecond)));
+    if (!workload.samplingScheduled) {
+        performanceEstimateLabel_->setText(QStringLiteral("性能预估\n统计未运行"));
+    } else if (workload.capturePixelsPerSecond < 0.0) {
+        performanceEstimateLabel_->setText(QStringLiteral("性能预估\n待获取截图尺寸"));
+    } else {
+        performanceEstimateLabel_->setText(QStringLiteral("性能预估\n捕获 %1 · 扫描 %2")
+            .arg(formatEstimatedPixelRate(workload.capturePixelsPerSecond),
+                 formatEstimatedPixelRate(workload.scanPixelsPerSecond)));
+    }
 }
 
 void ReplicaRow::setGroupPresentation(int memberIndex, int memberCount, bool representative)

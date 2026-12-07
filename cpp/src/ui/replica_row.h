@@ -21,6 +21,7 @@ class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
 class QMouseEvent;
+struct StatisticsWorkloadEstimate;
 
 class ReplicaRow final : public QFrame {
     Q_OBJECT
@@ -33,7 +34,7 @@ public:
     [[nodiscard]] bool collapsed() const noexcept;
     [[nodiscard]] bool samplingActive() const noexcept { return samplingActive_; }
     void setCollapsedStatistics(int active, int total, const QString& details,
-                                double captureRate, double scanRate);
+                                const StatisticsWorkloadEstimate& workload);
     [[nodiscard]] QString currentRegionPresetName() const noexcept;
     [[nodiscard]] QString currentRegionFilterName() const;
     [[nodiscard]] QComboBox* sourceCombo() const noexcept;

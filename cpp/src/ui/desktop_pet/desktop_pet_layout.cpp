@@ -48,13 +48,13 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     auto* content = new QWidget(scrollArea);
     scrollArea->setWidget(content);
     auto* pageLayout = new QVBoxLayout(content);
-    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setContentsMargins(12, 10, 12, 10);
     pageLayout->setSpacing(10);
 
     auto* title = new QLabel(QStringLiteral("摸鱼桌宠"), content);
     title->setObjectName(QStringLiteral("sectionTitle"));
     auto* description = makeMutedText(
-        QStringLiteral("上传图片并裁成圆形头像放在桌面上。启用后下次启动时自动显示；左键拖动头像，单击头像查看图色逻辑触发记录。右键菜单可选择常驻、摸鱼、勿扰三种互斥模式，也可禁用桌宠或停止软件。"),
+        QStringLiteral("选择图片并调整圆形头像，然后启用桌宠。下次启动软件时会自动显示。"),
         content);
     pageLayout->addWidget(title);
     pageLayout->addWidget(description);
@@ -129,8 +129,7 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     settingsLayout->addLayout(sizeRow);
 
     auto* interactionHint = makeMutedText(
-        QStringLiteral("桌宠会保持在其他窗口上方。左键拖动头像，滚轮调整大小；单击头像打开或收起历史记录气泡。保留本次运行最近 10 条图色逻辑触发记录，显示时分秒、账号、规则与文案，超出 10 条自动清除最早记录；记录较长时可在气泡内滚动查看。"), settings);
-    settingsLayout->addWidget(interactionHint);
+        QStringLiteral("拖动头像可移动，单击可查看最近 10 条触发记录。滚轮可调整大小，右键打开模式菜单。"), settings);
     statusLabel_ = makeMutedText(QStringLiteral("还没有头像，先选择一张图片。"), settings);
     statusLabel_->setObjectName(QStringLiteral("desktopPetStatus"));
     settingsLayout->addWidget(statusLabel_);
@@ -139,6 +138,7 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     petButton_->setProperty("accent", true);
     petButton_->setEnabled(false);
     settingsLayout->addWidget(petButton_);
+    settingsLayout->addWidget(interactionHint);
     settingsLayout->addStretch(1);
     surfaceLayout->addWidget(settings, 2);
     pageLayout->addWidget(surface);
@@ -147,7 +147,7 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
 
     pageLayout->addWidget(makeSectionTitle(QStringLiteral("图色逻辑触发文案"), content));
     pageLayout->addWidget(makeMutedText(
-        QStringLiteral("为每条规则填写最多 120 字的提示，触发账号名会显示在文案前。按上方开关显示桌宠气泡或通过 AstrBot 推送；留空则均不提示。桌宠隐藏时会临时出现，提示结束后自动收起；AstrBot 推送无需上传头像。"),
+        QStringLiteral("每条规则可填写最多 120 字，留空则跳过提示。提示优先显示在“快捷切屏”设置的账号昵称。"),
         content));
     rulesEmptyState_ = makeMutedText(
         QStringLiteral("还没有图色逻辑规则，请先在“图色逻辑”页新增规则。"), content);
@@ -157,14 +157,14 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     rulesTable_->setObjectName(QStringLiteral("desktopPetRuleMessages"));
     rulesTable_->setHorizontalHeaderLabels({
         QStringLiteral("图色逻辑规则"), QStringLiteral("触发提示文案")});
-    rulesTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    rulesTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     rulesTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     rulesTable_->verticalHeader()->hide();
     rulesTable_->setSelectionMode(QAbstractItemView::NoSelection);
     rulesTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     rulesTable_->setAlternatingRowColors(true);
-    rulesTable_->setMinimumHeight(104);
-    rulesTable_->setMaximumHeight(264);
+    rulesTable_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    rulesTable_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     rulesTable_->hide();
     pageLayout->addWidget(rulesTable_);
     pageLayout->addStretch(1);

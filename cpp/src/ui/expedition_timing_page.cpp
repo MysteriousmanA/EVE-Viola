@@ -11,15 +11,16 @@ using PageWidgets::makeDescription;
 #include <QClipboard>
 #include <QDateTime>
 #include <QDateTimeEdit>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QScrollArea>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include "ui/replica_row/scroll_passthrough_controls.h"
 
 namespace {
 
@@ -38,7 +39,7 @@ QRadioButton* makeChoice(
 
 QSpinBox* makeOffsetSpinBox(const QString& objectName, QWidget* parent)
 {
-    auto* spinBox = new QSpinBox(parent);
+    auto* spinBox = new ReplicaRowUi::ScrollPassthroughSpinBox(parent);
     spinBox->setObjectName(objectName);
     spinBox->setRange(-999, 999);
     spinBox->setAlignment(Qt::AlignCenter);
@@ -53,7 +54,7 @@ ExpeditionTimingPage::ExpeditionTimingPage(QWidget* parent)
     : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(12);
     layout->addWidget(makeHeading(QStringLiteral("远征计时")));
     layout->addWidget(makeDescription(
@@ -83,7 +84,7 @@ ExpeditionTimingPage::ExpeditionTimingPage(QWidget* parent)
             choice->setChecked(true);
         }
     }
-    optionsLayout->setColumnStretch(9, 1);
+    optionsLayout->setColumnStretch(7, 1);
 
     typeGroup_ = new QButtonGroup(this);
     typeGroup_->setObjectName(QStringLiteral("expeditionTypeGroup"));
@@ -121,7 +122,7 @@ ExpeditionTimingPage::ExpeditionTimingPage(QWidget* parent)
             QStringLiteral("expeditionTypeBottom%1").arg(index),
             typeGroup_,
             optionsPanel);
-        optionsLayout->addWidget(choice, 2, index + 1);
+        optionsLayout->addWidget(choice, 2 + index / 4, 1 + index % 4);
         connect(choice, &QRadioButton::clicked, this, [this, type] {
             updateDefaultDuration(type);
         });
@@ -167,24 +168,26 @@ ExpeditionTimingPage::ExpeditionTimingPage(QWidget* parent)
     timeLayout->addWidget(calculateButton, 1, 4);
     layout->addWidget(timePanel);
 
-    layout->addWidget(makeDescription(QStringLiteral("历史结果（最多保留 10 条，最新在前）")));
-    auto* historyScroll = new QScrollArea(this);
-    historyScroll->setObjectName(QStringLiteral("expeditionHistoryScroll"));
-    historyScroll->setWidgetResizable(true);
-    historyScroll->setFrameShape(QFrame::NoFrame);
-    historyScroll->setMinimumHeight(140);
-    auto* history = new QWidget(historyScroll);
+    layout->addWidget(makeHeading(QStringLiteral("到期结果")));
+    layout->addWidget(makeDescription(QStringLiteral("保留最近 10 条，可复制后发给舰队成员。")));
+    auto* history = new QWidget(this);
+    history->setObjectName(QStringLiteral("expeditionHistory"));
     historyLayout_ = new QVBoxLayout(history);
     historyLayout_->setContentsMargins(0, 0, 0, 0);
     historyLayout_->setSpacing(8);
     historyLayout_->setAlignment(Qt::AlignTop);
-    emptyHistory_ = new QLabel(QStringLiteral("设置远征信息后计算"), history);
-    historyLayout_->addWidget(emptyHistory_);
-    historyScroll->setWidget(history);
-    layout->addWidget(historyScroll, 1);
+    showEmptyHistory();
+    layout->addWidget(history);
+    layout->addStretch(1);
 
     syncCurrentTime();
     updateDefaultDuration(QStringLiteral("10-10"));
+}
+
+void ExpeditionTimingPage::showEmptyHistory()
+{
+    emptyHistory_ = new QLabel(QStringLiteral("设置远征信息后计算"));
+    historyLayout_->addWidget(emptyHistory_);
 }
 
 void ExpeditionTimingPage::calculateExpiry()
@@ -202,23 +205,28 @@ void ExpeditionTimingPage::calculateExpiry()
     auto* resultLayout = new QHBoxLayout(resultCard);
     resultLayout->setContentsMargins(18, 14, 16, 14);
     resultLayout->setSpacing(16);
-    auto* resultText = new QVBoxLayout;
-    resultText->setSpacing(4);
-    auto* resultKicker = new QLabel(QStringLiteral("到期航标"), resultCard);
-    resultKicker->setObjectName(QStringLiteral("expeditionResultKicker"));
     auto* resultValue = new QLabel(result, resultCard);
     resultValue->setObjectName(QStringLiteral("expeditionResultValue"));
     resultValue->setTextInteractionFlags(Qt::TextSelectableByMouse);
     resultValue->setWordWrap(true);
-    resultText->addWidget(resultKicker);
-    resultText->addWidget(resultValue);
-    resultLayout->addLayout(resultText, 1);
+    resultLayout->addWidget(resultValue, 1);
     auto* copyButton = new QPushButton(QStringLiteral("复制结果"), resultCard);
     copyButton->setObjectName(QStringLiteral("copyExpeditionResult"));
     connect(copyButton, &QPushButton::clicked, this, [result] {
         QApplication::clipboard()->setText(result);
     });
     resultLayout->addWidget(copyButton, 0, Qt::AlignVCenter);
+    auto* deleteButton = new QPushButton(QStringLiteral("删除"), resultCard);
+    deleteButton->setObjectName(QStringLiteral("deleteExpeditionResult"));
+    connect(deleteButton, &QPushButton::clicked, this, [this, resultCard] {
+        historyLayout_->removeWidget(resultCard);
+        resultCard->hide();
+        resultCard->deleteLater();
+        if (historyLayout_->count() == 0) {
+            showEmptyHistory();
+        }
+    });
+    resultLayout->addWidget(deleteButton, 0, Qt::AlignVCenter);
     historyLayout_->insertWidget(0, resultCard);
     while (historyLayout_->count() > 10) {
         auto* oldest = historyLayout_->takeAt(historyLayout_->count() - 1);

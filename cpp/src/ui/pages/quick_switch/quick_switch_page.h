@@ -9,7 +9,7 @@
 class QPushButton;
 class QComboBox;
 class QCheckBox;
-class QHBoxLayout;
+class QGridLayout;
 class QLabel;
 class QTableWidget;
 class QSpinBox;
@@ -55,8 +55,8 @@ class QuickSwitchPage final : public QWidget
 
     std::array<QCheckBox *, 4> previousKeyChecks_{};
     std::array<QCheckBox *, 4> nextKeyChecks_{};
-    QHBoxLayout *previousCustomKeysLayout_{};
-    QHBoxLayout *nextCustomKeysLayout_{};
+    QGridLayout *previousCustomKeysLayout_{};
+    QGridLayout *nextCustomKeysLayout_{};
     QPushButton *previousListenButton_{};
     QPushButton *nextListenButton_{};
     QPushButton *radialListenButton_{};

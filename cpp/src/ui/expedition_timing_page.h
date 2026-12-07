@@ -16,6 +16,7 @@ private:
     [[nodiscard]] QString selectedValue(const QButtonGroup* group) const;
     void updateDefaultDuration(const QString& expeditionType);
     void calculateExpiry();
+    void showEmptyHistory();
 
     QButtonGroup* factionGroup_{};
     QButtonGroup* typeGroup_{};

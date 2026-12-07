@@ -12,7 +12,7 @@ void MainWindow::reorderReplicaRow(ReplicaId sourceId, ReplicaId targetId, bool 
 
 QWidget* MainWindow::buildReplicaListPage()
 {
-    replicaListPage_ = new ReplicaListPage;
+    replicaListPage_ = new ReplicaListPage(*statisticsCoordinator_);
     connect(replicaListPage_, &ReplicaListPage::persistRequested, this, &MainWindow::schedulePersistReplicas);
     connect(replicaListPage_, &ReplicaListPage::sizeLockChanged, this, [this](bool locked) {
         config_.lockReplicaSize = locked;

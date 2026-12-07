@@ -9,12 +9,6 @@ QWidget {
     font-size: 13px;
 }
 QMainWindow, QWidget#managerRoot { background: #0C151D; }
-QLabel#brand {
-    color: #7FC9EA;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 3px;
-}
 QLabel#title { color: #F4F8FA; font-size: 25px; font-weight: 650; }
 QLabel#sectionTitle, QLabel#softwareOptionsTitle, QLabel#presetSectionTitle {
     color: #F4F8FA;
@@ -26,6 +20,7 @@ QLabel#redPixelPercentage { color: #FF8D8D; }
 QLabel#whitePixelPercentage { color: #E8F0F5; }
 QLabel#bluePixelPercentage { color: #82B5FF; }
 QDialog#statisticsColorsDialog, QDialog#colorRuleDialog { background: #0C151D; }
+QWidget#managerRoot QComboBox, QWidget#managerRoot QSpinBox,
 QWidget#pixelColorEditor QComboBox, QWidget#pixelColorEditor QSpinBox,
 QDialog#colorRuleDialog QComboBox, QDialog#colorRuleDialog QSpinBox {
     background: #0F1B24;
@@ -39,6 +34,7 @@ QWidget#pixelColorEditor QComboBox QLineEdit {
     border: 0;
     padding: 0;
 }
+QWidget#managerRoot QComboBox QAbstractItemView,
 QWidget#pixelColorEditor QComboBox QAbstractItemView,
 QDialog#colorRuleDialog QComboBox QAbstractItemView {
     background: #0F1B24;
@@ -116,7 +112,7 @@ QFrame#softwareOptionsPanel QDoubleSpinBox:disabled {
 QPushButton[accent="true"] { background: #176F94; border-color: #35A5D0; color: white; font-weight: 650; }
 QPushButton[accent="true"]:hover { background: #2086AD; }
 QGroupBox#expeditionOptionsPanel, QGroupBox#expeditionTimePanel,
-QGroupBox#pagePartitionSettingsPanel {
+QGroupBox#pagePartitionSettingsPanel, QWidget#quickSwitchPage QGroupBox {
     background: #101E27;
     border: 1px solid #2B4654;
     border-radius: 7px;
@@ -159,7 +155,7 @@ QRadioButton#desktopPetSquareCrop::indicator {
     height: 15px;
 }
 QGroupBox#expeditionOptionsPanel::title, QGroupBox#expeditionTimePanel::title,
-QGroupBox#pagePartitionSettingsPanel::title {
+QGroupBox#pagePartitionSettingsPanel::title, QWidget#quickSwitchPage QGroupBox::title {
     color: #8DD5F2;
     subcontrol-origin: margin;
     left: 12px;
@@ -183,12 +179,6 @@ QFrame#expeditionResultCard {
     border: 1px solid #3F7185;
     border-left: 4px solid #62C4E8;
     border-radius: 7px;
-}
-QLabel#expeditionResultKicker {
-    color: #7FC9EA;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 2px;
 }
 QLabel#expeditionResultValue {
     color: #F5FBFD;
@@ -324,4 +314,5 @@ QTabBar::tab:selected {
     border-color: #36505D;
 }
 QTabBar::tab:hover:!selected { background: #16232E; color: #A9D4E8; }
+QTabWidget#mainTabs QTabBar::tab { padding: 8px 10px; }
 )");

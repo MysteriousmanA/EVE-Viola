@@ -30,6 +30,13 @@ void configureTable(QTableWidget *table)
     table->horizontalHeader()->setStretchLastSection(true);
 }
 
+void fitTableHeightToRows(QTableWidget *table)
+{
+    table->ensurePolished();
+    table->setFixedHeight(table->horizontalHeader()->sizeHint().height()
+                          + table->verticalHeader()->length() + 2 * table->frameWidth());
+}
+
 QTableWidgetItem *item(const QString &text)
 {
     auto *result = new QTableWidgetItem(text);

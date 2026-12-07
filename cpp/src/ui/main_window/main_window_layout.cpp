@@ -1,9 +1,13 @@
 #include "ui/main_window.h"
 
+#include <QApplication>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -19,6 +23,24 @@
 #include "ui/theme.h"
 
 namespace {
+
+class FormInputWheelFilter final : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Wheel
+            && (qobject_cast<QComboBox*>(watched) || qobject_cast<QSpinBox*>(watched)
+                || qobject_cast<QDoubleSpinBox*>(watched))) {
+            // Let the scrollable parent handle wheel input over the control.
+            event->ignore();
+            return true;
+        }
+        return false;
+    }
+};
 
 #ifdef Q_OS_WIN
 class WindowPinButton final : public QToolButton {
@@ -176,6 +198,7 @@ QWidget* makeScrollablePage(QWidget* page, const QString& objectName)
 
 void MainWindow::buildWindowLayout()
 {
+    qApp->installEventFilter(new FormInputWheelFilter(this));
     setWindowTitle(QStringLiteral("EVE-Viola"));
     resize(980, 680);
     setMinimumSize(720, 480);
@@ -191,27 +214,21 @@ void MainWindow::buildWindowLayout()
     root->setObjectName(QStringLiteral("managerRoot"));
     setCentralWidget(root);
     auto* outer = new QVBoxLayout(root);
-    outer->setContentsMargins(26, 24, 26, 24);
-    outer->setSpacing(18);
+    outer->setContentsMargins(16, 12, 16, 12);
+    outer->setSpacing(10);
 
     auto* tabs = new QTabWidget;
     tabs->setObjectName(QStringLiteral("mainTabs"));
+    tabs->tabBar()->setExpanding(false);
     tabs->addTab(buildHomePage(), QStringLiteral("首页"));
     tabs->addTab(buildReplicaListPage(), QStringLiteral("小窗列表"));
-    tabs->addTab(
-        makeScrollablePage(buildRegionPresetPage(), QStringLiteral("regionPresetPageScroll")),
-        QStringLiteral("区域预设"));
-    tabs->addTab(
-        makeScrollablePage(buildColorRulePage(), QStringLiteral("colorRulePageScroll")),
-        QStringLiteral("图色逻辑"));
-    tabs->addTab(makeScrollablePage(buildLogicListPage(), QStringLiteral("logicListPageScroll")),
-        QStringLiteral("逻辑列表"));
+    tabs->addTab(buildRegionPresetPage(), QStringLiteral("区域预设"));
+    tabs->addTab(buildColorRulePage(), QStringLiteral("图色逻辑"));
+    tabs->addTab(buildLogicListPage(), QStringLiteral("逻辑列表"));
     tabs->addTab(
         makeScrollablePage(buildQuickSwitchPage(), QStringLiteral("quickSwitchPageScroll")),
         QStringLiteral("快捷切屏"));
-    tabs->addTab(
-        makeScrollablePage(buildPagePartitionPage(), QStringLiteral("pagePartitionPageScroll")),
-        QStringLiteral("页面分区"));
+    tabs->addTab(buildPagePartitionPage(), QStringLiteral("页面分区"));
     auto* expeditionTimingPage = static_cast<ExpeditionTimingPage*>(
         buildExpeditionTimingPage());
     const int expeditionTimingTab = tabs->addTab(
@@ -231,14 +248,13 @@ void MainWindow::buildWindowLayout()
 
     auto* bottomBar = new QWidget;
     bottomBar->setObjectName(QStringLiteral("bottomBar"));
-    bottomBar->setMinimumHeight(48);
     auto* bottomLayout = new QHBoxLayout(bottomBar);
     bottomLayout->setContentsMargins(0, 0, 0, 0);
     bottomLayout->setSpacing(8);
     auto* forceQuitButton = new QPushButton(QStringLiteral("强制退出"));
     forceQuitButton->setObjectName(QStringLiteral("forceQuitButton"));
     forceQuitButton->setCursor(Qt::PointingHandCursor);
-    forceQuitButton->setToolTip(QStringLiteral("无论是否保留到托盘，立即退出软件并关闭所有小窗"));
+    forceQuitButton->setToolTip(QStringLiteral("立即退出软件并关闭所有小窗，即使已开启保留到托盘"));
     connect(forceQuitButton, &QPushButton::clicked, this, &MainWindow::forceQuit);
     bottomLayout->addWidget(forceQuitButton);
     bottomLayout->addStretch(1);

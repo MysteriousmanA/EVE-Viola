@@ -9,7 +9,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QEvent>
-#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -17,7 +16,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSet>
@@ -26,6 +24,7 @@
 #include <QVBoxLayout>
 
 #include "ui/common/page_widgets.h"
+#include "ui/replica_row/scroll_passthrough_controls.h"
 using namespace PageWidgets;
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -76,17 +75,13 @@ QString quickSwitchKeyLabel(const QString &key)
 } // namespace
 QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
 {
+    setObjectName(QStringLiteral("quickSwitchPage"));
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(10);
     layout->addWidget(makeHeading(QStringLiteral("快捷切屏")));
     layout->addWidget(makeDescription(
-        QStringLiteral("EVE 客户端处于前台时，使用所选按键或鼠标侧键切换客户端。") +
-        QStringLiteral(
-            "点击“监听以选择”后按下任意单个键盘键或鼠标侧键；再次点击或切离页面可取消。") +
-        QStringLiteral("长按圆盘按键 300ms 后，自动切入最近 10 秒内触发图色逻辑且近期未查看的账号；"
-                       "多个账号同时满足时显示圆盘及触发逻辑，移动鼠标高亮后松开切换。"
-                       "持续按住可等待新触发；短按会在松开时回放原按键。")));
+        QStringLiteral("EVE 客户端处于前台时可用快捷键切换账号。可直接勾选常用按键，或监听单个键盘键或鼠标侧键。")));
 
     auto *previousGroup = new QGroupBox(QStringLiteral("上一个客户端"), this);
     auto *previousLayout = new QGridLayout(previousGroup);
@@ -94,13 +89,13 @@ QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
     auto *nextLayout = new QGridLayout(nextGroup);
 
     auto *previousCustomKeys = new QWidget(previousGroup);
-    previousCustomKeysLayout_ = new QHBoxLayout(previousCustomKeys);
+    previousCustomKeysLayout_ = new QGridLayout(previousCustomKeys);
     previousCustomKeysLayout_->setContentsMargins(0, 0, 0, 0);
     previousCustomKeysLayout_->setSpacing(4);
     previousLayout->addWidget(previousCustomKeys, 3, 0, 1, 2);
 
     auto *nextCustomKeys = new QWidget(nextGroup);
-    nextCustomKeysLayout_ = new QHBoxLayout(nextCustomKeys);
+    nextCustomKeysLayout_ = new QGridLayout(nextCustomKeys);
     nextCustomKeysLayout_->setContentsMargins(0, 0, 0, 0);
     nextCustomKeysLayout_->setSpacing(4);
     nextLayout->addWidget(nextCustomKeys, 3, 0, 1, 2);
@@ -151,33 +146,28 @@ QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
         }
     });
 
-    layout->addWidget(previousGroup);
-    layout->addWidget(nextGroup);
+    auto *directionLayout = new QHBoxLayout;
+    directionLayout->addWidget(previousGroup, 1);
+    directionLayout->addWidget(nextGroup, 1);
+    layout->addLayout(directionLayout);
 
     auto *radialGroup = new QGroupBox(QStringLiteral("账号圆盘切换"), this);
-    auto *radialLayout = new QHBoxLayout(radialGroup);
+    auto *radialLayout = new QVBoxLayout(radialGroup);
+    radialLayout->addWidget(makeDescription(
+        QStringLiteral("长按 300 毫秒可切到最近 10 秒触发图色逻辑的账号。若有多个候选，在圆盘上指向目标账号后松开。"
+                       "继续按住可等待新触发，短按仍执行原按键操作。")));
+    auto *radialSettings = new QHBoxLayout;
+    radialLayout->addLayout(radialSettings);
     radialKeyLabel_ = new QLabel(radialGroup);
     radialKeyLabel_->setObjectName(QStringLiteral("radialSwitchKeyValue"));
-    radialKeyLabel_->setMinimumWidth(90);
-    radialLayout->addWidget(new QLabel(QStringLiteral("长按按键："), radialGroup));
-    radialLayout->addWidget(radialKeyLabel_);
-    radialLayout->addWidget(new QLabel(QStringLiteral("最近查看排除时间："), radialGroup));
-    radialRecentSeconds_ = new QSpinBox(radialGroup);
-    radialRecentSeconds_->setObjectName(QStringLiteral("radialSwitchRecentSeconds"));
-    radialRecentSeconds_->setRange(1, 3600);
-    radialRecentSeconds_->setValue(10);
-    radialRecentSeconds_->setSuffix(QStringLiteral(" 秒"));
-    radialRecentSeconds_->setToolTip(QStringLiteral("当前前台及此时间内查看过的账号不参与长按切号"));
-    radialLayout->addWidget(radialRecentSeconds_);
-    connect(radialRecentSeconds_, &QSpinBox::valueChanged,
-        this, &QuickSwitchPage::radialSwitchRecentSecondsChanged);
-    radialLayout->addStretch(1);
+    radialSettings->addWidget(new QLabel(QStringLiteral("长按快捷键"), radialGroup));
+    radialSettings->addWidget(radialKeyLabel_);
     radialListenButton_ = new QPushButton(QStringLiteral("监听以选择"), radialGroup);
     radialListenButton_->setObjectName(QStringLiteral("listenRadialSwitchKey"));
     radialListenButton_->setCheckable(true);
     radialListenButton_->setToolTip(
         QStringLiteral("监听单个键盘键；短按回放原按键，长按切入触发账号，多个候选时显示圆盘"));
-    radialLayout->addWidget(radialListenButton_);
+    radialSettings->addWidget(radialListenButton_);
     connect(radialListenButton_, &QPushButton::clicked, this, [this](bool checked) {
         if (checked) {
             beginListeningRadialKey();
@@ -185,16 +175,27 @@ QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
             finishListening();
         }
     });
+    radialSettings->addStretch(1);
+    auto *recentLabel = new QLabel(QStringLiteral("已查看账号的排除时长"), radialGroup);
+    radialRecentSeconds_ = new ReplicaRowUi::ScrollPassthroughSpinBox(radialGroup);
+    radialRecentSeconds_->setObjectName(QStringLiteral("radialSwitchRecentSeconds"));
+    radialRecentSeconds_->setRange(1, 3600);
+    radialRecentSeconds_->setValue(10);
+    radialRecentSeconds_->setSuffix(QStringLiteral(" 秒"));
+    radialRecentSeconds_->setToolTip(QStringLiteral("当前前台及此时间内查看过的账号不参与长按切号"));
+    recentLabel->setBuddy(radialRecentSeconds_);
+    radialSettings->addWidget(recentLabel);
+    radialSettings->addWidget(radialRecentSeconds_);
+    connect(radialRecentSeconds_, &QSpinBox::valueChanged,
+        this, &QuickSwitchPage::radialSwitchRecentSecondsChanged);
     layout->addWidget(radialGroup);
 
     auto *accountsGroup = new QGroupBox(QStringLiteral("账号昵称与圆盘位置"), this);
     auto *accountsLayout = new QVBoxLayout(accountsGroup);
     auto *accountsToolbar = new QHBoxLayout;
-    accountsToolbar->addWidget(makeDescription(
-        QStringLiteral("账号按 EVE "
-                       "窗口标题记忆；先启动需要配置的账号并刷新列表。位置按在线账号排序，圆盘按在"
-                       "线数量均分；预览中移动鼠标查看昵称，点击扇区可调整位置。")));
-    accountsToolbar->addStretch(1);
+    radialAccountsSummary_ = makeDescription({});
+    radialAccountsSummary_->setObjectName(QStringLiteral("radialAccountsSummary"));
+    accountsToolbar->addWidget(radialAccountsSummary_, 1);
     auto *refreshAccountsButton = new QPushButton(QStringLiteral("刷新账号"), accountsGroup);
     refreshAccountsButton->setObjectName(QStringLiteral("refreshRadialAccounts"));
     accountsToolbar->addWidget(refreshAccountsButton);
@@ -202,9 +203,6 @@ QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
     connect(refreshAccountsButton, &QPushButton::clicked, this,
             [this] { emit radialAccountsRefreshRequested(); });
 
-    radialAccountsSummary_ = new QLabel(accountsGroup);
-    radialAccountsSummary_->setObjectName(QStringLiteral("radialAccountsSummary"));
-    accountsLayout->addWidget(radialAccountsSummary_);
     radialAccountsTable_ = new QTableWidget(accountsGroup);
     radialAccountsTable_->setObjectName(QStringLiteral("radialAccountsTable"));
     radialAccountsTable_->setColumnCount(4);
@@ -215,31 +213,27 @@ QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
         QStringLiteral("预览"),
     });
     radialAccountsTable_->verticalHeader()->hide();
+    radialAccountsTable_->verticalHeader()->setDefaultSectionSize(42);
+    radialAccountsTable_->setWordWrap(false);
+    radialAccountsTable_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    radialAccountsTable_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     radialAccountsTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     radialAccountsTable_->setSelectionMode(QAbstractItemView::NoSelection);
     radialAccountsTable_->horizontalHeader()->setStretchLastSection(false);
     radialAccountsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     radialAccountsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    radialAccountsTable_->horizontalHeader()->setSectionResizeMode(2,
-                                                                   QHeaderView::ResizeToContents);
-    radialAccountsTable_->horizontalHeader()->setSectionResizeMode(3,
-                                                                   QHeaderView::ResizeToContents);
-    radialAccountsTable_->setMinimumHeight(112);
+    radialAccountsTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    radialAccountsTable_->horizontalHeader()->resizeSection(2, 78);
+    radialAccountsTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
+    radialAccountsTable_->horizontalHeader()->resizeSection(3, 116);
+    radialAccountsTable_->hide();
     accountsLayout->addWidget(radialAccountsTable_);
-    auto *accountsScrollArea = new QScrollArea(this);
-    accountsScrollArea->setObjectName(QStringLiteral("radialAccountsScrollArea"));
-    accountsScrollArea->setFrameShape(QFrame::NoFrame);
-    accountsScrollArea->setWidgetResizable(true);
-    accountsScrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    accountsScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    accountsScrollArea->setMinimumHeight(150);
-    accountsScrollArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    accountsScrollArea->setWidget(accountsGroup);
-    layout->addWidget(accountsScrollArea, 1);
+    layout->addWidget(accountsGroup);
 
     layout->addStretch(1);
     setKeys(previousKeys_, nextKeys_);
     setRadialSwitchKey(radialSwitchKey_);
+    rebuildRadialAccountTable();
 }
 
 QuickSwitchPage::~QuickSwitchPage()
@@ -439,7 +433,7 @@ void QuickSwitchPage::rebuildRadialAccountTable()
     radialAccountsSummary_->setText(
         orderedTitles.isEmpty()
             ? QStringLiteral("未检测到运行中的 EVE 账号。启动账号后点击“刷新账号”。")
-            : QStringLiteral("当前检测到 %1 个在线账号。昵称留空时使用窗口标题。")
+            : QStringLiteral("%1 个在线账号。昵称留空时使用窗口标题。可直接设置位置，或在预览里选择扇区。")
                   .arg(orderedTitles.size()));
     for (int row = 0; row < orderedTitles.size(); ++row) {
         const QString title = orderedTitles.at(row);
@@ -449,10 +443,7 @@ void QuickSwitchPage::rebuildRadialAccountTable()
         const QString nickname =
             configIt == radialAccountConfigs_.cend() ? QString{} : configIt->nickname;
 
-        auto *titleLabel = new QLabel(title, radialAccountsTable_);
-        titleLabel->setWordWrap(true);
-        titleLabel->setToolTip(title);
-        radialAccountsTable_->setCellWidget(row, 0, titleLabel);
+        radialAccountsTable_->setItem(row, 0, item(title));
 
         auto *nicknameEdit = new QLineEdit(nickname, radialAccountsTable_);
         nicknameEdit->setObjectName(QStringLiteral("radialAccountNickname%1").arg(row));
@@ -464,8 +455,9 @@ void QuickSwitchPage::rebuildRadialAccountTable()
             updateRadialAccountNickname(title, nicknameEdit->text());
         });
 
-        auto *positionCombo = new QComboBox(radialAccountsTable_);
+        auto *positionCombo = new ReplicaRowUi::ScrollPassthroughCombo(radialAccountsTable_);
         positionCombo->setObjectName(QStringLiteral("radialAccountPosition%1").arg(row));
+        positionCombo->setAccessibleName(QStringLiteral("%1 的圆盘位置").arg(title));
         for (int position = 0; position < orderedTitles.size(); ++position) {
             positionCombo->addItem(QString::number(position + 1), position);
         }
@@ -476,7 +468,7 @@ void QuickSwitchPage::rebuildRadialAccountTable()
                     setRadialAccountPosition(title, positionCombo->currentData().toInt());
                 });
 
-        auto *previewButton = new QPushButton(QStringLiteral("预览并选位置"), radialAccountsTable_);
+        auto *previewButton = new QPushButton(QStringLiteral("预览选位"), radialAccountsTable_);
         previewButton->setObjectName(QStringLiteral("previewRadialAccount%1").arg(row));
         previewButton->setToolTip(
             QStringLiteral("打开模拟圆盘；点击一个扇区，将此账号移动到该位置"));
@@ -484,7 +476,8 @@ void QuickSwitchPage::rebuildRadialAccountTable()
         connect(previewButton, &QPushButton::clicked, this,
                 [this, title] { emit radialAccountPreviewRequested(title); });
     }
-    radialAccountsTable_->resizeRowsToContents();
+    fitTableHeightToRows(radialAccountsTable_);
+    radialAccountsTable_->setVisible(!orderedTitles.isEmpty());
 }
 
 void QuickSwitchPage::updateRadialAccountNickname(const QString &windowTitle,
@@ -579,7 +572,7 @@ void QuickSwitchPage::removeCustomKey(bool previousDirection, const QString &key
 
 void QuickSwitchPage::refreshCustomKeys()
 {
-    const auto refresh = [this](QHBoxLayout *layout, const QStringList &values,
+    const auto refresh = [this](QGridLayout *layout, const QStringList &values,
                                 bool previousDirection) {
         while (QLayoutItem *item = layout->takeAt(0)) {
             if (QWidget *widget = item->widget()) {
@@ -600,10 +593,11 @@ void QuickSwitchPage::refreshCustomKeys()
             return;
         }
 
-        auto *label = new QLabel(QStringLiteral("自定义键："), layout->parentWidget());
+        auto *label = new QLabel(QStringLiteral("自定义键"), layout->parentWidget());
         label->setObjectName(QStringLiteral("muted"));
-        layout->addWidget(label);
-        for (const QString &key : customKeys) {
+        layout->addWidget(label, 0, 0, 1, 2);
+        for (int index = 0; index < customKeys.size(); ++index) {
+            const QString &key = customKeys.at(index);
             auto *removeButton = new QToolButton(layout->parentWidget());
             removeButton->setAutoRaise(true);
             removeButton->setText(QStringLiteral("%1 ×").arg(quickSwitchKeyLabel(key)));
@@ -613,9 +607,10 @@ void QuickSwitchPage::refreshCustomKeys()
                                             : QStringLiteral("removeNextCustomKey"));
             connect(removeButton, &QToolButton::clicked, this,
                     [this, previousDirection, key] { removeCustomKey(previousDirection, key); });
-            layout->addWidget(removeButton);
+            layout->addWidget(removeButton, 1 + index / 2, index % 2, Qt::AlignLeft);
         }
-        layout->addStretch(1);
+        layout->setColumnStretch(0, 1);
+        layout->setColumnStretch(1, 1);
     };
 
     refresh(previousCustomKeysLayout_, previousKeys_, true);

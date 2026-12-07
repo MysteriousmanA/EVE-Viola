@@ -1,5 +1,6 @@
 #include "features/replica/statistics_coordinator.h"
 #include "config/config_types.h"
+#include "features/replica_list/statistics_workload_estimator.h"
 #include "runtime/performance_recorder.h"
 
 #include <algorithm>
@@ -20,8 +21,16 @@ constexpr int kMinimumSourceCaptureIntervalMs = kStatisticsIntervalMinimumMs;
 
 struct BatchOutcome {
     QList<std::optional<PixelStatistics>> results;
+    QSize frameSize;
     bool failed{};
 };
+
+qint64 alignedStatisticsPeriod(int intervalMs, int baseIntervalMs)
+{
+    // Round up so alignment never increases the configured sample frequency.
+    return ((static_cast<qint64>(intervalMs) + baseIntervalMs - 1) / baseIntervalMs)
+        * baseIntervalMs;
+}
 
 } // namespace
 
@@ -31,9 +40,9 @@ StatisticsCoordinator::StatisticsCoordinator(NativeGateway& gateway, QObject* pa
     auto elapsed = std::make_shared<QElapsedTimer>();
     elapsed->start();
     clock_ = [elapsed] { return elapsed->elapsed(); };
-    plannedCapture_ = [&gateway](
-                   std::uintptr_t hwnd, const QList<PixelStatisticsRequest>& requests) {
-        return gateway.captureWindowStatisticsRequests(hwnd, requests);
+    plannedCapture_ = [&gateway](std::uintptr_t hwnd,
+                          const QList<PixelStatisticsRequest>& requests, QSize* frameSize) {
+        return gateway.captureWindowStatisticsRequests(hwnd, requests, frameSize);
     };
     frameCapture_ = gateway.frameCaptureFunction();
     ownsExecutor_ = true;
@@ -90,7 +99,11 @@ StatisticsCoordinator::~StatisticsCoordinator()
 StatisticsCoordinator::StatisticsCoordinator(
     StatisticsClock clock, PlannedStatisticsCapture capture, StatisticsExecutor executor,
     QObject* parent)
-    : QObject(parent), clock_(std::move(clock)), plannedCapture_(std::move(capture)),
+    : QObject(parent), clock_(std::move(clock)),
+      plannedCapture_([capture = std::move(capture)](std::uintptr_t hwnd,
+                          const QList<PixelStatisticsRequest>& requests, QSize*) {
+          return capture(hwnd, requests);
+      }),
       executor_(std::move(executor))
 {
     initialize();
@@ -208,12 +221,14 @@ void StatisticsCoordinator::stop()
         timer_->stop();
     }
     registrations_.clear();
+    capturedFrameSizes_.clear();
     scheduleOriginMs_.reset();
     sourcePhasesMs_.clear();
     phasesCommitted_ = false;
     rephasePending_ = false;
     frameRequests_.clear();
     for (const auto id : activeIds) { emit samplingChanged(id, false); }
+    if (!activeIds.isEmpty()) { emit workloadChanged(0); }
 }
 
 bool StatisticsCoordinator::isIdle() const noexcept
@@ -269,14 +284,41 @@ StatisticsDiagnostics StatisticsCoordinator::diagnostics() const noexcept
     return diagnostics_;
 }
 
+StatisticsWorkloadEstimate StatisticsCoordinator::estimateSourceWorkload(std::uintptr_t hwnd) const
+{
+    if (!running_ || registrations_.isEmpty() || hwnd == 0) { return {}; }
+
+    int baseInterval = baseIntervalMs_;
+    if (rephasePending_) {
+        // The list can refresh while registration changes are waiting to be applied.
+        const auto shortest = std::min_element(registrations_.cbegin(), registrations_.cend(),
+            [](const Registration& left, const Registration& right) {
+                return left.intervalMs < right.intervalMs;
+            });
+        baseInterval = shortest->intervalMs;
+    }
+
+    QList<StatisticsWorkloadInput> requests;
+    const QSize frameSize = capturedFrameSizes_.value(hwnd);
+    for (const auto& registration : registrations_) {
+        if (registration.hwnd == hwnd) {
+            requests.append({hwnd, frameSize, registration.region,
+                             alignedStatisticsPeriod(registration.intervalMs, baseInterval)});
+        }
+    }
+    return estimateStatisticsWorkload(requests);
+}
+
 void StatisticsCoordinator::scheduleRephase()
 {
     if (registrations_.isEmpty()) {
         timer_->stop();
         scheduleOriginMs_.reset();
         sourcePhasesMs_.clear();
+        capturedFrameSizes_.clear();
         phasesCommitted_ = false;
         rephasePending_ = false;
+        if (running_) { emit workloadChanged(0); }
         return;
     }
     // Restoring a preset can register hundreds of regions in one event.
@@ -294,6 +336,9 @@ void StatisticsCoordinator::rephaseRegistrations()
         baseIntervalMs_ = std::min(baseIntervalMs_, registration.intervalMs);
         sources.insert(registration.hwnd);
     }
+    capturedFrameSizes_.removeIf([&sources](QHash<std::uintptr_t, QSize>::iterator entry) {
+        return !sources.contains(entry.key());
+    });
 
     auto orderedSources = sources.values();
     std::sort(orderedSources.begin(), orderedSources.end());
@@ -309,13 +354,12 @@ void StatisticsCoordinator::rephaseRegistrations()
         // push an overdue source back a full period on every unrelated edit.
         iterator->nextDueMs = alignedDue(iterator->hwnd, iterator->intervalMs, iterator->nextDueMs);
     }
+    emit workloadChanged(0);
 }
 
 qint64 StatisticsCoordinator::alignedPeriod(int intervalMs) const
 {
-    // Round up: alignment must never increase the configured sample frequency.
-    return ((static_cast<qint64>(intervalMs) + baseIntervalMs_ - 1) / baseIntervalMs_)
-        * baseIntervalMs_;
+    return alignedStatisticsPeriod(intervalMs, baseIntervalMs_);
 }
 
 qint64 StatisticsCoordinator::alignedDue(
@@ -450,7 +494,7 @@ void StatisticsCoordinator::dispatchBatch(
         }
         BatchOutcome outcome;
         try {
-            outcome.results = plannedCapture ? plannedCapture(hwnd, requests)
+            outcome.results = plannedCapture ? plannedCapture(hwnd, requests, &outcome.frameSize)
                                              : capture(hwnd, regions, targets);
             outcome.failed = outcome.results.size() != snapshots.size();
         } catch (...) {
@@ -475,6 +519,7 @@ void StatisticsCoordinator::dispatchBatch(
                         hwnd,
                         snapshots,
                         outcome.results,
+                        outcome.frameSize,
                         outcome.failed);
                 }
             },
@@ -486,6 +531,7 @@ void StatisticsCoordinator::completeBatch(
     std::uintptr_t hwnd,
     const QList<Snapshot>& snapshots,
     const QList<std::optional<PixelStatistics>>& results,
+    QSize capturedFrameSize,
     bool failed)
 {
     const PerformanceScope timing("scheduler.delivery", hwnd);
@@ -500,6 +546,9 @@ void StatisticsCoordinator::completeBatch(
         ++diagnostics_.completedBatches;
     }
 
+    const bool newFrameSize = !failed && !capturedFrameSize.isEmpty()
+        && capturedFrameSizes_.value(hwnd) != capturedFrameSize;
+    bool frameSizeUpdated = false;
     if (running_) {
         for (qsizetype index = 0; index < snapshots.size(); ++index) {
             const auto& snapshot = snapshots[index];
@@ -510,6 +559,10 @@ void StatisticsCoordinator::completeBatch(
                 || iterator->region != snapshot.region) {
                 PerformanceRecorder::record("scheduler.stale_results", 0, hwnd, 1);
                 continue;
+            }
+            if (newFrameSize && !frameSizeUpdated) {
+                capturedFrameSizes_.insert(hwnd, capturedFrameSize);
+                frameSizeUpdated = true;
             }
             iterator->inFlight = false;
             if (failed || index >= results.size() || !results[index].has_value()) {
@@ -528,6 +581,7 @@ void StatisticsCoordinator::completeBatch(
         }
     }
     armTimer();
+    if (frameSizeUpdated) { emit workloadChanged(hwnd); }
     if (isIdle()) { emit idle(); }
 }
 

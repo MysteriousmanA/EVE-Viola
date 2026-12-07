@@ -29,5 +29,6 @@ class RegionPresetPage final : public QWidget
     void statisticsIntervalChanged(int row, int milliseconds);
 
   private:
+    QLabel *emptyState_{};
     QTableWidget *table_{};
 };

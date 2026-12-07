@@ -1,3 +1,9 @@
+- 所有核心任务必须继承当前主模型与推理强度，严禁委派给 5.6-luna 等轻量模型
+- 简单检索和局部改动直接在主线程完成，禁止无意义拆分 Subagent，避免乱烧额度触发官方降级
+- 确需派发子任务时，必须写明目标、上下文范围、边界约束和验收标准
+- 无法以主模型运行子任务时，直接回退主线程执行，禁止静默降级
+
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
@@ -36,7 +42,7 @@ Rules:
 
 ## 程序版本
 
-当前源码版本为 `1.2.0`。核对版本时查看根目录 [`CMakeLists.txt`](CMakeLists.txt) 的 `project(VERSION ...)`、[`cpp/src/app/main.cpp`](cpp/src/app/main.cpp) 的 `setApplicationVersion` 和 [`cpp/resources.rc`](cpp/resources.rc) 的 Windows 版本资源。交付前可用 PowerShell 读取刚构建的文件版本和修改时间。Qt 运行环境可用时，`EVE-Viola.exe --version` 应输出 `EVE-Viola 1.2.0`。
+当前源码版本为 `1.3.0`。核对版本时查看根目录 [`CMakeLists.txt`](CMakeLists.txt) 的 `project(VERSION ...)`、[`cpp/src/app/main.cpp`](cpp/src/app/main.cpp) 的 `setApplicationVersion` 和 [`cpp/resources.rc`](cpp/resources.rc) 的 Windows 版本资源。交付前可用 PowerShell 读取刚构建的文件版本和修改时间。Qt 运行环境可用时，`EVE-Viola.exe --version` 应输出 `EVE-Viola 1.3.0`。
 
 ```powershell
 $violaExe = Get-Item -LiteralPath '.\dist-cpp\EVE-Viola\EVE-Viola.exe'

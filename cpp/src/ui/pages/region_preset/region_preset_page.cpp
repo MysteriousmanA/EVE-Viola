@@ -16,10 +16,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSet>
 #include <QTableWidget>
+#include "ui/replica_row/scroll_passthrough_controls.h"
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -28,21 +28,21 @@ using namespace PageWidgets;
 RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(10);
     layout->addWidget(makeHeading(QStringLiteral("区域预设")));
     layout->addWidget(makeDescription(QStringLiteral(
-        "可在当前最上方的 EVE 游戏画面中框选并保存区域；之后可从小窗右键菜单直接应用。")));
+        "框选游戏画面中的区域后，可在小窗右键菜单或图色规则中使用。双击表格中的预设可改名。")));
 
     auto *saveButton = new QPushButton(QStringLiteral("保存配置"));
     saveButton->setObjectName(QStringLiteral("saveRegionPresetConfiguration"));
-    saveButton->setProperty("accent", true);
     auto *captureButton = new QPushButton(QStringLiteral("框选区域"));
     captureButton->setObjectName(QStringLiteral("captureRegionPreset"));
+    captureButton->setProperty("accent", true);
     captureButton->setToolTip(QStringLiteral("在当前最上方的 EVE 游戏画面中框选并保存区域预设"));
     auto *actions = new QHBoxLayout;
-    actions->addStretch(1);
     actions->addWidget(captureButton);
+    actions->addStretch(1);
     actions->addWidget(saveButton);
     layout->addLayout(actions);
 
@@ -54,7 +54,7 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     configureTable(table_);
     table_->verticalHeader()->setDefaultSectionSize(47);
     table_->horizontalHeader()->setStretchLastSection(false);
-    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 5; ++column) {
         table_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     }
@@ -62,6 +62,8 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     table_->horizontalHeader()->resizeSection(5, 120);
     table_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Fixed);
     table_->horizontalHeader()->resizeSection(6, 80);
+    emptyState_ = makeDescription(QStringLiteral("还没有区域预设。打开 EVE 客户端后，点击“框选区域”。"));
+    layout->addWidget(emptyState_);
     layout->addWidget(table_, 1);
 
     connect(saveButton, &QPushButton::clicked, this, &RegionPresetPage::saveRequested);
@@ -72,6 +74,7 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
 
 void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
 {
+    emptyState_->setVisible(presets.isEmpty());
     table_->setRowCount(presets.size());
     for (int row = 0; row < presets.size(); ++row) {
         const auto &preset = presets[row];
@@ -81,7 +84,7 @@ void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
         table_->setItem(row, 3, item(QString::number(preset.region.width())));
         table_->setItem(row, 4, item(QString::number(preset.region.height())));
 
-        auto *interval = new QComboBox;
+        auto *interval = new ReplicaRowUi::ScrollPassthroughCombo;
         interval->setObjectName(QStringLiteral("regionPresetInterval"));
         interval->addItem(statisticsIntervalLabel(kStatisticsIntervalDisabledMs),
             kStatisticsIntervalDisabledMs);

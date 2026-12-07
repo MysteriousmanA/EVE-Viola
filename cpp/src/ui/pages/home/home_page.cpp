@@ -27,18 +27,15 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
 
     auto *content = new QWidget;
     auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(18);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(12);
     layout->setSizeConstraint(QLayout::SetMinimumSize);
 
-    auto *brand = new QLabel(QStringLiteral("EVE · VIOLA"));
-    brand->setObjectName(QStringLiteral("brand"));
     auto *title = new QLabel(QStringLiteral("小窗管理"));
     title->setObjectName(QStringLiteral("title"));
-    auto *description = new QLabel(QStringLiteral("创建置顶窗口，并在小窗中右键选择 EVE 客户端。"));
+    auto *description = new QLabel(QStringLiteral("生成小窗后，右键小窗选择 EVE 客户端。打开“小窗列表”可单独管理显示和像素统计。"));
     description->setObjectName(QStringLiteral("muted"));
     description->setWordWrap(true);
-    layout->addWidget(brand);
     layout->addWidget(title);
     layout->addWidget(description);
 
@@ -66,12 +63,9 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
 
     auto *softwareOptionsTitle = new QLabel(QStringLiteral("软件选项"));
     softwareOptionsTitle->setObjectName(QStringLiteral("softwareOptionsTitle"));
-    auto *softwareOptionsDescription =
-        new QLabel(QStringLiteral("统一管理软件行为；修改后立即生效并自动保存。"));
+    auto *softwareOptionsDescription = new QLabel(QStringLiteral("修改后立即生效并自动保存。"));
     softwareOptionsDescription->setObjectName(QStringLiteral("muted"));
     softwareOptionsDescription->setWordWrap(true);
-    layout->addWidget(softwareOptionsTitle);
-    layout->addWidget(softwareOptionsDescription);
 
     auto *softwareOptionsPanel = new QFrame;
     softwareOptionsPanel->setObjectName(QStringLiteral("softwareOptionsPanel"));
@@ -151,36 +145,23 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
 
     cooldownLayout->addWidget(cooldownLabel, 0, 0);
     cooldownLayout->addWidget(automaticActivationCooldownSpinBox_, 0, 1);
-    cooldownLayout->addWidget(new QLabel(QStringLiteral("点击静默")), 1, 0);
+    cooldownLayout->addWidget(new QLabel(QStringLiteral("操作后暂停切换")), 1, 0);
     cooldownLayout->addWidget(automaticActivationMouseQuietPeriodSpinBox_, 1, 1);
     cooldownLayout->setColumnStretch(2, 1);
 
-    auto *lifecycleOptions = new QWidget;
-    auto *lifecycleLayout = new QHBoxLayout(lifecycleOptions);
-    lifecycleLayout->setContentsMargins(0, 0, 0, 0);
-    lifecycleLayout->setSpacing(18);
-    lifecycleLayout->addWidget(restoreWindowsWithGameCheckBox_);
-    lifecycleLayout->addWidget(keepInTrayCheckBox_);
-    lifecycleLayout->addStretch(1);
-
-    optionsGrid->addWidget(activateSourceOnColorLogicTriggerCheckBox_, 0, 0);
-    optionsGrid->addWidget(activationTimingControl, 0, 1);
-    optionsGrid->addWidget(raiseReplicaOnClickCheckBox_, 1, 0);
-    optionsGrid->addWidget(lifecycleOptions, 1, 1);
+    optionsGrid->addWidget(keepInTrayCheckBox_, 0, 0);
+    optionsGrid->addWidget(restoreWindowsWithGameCheckBox_, 1, 0);
+    optionsGrid->addWidget(raiseReplicaOnClickCheckBox_, 2, 0);
+    optionsGrid->addWidget(activateSourceOnColorLogicTriggerCheckBox_, 0, 1);
+    optionsGrid->addWidget(activationTimingControl, 1, 1, 2, 1);
     optionsGrid->setColumnStretch(0, 1);
     optionsGrid->setColumnStretch(1, 1);
-    layout->addWidget(softwareOptionsPanel);
 
-    auto *divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setStyleSheet(QStringLiteral("color: #263D49;"));
-    layout->addWidget(divider);
-
-    auto *presetTitle = new QLabel(QStringLiteral("预设"));
+    auto *presetTitle = new QLabel(QStringLiteral("小窗布局预设"));
     presetTitle->setObjectName(QStringLiteral("presetSectionTitle"));
     layout->addWidget(presetTitle);
     auto *presetDescription =
-        new QLabel(QStringLiteral("保存/加载整套小窗配置；勾选一个预设作为默认启动。"));
+        new QLabel(QStringLiteral("保存或加载整套小窗配置。点选预设名称左侧的圆圈，可设为启动时自动加载。"));
     presetDescription->setObjectName(QStringLiteral("muted"));
     presetDescription->setWordWrap(true);
     layout->addWidget(presetDescription);
@@ -196,11 +177,14 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
     }
     layout->addWidget(presetsContainer);
 
-    auto *hint = new QLabel(QStringLiteral("在“小窗列表”页可以分别控制小窗显示与像素统计。"));
-    hint->setObjectName(QStringLiteral("muted"));
-    hint->setWordWrap(true);
+    auto *divider = new QFrame;
+    divider->setFrameShape(QFrame::HLine);
+    divider->setStyleSheet(QStringLiteral("color: #263D49;"));
+    layout->addWidget(divider);
+    layout->addWidget(softwareOptionsTitle);
+    layout->addWidget(softwareOptionsDescription);
+    layout->addWidget(softwareOptionsPanel);
     layout->addStretch(1);
-    layout->addWidget(hint);
 
     scroll->setWidget(content);
     pageLayout->addWidget(scroll);
@@ -215,8 +199,13 @@ void HomePage::buildPresetBar(int slot, QVBoxLayout *parent)
     presetRadio_[slot]->setToolTip(QStringLiteral("勾选后作为默认启动预设"));
     presetButtonGroup_->addButton(presetRadio_[slot]);
 
-    presetNameLabel_[slot] = new QLabel(QStringLiteral("未命名"));
+    presetNameLabel_[slot] = new QLabel;
     presetNameLabel_[slot]->setObjectName(QStringLiteral("presetName"));
+    presetNameLabel_[slot]->setTextFormat(Qt::PlainText);
+    presetNameLabel_[slot]->setWordWrap(true);
+    auto nameSizePolicy = presetNameLabel_[slot]->sizePolicy();
+    nameSizePolicy.setHorizontalPolicy(QSizePolicy::Ignored);
+    presetNameLabel_[slot]->setSizePolicy(nameSizePolicy);
 
     auto *renameButton = new QPushButton(QStringLiteral("改名"));
     renameButton->setObjectName(QStringLiteral("renamePreset%1").arg(slot + 1));
@@ -253,8 +242,11 @@ void HomePage::setPresets(const AppConfig &config)
 {
     for (int slot = 0; slot < kPresetCount; ++slot) {
         const PresetConfig &preset = config.presets[slot];
-        presetNameLabel_[slot]->setText(preset.name.isEmpty() ? QStringLiteral("未命名")
-                                                              : preset.name);
+        const QString name = preset.name.isEmpty() ? QStringLiteral("预设 %1").arg(slot + 1)
+                                                    : preset.name;
+        presetNameLabel_[slot]->setText(name);
+        presetNameLabel_[slot]->setToolTip(name);
+        presetRadio_[slot]->setAccessibleName(QStringLiteral("将“%1”设为启动预设").arg(name));
         const bool isDefault = config.defaultPresetSlot == slot + 1;
         const QSignalBlocker blocker(presetRadio_[slot]);
         presetRadio_[slot]->setChecked(isDefault);

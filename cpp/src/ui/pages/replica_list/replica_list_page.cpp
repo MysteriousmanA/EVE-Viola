@@ -1,10 +1,10 @@
 #include "ui/pages/replica_list/replica_list_page.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
+#include "features/replica/statistics_coordinator.h"
 #include "features/replica_list/statistics_workload_estimator.h"
+#include "ui/common/page_widgets.h"
 #include <algorithm>
-#include <numeric>
-#include <optional>
 #include <utility>
 #include <QLabel>
 #include <QComboBox>
@@ -19,12 +19,24 @@
 #include <QTimer>
 #include <QMap>
 #include <QMessageBox>
-ReplicaListPage::ReplicaListPage(QWidget *parent) : QWidget(parent)
+ReplicaListPage::ReplicaListPage(StatisticsCoordinator &statisticsCoordinator, QWidget *parent)
+    : QWidget(parent), statisticsCoordinator_(statisticsCoordinator)
 {
+    connect(&statisticsCoordinator_, &StatisticsCoordinator::workloadChanged, this,
+            [this](std::uintptr_t hwnd) {
+        for (auto group = collapsedGroups_.cbegin(); group != collapsedGroups_.cend(); ++group) {
+            if (group.key() != group.value().first()) { continue; }
+            const auto *window = windows_.value(group.key());
+            if (hwnd == 0 || (window && window->source() && window->source()->hwnd == hwnd)) {
+                refreshCollapsedStatistics(group.value());
+            }
+        }
+    });
     auto *page = this;
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(8);
+    layout->addWidget(PageWidgets::makeHeading(QStringLiteral("小窗列表")));
 
     emptyState_ = new QLabel(QStringLiteral("还没有小窗\n点击首页“生成小窗”开始"));
     emptyState_->setObjectName(QStringLiteral("muted"));
@@ -37,28 +49,31 @@ ReplicaListPage::ReplicaListPage(QWidget *parent) : QWidget(parent)
     filterLayout->addWidget(new QLabel(QStringLiteral("源窗口"), page));
     sourceFilterCombo_ = new QComboBox(page);
     sourceFilterCombo_->setObjectName(QStringLiteral("replicaSourceFilter"));
-    sourceFilterCombo_->setMinimumWidth(150);
-    filterLayout->addWidget(sourceFilterCombo_);
-    filterLayout->addWidget(new QLabel(QStringLiteral("区域名称"), page));
+    sourceFilterCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    filterLayout->addWidget(sourceFilterCombo_, 1);
+    filterLayout->addWidget(new QLabel(QStringLiteral("区域"), page));
     regionFilterCombo_ = new QComboBox(page);
     regionFilterCombo_->setObjectName(QStringLiteral("replicaRegionFilter"));
-    regionFilterCombo_->setMinimumWidth(130);
-    filterLayout->addWidget(regionFilterCombo_);
+    regionFilterCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    filterLayout->addWidget(regionFilterCombo_, 1);
+    layout->addLayout(filterLayout);
+
+    auto *actions = new QHBoxLayout;
     lockReplicaSizeCheckBox_ = new QCheckBox(QStringLiteral("锁定已有小窗尺寸"), page);
     lockReplicaSizeCheckBox_->setObjectName(QStringLiteral("lockReplicaSize"));
     lockReplicaSizeCheckBox_->setToolTip(
         QStringLiteral("勾选时锁定已有小窗的滚轮缩放。新生成的小窗仍可用滚轮缩放，列表中的缩放系数仍可手动修改。"));
-    filterLayout->addWidget(lockReplicaSizeCheckBox_);
-    auto *collapseAllButton = new QPushButton(QStringLiteral("折叠所有窗口"), page);
+    actions->addWidget(lockReplicaSizeCheckBox_);
+    actions->addStretch(1);
+    auto *collapseAllButton = new QPushButton(QStringLiteral("折叠所有卡片"), page);
     collapseAllButton->setObjectName(QStringLiteral("collapseAllReplicas"));
     collapseAllButton->setToolTip(QStringLiteral("将全部小窗列表卡片按源窗口分组折叠"));
-    filterLayout->addWidget(collapseAllButton);
-    auto *hideCurrentButton = new QPushButton(QStringLiteral("隐藏当前小窗"), page);
+    actions->addWidget(collapseAllButton);
+    auto *hideCurrentButton = new QPushButton(QStringLiteral("隐藏筛选结果中的小窗"), page);
     hideCurrentButton->setObjectName(QStringLiteral("hideCurrentReplicas"));
     hideCurrentButton->setToolTip(QStringLiteral("隐藏符合当前源窗口和区域筛选条件的小窗"));
-    filterLayout->addWidget(hideCurrentButton);
-    filterLayout->addStretch(1);
-    layout->addLayout(filterLayout);
+    actions->addWidget(hideCurrentButton);
+    layout->addLayout(actions);
 
     connect(collapseAllButton, &QPushButton::clicked, this, [this] {
         for (auto *row : rows_) {
@@ -165,7 +180,6 @@ void ReplicaListPage::refreshCollapsedStatistics(const QList<ReplicaId> &members
     if (!representative) { return; }
 
     QStringList details;
-    QList<StatisticsWorkloadInput> requests;
     int active = 0;
     for (const auto id : members) {
         const auto *row = rows_.value(id);
@@ -174,18 +188,14 @@ void ReplicaListPage::refreshCollapsedStatistics(const QList<ReplicaId> &members
                            .arg(id, 2, 10, QLatin1Char('0'))
                            .arg(row->currentRegionFilterName(),
                                 row->samplingActive() ? QStringLiteral("统计中") : QStringLiteral("未统计")));
-        if (!row->samplingActive()) { continue; }
-        ++active;
-        const auto *window = windows_.value(id);
-        if (window && window->source().has_value()) {
-            requests.append({window->source()->hwnd, window->sourceFrameSize(),
-                             window->capturedRegion(), window->statisticsIntervalMs()});
-        }
+        if (row->samplingActive()) { ++active; }
     }
-    const auto workload = estimateStatisticsWorkload(requests);
+    const auto *window = windows_.value(members.first());
+    const auto workload = window && window->source()
+        ? statisticsCoordinator_.estimateSourceWorkload(window->source()->hwnd)
+        : StatisticsWorkloadEstimate{};
     representative->setCollapsedStatistics(active, members.size(), details.join(QLatin1Char('\n')),
-                                             workload.capturePixelsPerSecond,
-                                             workload.scanPixelsPerSecond);
+                                             workload);
 }
 
 void ReplicaListPage::refreshReplicaGroups()

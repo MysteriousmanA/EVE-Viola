@@ -35,6 +35,7 @@ class ColorRulePage final : public QWidget
     [[nodiscard]] int selectedRuleNumber() const;
     void refreshActionState();
 
+    QLabel *emptyState_{};
     QTableWidget *table_{};
     QList<ReplicaConfig> replicas_;
     QHash<QString, QString> presetNames_;

@@ -15,6 +15,7 @@
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QFile>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -40,6 +41,7 @@
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -55,6 +57,7 @@
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "ui/pages/logic_list/logic_list_page.h"
+#include "ui/pages/quick_switch/quick_switch_page.h"
 #include "ui/pages/home/home_page.h"
 #include "features/quick_switch/quick_switch_service.h"
 #include "ui/desktop_pet_page.h"
@@ -378,6 +381,64 @@ private slots:
         QVERIFY(cache.open(QIODevice::ReadOnly));
         QVERIFY(!QJsonDocument::fromJson(cache.readAll()).object()
             .contains(QStringLiteral("disabledColorLogicAccounts")));
+    }
+
+    void desktopPetNotificationsUseCurrentQuickSwitchNickname()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString sourceTitle = QStringLiteral("EVE - Alpha");
+        AppConfig config;
+        config.quickSwitch.radialAccounts = {{sourceTitle, QStringLiteral("采矿号"), 1}};
+        ColorRule rule;
+        rule.number = 1;
+        config.colorRules.append(rule);
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+        const DesktopPetSettingsStore petStore(directory.path());
+        QImage image(64, 64, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::green);
+        QVERIFY(petStore.saveSourceImage(image));
+        QVERIFY(petStore.save(QJsonObject{{QStringLiteral("triggerMessages"),
+            QJsonObject{{QStringLiteral("1"), QStringLiteral("舰船作业已完成")}}}}));
+
+        setMockWindow(0, 123, L"EVE - Alpha");
+        mockWindowCount = 1;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* replica = manager.createReplica();
+        replica->selectSource({123, sourceTitle});
+
+        QLabel* bubble = nullptr;
+        FloatingPetWindow* pet = nullptr;
+        for (auto* widget : QApplication::topLevelWidgets()) {
+            if (auto* candidate = qobject_cast<FloatingPetWindow*>(widget)) {
+                pet = candidate;
+                bubble = pet->findChild<QLabel*>(QStringLiteral("desktopPetSpeechBubble"));
+                break;
+            }
+        }
+        QVERIFY(pet && bubble);
+        emit replica->colorLogicTriggered(1);
+        QCOMPARE(bubble->text(), QStringLiteral("采矿号：舰船作业已完成"));
+
+        auto* nickname = manager.findChild<QLineEdit*>(QStringLiteral("radialAccountNickname0"));
+        QVERIFY(nickname);
+        nickname->setText(QStringLiteral("  运输号  "));
+        QVERIFY(QMetaObject::invokeMethod(nickname, "editingFinished"));
+        emit replica->colorLogicNotificationRequested(1);
+        QCOMPARE(bubble->text(), QStringLiteral("运输号：舰船作业已完成"));
+
+        nickname->clear();
+        QVERIFY(QMetaObject::invokeMethod(nickname, "editingFinished"));
+        emit replica->colorLogicTriggered(1);
+        QCOMPARE(bubble->text(), QStringLiteral("Alpha：舰船作业已完成"));
+        pet->toggleTriggerHistory();
+        const auto* history = pet->findChild<QTextBrowser*>(QStringLiteral("desktopPetHistoryBubble"));
+        QVERIFY(history);
+        QVERIFY(history->toPlainText().contains(QStringLiteral("采矿号 · 规则 #1")));
+        QVERIFY(history->toPlainText().contains(QStringLiteral("运输号 · 规则 #1")));
+        QVERIFY(history->toPlainText().contains(QStringLiteral("Alpha · 规则 #1")));
     }
 
     void radialCandidatesExcludeCurrentRecentAndInactiveAccounts()
@@ -1167,6 +1228,76 @@ private slots:
         emit page->removeRequested(b.id);
         QVERIFY(!timer->isActive());
         QCOMPARE(status->text(), QStringLiteral("未统计"));
+        manager.close();
+    }
+
+    void collapsedPerformanceEstimateUsesSourceScheduleAndCapturedSize()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QRect firstRegion(0, 0, 2, 1);
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("小区域"), firstRegion, 4000}};
+        QString error;
+        QVERIFY2(JsonConfigStore(directory.path()).save(config, &error), qPrintable(error));
+        const auto restoreSources = qScopeGuard([count = mockWindowCount,
+                                                a = mockWindows[0], b = mockWindows[1]] {
+            mockWindowCount = count;
+            mockWindows[0] = a;
+            mockWindows[1] = b;
+        });
+        setMockWindow(0, 123, L"EVE - A");
+        setMockWindow(1, 456, L"EVE - B");
+        mockWindowCount = 2;
+        const auto resetCapture = qScopeGuard([] {
+            mockCaptureWidth = 0;
+            mockCaptureHeight = 0;
+            mockCaptureColors.clear();
+        });
+        mockCaptureWidth = 200;
+        mockCaptureHeight = 100;
+        mockCaptureColors.assign(200 * 100, qRgb(0, 0, 0));
+
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* first = manager.createReplica();
+        auto* second = manager.createReplica();
+        auto* fasterSource = manager.createReplica();
+        const WindowInfo source{123, QStringLiteral("EVE - A")};
+        first->selectSource(source);
+        first->setCapturedRegion(firstRegion);
+        first->setStatisticsInterval(4000);
+        second->selectSource(source);
+        second->setCapturedRegion(QRect(190, 90, 20, 20));
+        second->setStatisticsInterval(4000);
+        fasterSource->selectSource({456, QStringLiteral("EVE - B")});
+        fasterSource->setStatisticsInterval(1500);
+        for (auto* window : {first, second, fasterSource}) {
+            window->setLogicRequiredColors(defaultPixelColorTargets());
+        }
+
+        manager.findChild<QPushButton*>(QStringLiteral("collapseAllReplicas"))->click();
+        auto* firstRow = manager.replicaRows().first();
+        auto* estimate = firstRow->findChild<QLabel*>(QStringLiteral("replicaPerformanceEstimate"));
+        QVERIFY(estimate && !estimate->isHidden());
+        QVERIFY(estimate->text().contains(QStringLiteral("待获取截图尺寸")));
+        QSignalSpy firstSamples(first, &ReplicaWindow::colorStatisticsChanged);
+        QSignalSpy secondSamples(second, &ReplicaWindow::colorStatisticsChanged);
+        QTRY_COMPARE(estimate->text(), QStringLiteral("性能预估\n捕获 4.4 kP/s · 扫描 22.7 P/s"));
+        QVERIFY(!firstSamples.isEmpty() && !secondSamples.isEmpty());
+        QCOMPARE(firstSamples.first().first().value<PixelStatistics>().pixelCount, qsizetype{2});
+        QCOMPARE(secondSamples.first().first().value<PixelStatistics>().pixelCount, qsizetype{100});
+
+        auto* filter = manager.findChild<QComboBox*>(QStringLiteral("replicaRegionFilter"));
+        QVERIFY(filter);
+        const int selected = filter->findData(firstRow->currentRegionFilterName());
+        QVERIFY(selected > 0);
+        filter->setCurrentIndex(selected);
+        QVERIFY(manager.replicaRows().at(1)->isHidden());
+        QCOMPARE(estimate->text(), QStringLiteral("性能预估\n捕获 4.4 kP/s · 扫描 22.7 P/s"));
+
+        fasterSource->setStatisticsInterval(0);
+        QTRY_COMPARE(estimate->text(), QStringLiteral("性能预估\n捕获 5.0 kP/s · 扫描 25.5 P/s"));
         manager.close();
     }
 
@@ -2039,7 +2170,7 @@ private slots:
         QVERIFY(optionsPanel != nullptr);
         QVERIFY(presetTitle != nullptr);
         QVERIFY(optionsTitle->geometry().top() < optionsPanel->geometry().top());
-        QVERIFY(optionsPanel->geometry().bottom() < presetTitle->geometry().top());
+        QVERIFY(presetTitle->geometry().bottom() < optionsTitle->geometry().top());
 
         for (const auto& objectName : {
                  QStringLiteral("activateSourceOnColorLogicTrigger"),
@@ -2066,6 +2197,86 @@ private slots:
         cooldown->setValue(7.5);
         QCoreApplication::processEvents();
         QCOMPARE(window->property("automaticActivationCooldownMs").toInt(), 7500);
+    }
+
+    void numberInputsIgnoreWheelAndAllowPageScrolling()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        manager.resize(980, 480);
+        manager.show();
+        QCoreApplication::processEvents();
+
+        auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("homeScroll"));
+        QVERIFY(scroll);
+        for (const auto& name : {QStringLiteral("automaticActivationCooldown"),
+                                 QStringLiteral("automaticActivationMouseQuietPeriod")}) {
+            auto* input = manager.findChild<QDoubleSpinBox*>(name);
+            QVERIFY(input && input->isEnabled());
+            input->setFocus();
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            scroll->ensureWidgetVisible(input, 0, 0);
+            QCoreApplication::processEvents();
+            const auto position = input->mapTo(&manager, input->rect().center());
+            const auto* target = manager.childAt(position);
+            QVERIFY(target == input || (target && input->isAncestorOf(target)));
+            const auto previousValue = input->value();
+            const auto previousScroll = scroll->verticalScrollBar()->value();
+            QVERIFY(previousScroll > 0);
+            QTest::wheelEvent(manager.windowHandle(), position, QPoint(0, 120));
+            QCOMPARE(input->value(), previousValue);
+            QVERIFY(scroll->verticalScrollBar()->value() < previousScroll);
+            QTest::keyClick(input, Qt::Key_Up);
+            QCOMPARE(input->value(), previousValue + input->singleStep());
+        }
+
+        QInputDialog dialog(&manager);
+        dialog.setInputMode(QInputDialog::IntInput);
+        dialog.setIntRange(0, 20);
+        dialog.setIntValue(10);
+        dialog.show();
+        QCoreApplication::processEvents();
+        auto* integer = dialog.findChild<QSpinBox*>();
+        QVERIFY(integer);
+        QTest::wheelEvent(dialog.windowHandle(), integer->mapTo(&dialog, integer->rect().center()),
+                          QPoint(0, 120));
+        QCOMPARE(dialog.intValue(), 10);
+        QTest::keyClick(integer, Qt::Key_Up);
+        QCOMPARE(dialog.intValue(), 11);
+    }
+
+    void comboBoxesIgnoreWheelAndAllowPageScrolling()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        QScrollArea scroll(&manager);
+        scroll.setWindowFlag(Qt::Dialog);
+        scroll.resize(320, 240);
+        auto* content = new QWidget;
+        content->resize(280, 480);
+        auto* combo = new QComboBox(content);
+        combo->setGeometry(10, 10, 200, 30);
+        combo->addItems({QStringLiteral("Alpha"), QStringLiteral("Bravo"), QStringLiteral("Charlie")});
+        scroll.setWidget(content);
+        scroll.show();
+        QCoreApplication::processEvents();
+        QVERIFY(scroll.verticalScrollBar()->maximum() > 0);
+
+        for (const bool editable : {false, true}) {
+            combo->setEditable(editable);
+            combo->setCurrentIndex(1);
+            combo->setFocus();
+            scroll.verticalScrollBar()->setValue(0);
+            QCoreApplication::processEvents();
+            const auto position = combo->mapTo(&scroll, combo->rect().center());
+            const auto* target = scroll.childAt(position);
+            QVERIFY(target == combo || (target && combo->isAncestorOf(target)));
+            QTest::wheelEvent(scroll.windowHandle(), position, QPoint(0, -120));
+            QCOMPARE(combo->currentIndex(), 1);
+            QVERIFY(scroll.verticalScrollBar()->value() > 0);
+            QTest::keyClick(combo, Qt::Key_Down);
+            QCOMPARE(combo->currentIndex(), 2);
+        }
     }
 
     void colorTriggerSourceActivationOptionPersistsAndUpdatesReplicas()
@@ -2544,6 +2755,105 @@ private slots:
         auto* button = manager.findChild<QPushButton*>(QStringLiteral("createButton"));
         QVERIFY(button != nullptr);
         QVERIFY(button->isVisible());
+    }
+
+    void pagesKeepOneVerticalScrollAreaAtMinimumWindowSize()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        manager.resize(720, 480);
+        manager.show();
+
+        auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+        auto* quickSwitch = manager.findChild<QuickSwitchPage*>();
+        auto* pet = manager.findChild<DesktopPetPage*>();
+        auto* logic = manager.findChild<LogicListPage*>();
+        QVERIFY(tabs && quickSwitch && pet && logic);
+
+        QStringList accounts;
+        QList<ColorRule> rules;
+        QList<LogicBindingConfig> bindings;
+        for (int index = 1; index <= 15; ++index) {
+            accounts.append(QStringLiteral("EVE - Account %1").arg(index));
+            ColorRule rule;
+            rule.number = index;
+            rules.append(rule);
+            LogicBindingConfig binding;
+            binding.id = QString::number(index);
+            binding.ruleNumber = index;
+            binding.sourceTitle = accounts.back();
+            bindings.append(binding);
+        }
+        quickSwitch->setRadialAccounts(accounts, {});
+        pet->setColorRules(rules);
+        logic->setConfiguration(rules, bindings, {}, {});
+        auto* calculate = manager.findChild<QPushButton*>(QStringLiteral("calculateExpeditionExpiry"));
+        QVERIFY(calculate);
+        for (int index = 0; index < 10; ++index) {
+            calculate->click();
+        }
+
+        const QStringList scrollNames{
+            QStringLiteral("homeScroll"), QStringLiteral("replicaListScroll"), {},
+            {}, {}, QStringLiteral("quickSwitchPageScroll"), {},
+            QStringLiteral("expeditionTimingPageScroll"), QStringLiteral("desktopPetPageScrollArea"),
+        };
+        for (int index = 0; index < tabs->count(); ++index) {
+            tabs->setCurrentIndex(index);
+            QCoreApplication::processEvents();
+            auto* page = tabs->currentWidget();
+            auto areas = page->findChildren<QScrollArea*>();
+            if (auto* area = qobject_cast<QScrollArea*>(page)) {
+                areas.prepend(area);
+            }
+            const auto& expected = scrollNames.at(index);
+            QCOMPARE(areas.size(), expected.isEmpty() ? 0 : 1);
+            if (!areas.isEmpty()) {
+                QCOMPARE(areas.front()->objectName(), expected);
+                QCOMPARE(areas.front()->horizontalScrollBar()->maximum(), 0);
+                if (index == 5 || index == 7 || index == 8) {
+                    QVERIFY(areas.front()->verticalScrollBar()->maximum() > 0);
+                    for (auto* table : page->findChildren<QTableWidget*>()) {
+                        QCOMPARE(table->verticalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+                        QCOMPARE(table->verticalScrollBar()->maximum(), 0);
+                        const auto* lastEditor = table->cellWidget(table->rowCount() - 1, 1);
+                        QVERIFY(lastEditor && table->viewport()->rect().contains(lastEditor->geometry()));
+                        areas.front()->ensureWidgetVisible(table, 0, 0);
+                        areas.front()->verticalScrollBar()->setValue(areas.front()->verticalScrollBar()->maximum());
+                        QVERIFY(lastEditor->visibleRegion().contains(lastEditor->rect().center()));
+                        if (index == 5) {
+                            for (const int column : {2, 3}) {
+                                const auto* action = table->cellWidget(table->rowCount() - 1, column);
+                                QVERIFY(action && action->width() >= action->sizeHint().width());
+                            }
+                        }
+                        QTest::wheelEvent(manager.windowHandle(),
+                            lastEditor->mapTo(&manager, lastEditor->rect().center()), QPoint(0, 120));
+                        QVERIFY(areas.front()->verticalScrollBar()->value() < areas.front()->verticalScrollBar()->maximum());
+                    }
+                }
+            }
+        }
+
+        QCOMPARE(manager.size(), QSize(720, 480));
+        QVERIFY(tabs->tabBar()->rect().contains(tabs->tabBar()->tabRect(8)));
+
+        tabs->setCurrentWidget(logic);
+        QCoreApplication::processEvents();
+        auto* logicTable = logic->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+        QVERIFY(logicTable && logicTable->verticalScrollBar()->maximum() > 0);
+        QCOMPARE(logicTable->horizontalScrollBar()->maximum(), 0);
+        const int firstBindingRow = logicDataRow(logicTable, 0);
+        QVERIFY(firstBindingRow >= 0);
+        const auto* removeButton = qobject_cast<QPushButton*>(logicTable->cellWidget(firstBindingRow, 4));
+        QVERIFY(removeButton);
+        QCOMPARE(removeButton->text(), QStringLiteral("移除"));
+        QVERIFY(removeButton->width() >= removeButton->sizeHint().width());
+        QVERIFY(logicTable->viewport()->rect().contains(removeButton->geometry()));
+        QTest::wheelEvent(manager.windowHandle(),
+            logicTable->viewport()->mapTo(&manager, logicTable->viewport()->rect().center()),
+            QPoint(0, -120));
+        QVERIFY(logicTable->verticalScrollBar()->value() > 0);
     }
 
     void clickingExpeditionTimingTabAlwaysSynchronizesCurrentTime()
@@ -4259,7 +4569,7 @@ private slots:
         auto* trayCheck = manager.findChild<QCheckBox*>(QStringLiteral("keepInTray"));
         QVERIFY(restoreCheck != nullptr && trayCheck != nullptr);
         QVERIFY(restoreCheck->isChecked());
-        QVERIFY(restoreCheck->geometry().left() < trayCheck->geometry().left());
+        QVERIFY(trayCheck->geometry().bottom() < restoreCheck->geometry().top());
 
         mockWindowCount = 0;
         mockUpdateStatus = -9;

@@ -30,3 +30,10 @@ QList<QString> orderedRadialAccountTitles(const QStringList& liveWindowTitles,
     }
     return ordered;
 }
+
+QString radialAccountNickname(const QString& windowTitle,
+                              const QList<RadialAccountConfig>& accountConfigs)
+{
+    const auto account = std::ranges::find(accountConfigs, windowTitle, &RadialAccountConfig::windowTitle);
+    return account == accountConfigs.cend() ? QString{} : account->nickname.trimmed();
+}

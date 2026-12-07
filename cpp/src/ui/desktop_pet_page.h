@@ -41,7 +41,8 @@ public:
 
     void setColorRules(const QList<ColorRule>& rules);
     void setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts);
-    void showRuleMessage(int ruleNumber, const QString& sourceWindowTitle);
+    void showRuleMessage(int ruleNumber, const QString& sourceWindowTitle,
+                         const QList<RadialAccountConfig>& accountConfigs = {});
     DesktopPetMode mode() const { return mode_; }
 
 public slots:
@@ -91,7 +92,8 @@ private:
     QCheckBox* localMessagesEnabled_{};
     QComboBox* modeCombo_{};
     QLabel* modeDescription_{};
-    QCheckBox* astrBotEnabled_{};
+    QCheckBox* fishAstrBotEnabled_{};
+    QCheckBox* residentAstrBotEnabled_{};
     QLineEdit* astrBotServerUrl_{};
     QLineEdit* astrBotApiKey_{};
     QLineEdit* astrBotUmo_{};
@@ -101,7 +103,7 @@ private:
     QList<ColorRule> colorRules_;
     QHash<int, QString> ruleMessages_;
     QStringList activeTriggerMessages_;
-    QHash<QString, QStringList> activeTriggerAccounts_;
+    QHash<QString, QStringList> activeTriggerAccountTitles_;
     bool petPositionInitialized_{false};
     bool petEnabled_{false};
     bool settingsWritable_{true};

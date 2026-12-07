@@ -360,8 +360,10 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatistics(
 }
 
 QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequests(
-    std::uintptr_t hwnd, const QList<PixelStatisticsRequest>& requests) const
+    std::uintptr_t hwnd, const QList<PixelStatisticsRequest>& requests,
+    QSize* capturedFrameSize) const
 {
+    if (capturedFrameSize) { *capturedFrameSize = {}; }
     if (requests.isEmpty()) { return {}; }
     const PerformanceScope timing("statistics.total", hwnd);
     std::int32_t width = 0;
@@ -465,5 +467,6 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequ
     for (const qsizetype index : resultRegionIndexes) {
         results.append(uniqueResults.at(index));
     }
+    if (capturedFrameSize) { *capturedFrameSize = QSize(width, height); }
     return results;
 }

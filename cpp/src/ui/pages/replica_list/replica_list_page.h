@@ -4,6 +4,7 @@
 #include "features/replica/replica_manager.h"
 class ReplicaRow;
 class ReplicaWindow;
+class StatisticsCoordinator;
 class QLabel;
 class QComboBox;
 class QCheckBox;
@@ -14,7 +15,7 @@ class ReplicaListPage final : public QWidget
 {
     Q_OBJECT
   public:
-    explicit ReplicaListPage(QWidget *parent = nullptr);
+    explicit ReplicaListPage(StatisticsCoordinator &statisticsCoordinator, QWidget *parent = nullptr);
     void setEntries(const QList<ReplicaId> &order, const QHash<ReplicaId, ReplicaRow *> &rows,
                     const QHash<ReplicaId, ReplicaWindow *> &windows);
     void addRow(ReplicaRow *row);
@@ -34,6 +35,7 @@ class ReplicaListPage final : public QWidget
     QList<ReplicaRow *> orderedRows() const;
     bool matchesCurrentFilters(const ReplicaRow *row) const;
     void refreshCollapsedStatistics(const QList<ReplicaId> &members);
+    StatisticsCoordinator &statisticsCoordinator_;
     QHash<ReplicaId, QList<ReplicaId>> collapsedGroups_;
     QList<ReplicaId> orderedIds_;
     QHash<ReplicaId, ReplicaRow *> rows_;

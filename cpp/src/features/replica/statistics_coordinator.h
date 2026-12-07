@@ -10,12 +10,14 @@
 #include <QPointer>
 #include <QRect>
 #include <QSet>
+#include <QSize>
 #include <QThreadPool>
 
 #include "platform/native_gateway.h"
 #include "features/replica/replica_manager.h"
 
 class QTimer;
+struct StatisticsWorkloadEstimate;
 
 using StatisticsClock = std::function<qint64()>;
 using StatisticsCapture = std::function<QList<std::optional<PixelStatistics>>(
@@ -75,9 +77,12 @@ public:
     [[nodiscard]] bool isIdle() const noexcept;
 
     [[nodiscard]] StatisticsDiagnostics diagnostics() const noexcept;
+    [[nodiscard]] StatisticsWorkloadEstimate estimateSourceWorkload(std::uintptr_t hwnd) const;
 
 signals:
     void samplingChanged(ReplicaId id, bool active);
+    // A zero handle indicates a schedule change that may affect every source.
+    void workloadChanged(std::uintptr_t hwnd);
     void statisticsReady(ReplicaId id, qint64 redCount, qint64 whiteCount);
     void colorStatisticsReady(ReplicaId id, const PixelStatistics& statistics);
     void statisticsUnavailable(ReplicaId id);
@@ -121,13 +126,15 @@ private:
         std::uintptr_t hwnd,
         const QList<Snapshot>& snapshots,
         const QList<std::optional<PixelStatistics>>& results,
+        QSize capturedFrameSize,
         bool failed);
     void armTimer();
     void deliverResult(ReplicaId id, const std::optional<PixelStatistics>& result);
 
     StatisticsClock clock_;
     ColorStatisticsCapture capture_;
-    PlannedStatisticsCapture plannedCapture_;
+    std::function<QList<std::optional<PixelStatistics>>(
+        std::uintptr_t, const QList<PixelStatisticsRequest>&, QSize*)> plannedCapture_;
     StatisticsExecutor executor_;
     std::function<QImage(std::uintptr_t)> frameCapture_;
     QHash<ReplicaId, quint64> frameRequests_;
@@ -135,6 +142,7 @@ private:
     int activeFrameCaptures_{};
     quint64 nextFrameRequest_{1};
     QHash<ReplicaId, Registration> registrations_;
+    QHash<std::uintptr_t, QSize> capturedFrameSizes_;
     QHash<ReplicaId, ResultHandler> resultHandlers_;
     QSet<std::uintptr_t> inFlightSources_;
     // Retained across registration edits and stop/start to prevent capture bursts.

@@ -38,14 +38,14 @@ void DesktopPetPage::connectFloatingPetSignals()
     connect(petWindow_, &FloatingPetWindow::hiddenByUser, this, [this] {
         petEnabled_ = false;
         activeTriggerMessages_.clear();
-        activeTriggerAccounts_.clear();
+        activeTriggerAccountTitles_.clear();
         statusLabel_->setText(QStringLiteral("桌宠已禁用。"));
         updatePetButton();
         saveSettings();
     });
     connect(petWindow_, &FloatingPetWindow::messageExpired, this, [this] {
         activeTriggerMessages_.clear();
-        activeTriggerAccounts_.clear();
+        activeTriggerAccountTitles_.clear();
     });
     connect(petWindow_, &FloatingPetWindow::autoHiddenByMessage, this, [this] {
         statusLabel_->setText(QStringLiteral("桌宠提示已结束。"));

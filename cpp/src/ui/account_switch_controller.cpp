@@ -53,15 +53,8 @@ RadialAccountClients buildRadialAccountClients(
 
         result.orderedClients.append(*client);
         WindowInfo displayClient = *client;
-        const auto account = std::find_if(
-            accountConfigs.cbegin(), accountConfigs.cend(),
-            [&title](const RadialAccountConfig& candidate) {
-                return candidate.windowTitle == title;
-            });
-        displayClient.title = account != accountConfigs.cend()
-                && !account->nickname.trimmed().isEmpty()
-            ? account->nickname.trimmed()
-            : displayAccountName(title);
+        const QString nickname = radialAccountNickname(title, accountConfigs);
+        displayClient.title = nickname.isEmpty() ? displayAccountName(title) : nickname;
         result.displayClients.append(std::move(displayClient));
     }
     return result;

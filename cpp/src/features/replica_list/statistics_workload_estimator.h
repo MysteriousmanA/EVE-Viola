@@ -8,9 +8,10 @@ struct StatisticsWorkloadInput {
     std::uintptr_t hwnd{};
     QSize frameSize;
     std::optional<QRect> region;
-    int intervalMs{};
+    qint64 periodMs{};
 };
 struct StatisticsWorkloadEstimate {
+    bool samplingScheduled{};
     double capturePixelsPerSecond{};
     double scanPixelsPerSecond{};
 };

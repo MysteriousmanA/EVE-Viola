@@ -118,7 +118,8 @@ public:
         const QList<std::optional<QRect>>& regions,
         const QList<PixelColorTarget>& targets = {}) const;
     [[nodiscard]] QList<std::optional<PixelStatistics>> captureWindowStatisticsRequests(
-        std::uintptr_t hwnd, const QList<PixelStatisticsRequest>& requests) const;
+        std::uintptr_t hwnd, const QList<PixelStatisticsRequest>& requests,
+        QSize* capturedFrameSize = nullptr) const;
 
 private:
     NativeFunctions functions_;

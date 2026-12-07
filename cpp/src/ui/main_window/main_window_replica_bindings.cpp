@@ -22,21 +22,13 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &ReplicaWindow::visibilityChanged,
         row,
         &ReplicaRow::setVisibilityChecked);
-    connect(
-        window,
-        &ReplicaWindow::colorLogicTriggered,
-        desktopPetPage_,
-        [this, window](int ruleNumber) {
-            const QString sourceTitle = window->source().has_value()
-                ? window->source()->title
-                : QString{};
-            desktopPetPage_->showRuleMessage(ruleNumber, sourceTitle);
-        });
+    const auto showPetMessage = [this, window](int ruleNumber) {
+        const QString sourceTitle = window->source() ? window->source()->title : QString{};
+        desktopPetPage_->showRuleMessage(ruleNumber, sourceTitle, config_.quickSwitch.radialAccounts);
+    };
+    connect(window, &ReplicaWindow::colorLogicTriggered, desktopPetPage_, showPetMessage);
     connect(window, &ReplicaWindow::colorLogicNotificationRequested,
-            desktopPetPage_, [this, window](int ruleNumber) {
-                desktopPetPage_->showRuleMessage(ruleNumber,
-                    window->source() ? window->source()->title : QString{});
-            });
+            desktopPetPage_, showPetMessage);
     connect(
         window,
         &ReplicaWindow::sourceTitleChanged,
