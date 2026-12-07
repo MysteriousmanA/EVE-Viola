@@ -210,7 +210,7 @@ QuickSwitchPage::QuickSwitchPage(QWidget *parent) : QWidget(parent)
     radialAccountsTable_->setColumnCount(4);
     radialAccountsTable_->setHorizontalHeaderLabels({
         QStringLiteral("账号窗口"),
-        QStringLiteral("圆盘昵称"),
+        QStringLiteral("账号昵称"),
         QStringLiteral("位置"),
         QStringLiteral("预览"),
     });
@@ -457,6 +457,7 @@ void QuickSwitchPage::rebuildRadialAccountTable()
         auto *nicknameEdit = new QLineEdit(nickname, radialAccountsTable_);
         nicknameEdit->setObjectName(QStringLiteral("radialAccountNickname%1").arg(row));
         nicknameEdit->setPlaceholderText(title);
+        nicknameEdit->setAccessibleName(QStringLiteral("%1 的账号昵称").arg(title));
         nicknameEdit->setMaxLength(32);
         radialAccountsTable_->setCellWidget(row, 1, nicknameEdit);
         connect(nicknameEdit, &QLineEdit::editingFinished, this, [this, title, nicknameEdit] {
