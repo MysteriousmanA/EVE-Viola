@@ -94,6 +94,8 @@ void MainWindow::restoreWindowPlacement()
     }
 
     setScreen(target);
+    // Create the native frame before moving so Qt can apply the target monitor's margins.
+    create();
     const QRect available = target->availableGeometry();
     const QSize frameExtra = (previousFrame.size() - previousSize).expandedTo(QSize(0, 0));
     const QRect titleBar(previousFrame.topLeft(), QSize(previousFrame.width(), qMax(1, frameExtra.height())));
