@@ -1,5 +1,7 @@
 #include <QtTest>
+#include "features/color_rule/account_trigger_history.h"
 #include "features/color_rule/window_color_logic_engine.h"
+#include "features/color_rule/window_color_logic_visuals.h"
 #include "features/color_rule/color_rule_config.h"
 #include "config/serialization/color_rules_json.h"
 #include "config/serialization/replicas_json.h"
@@ -16,6 +18,86 @@ class WindowColorLogicEngineTest final : public QObject {
         return r;
     }
 private slots:
+    void visualStateKeepsFirstActiveBorderAndCombinesFlashes()
+    {
+        const auto shared = QStringLiteral("shared");
+        const auto steady = QStringLiteral("steady");
+        const auto secondary = QStringLiteral("secondary");
+        const auto fallback = QStringLiteral("fallback");
+        const auto switchOnly = QStringLiteral("switch-only");
+        const auto explicitRuleTarget = QStringLiteral("explicit-rule-target");
+
+        ColorRule inactive;
+        inactive.number = 1;
+        inactive.windowSwitches = {{shared, QColor(Qt::red), 0}};
+        ColorRule first;
+        first.number = 2;
+        first.windowSwitches = {{shared, QColor(Qt::green), 0}, {steady, QColor(Qt::yellow), 0}};
+        ColorRule second;
+        second.number = 3;
+        second.targetReplicaId = explicitRuleTarget;
+        second.windowSwitches = {{shared, QColor(Qt::blue), 0}, {secondary, QColor(Qt::cyan), 0}};
+        ColorRule withoutBorders;
+        withoutBorders.number = 4;
+        withoutBorders.targetReplicaId = fallback;
+        withoutBorders.windowSwitches = {{switchOnly, QColor{}, 2}};
+
+        const auto visuals = windowColorLogicVisuals({inactive, first, second, withoutBorders},
+            {1, 3, 4}, [](int number) { return number != 1; });
+
+        QCOMPARE(visuals.size(), 4);
+        QCOMPARE(visuals.value(shared).borderColor, QColor(Qt::green));
+        QVERIFY(visuals.value(shared).flashing);
+        QCOMPARE(visuals.value(steady).borderColor, QColor(Qt::yellow));
+        QVERIFY(!visuals.value(steady).flashing);
+        QCOMPARE(visuals.value(secondary).borderColor, QColor(Qt::cyan));
+        QVERIFY(visuals.value(secondary).flashing);
+        QVERIFY(!visuals.value(fallback).borderColor.isValid());
+        QVERIFY(visuals.value(fallback).flashing);
+        QVERIFY(!visuals.contains(switchOnly));
+        QVERIFY(!visuals.contains(explicitRuleTarget));
+    }
+
+    void accountTriggerLabelsStayOrderedAndExpireIndependently()
+    {
+        auto first = jointRule();
+        first.definitionNumber = 7;
+        first.note = QStringLiteral("  注意  ");
+        auto duplicate = first;
+        duplicate.number = 2;
+        duplicate.targetReplicaId = QStringLiteral("B");
+        auto fallback = jointRule();
+        fallback.number = 3;
+        const QList<ColorRule> rules{fallback, first, duplicate};
+        QHash<QString, quintptr> sources{{QStringLiteral("A"), 123}, {QStringLiteral("B"), 123}};
+        const auto sourceForReplica = [&](const QString& id) -> std::optional<quintptr> {
+            const auto source = sources.constFind(id);
+            return source == sources.cend() ? std::nullopt : std::optional{source.value()};
+        };
+        AccountTriggerHistory history;
+        history.record(first, 123, 0);
+        history.record(duplicate, 123, 20);
+        history.record(fallback, 123, 20);
+
+        QCOMPARE(history.nextExpiry().value_or(-1), 10000);
+        QVERIFY(history.updateLabels(rules, 9999, sourceForReplica));
+        QCOMPARE(history.labels().value(123),
+            (QStringList{QStringLiteral("逻辑 #3"), QStringLiteral("#7 注意")}));
+        // The duplicate still contributes the same label when the first event expires.
+        QVERIFY(!history.updateLabels(rules, 10000, sourceForReplica));
+        QCOMPARE(history.nextExpiry().value_or(-1), 10020);
+
+        sources[QStringLiteral("B")] = 456;
+        QVERIFY(history.updateLabels(rules, 10001, sourceForReplica));
+        QCOMPARE(history.labels().value(123), QStringList{QStringLiteral("逻辑 #3")});
+        QVERIFY(!history.labels().contains(456));
+        sources[QStringLiteral("B")] = 123;
+        QVERIFY(!history.updateLabels(rules, 10002, sourceForReplica));
+        QVERIFY(history.updateLabels(rules, 10020, sourceForReplica));
+        QVERIFY(history.labels().isEmpty());
+        QVERIFY(!history.nextExpiry());
+    }
+
     void indexesOnlyRelevantInputsAndRebuildsAfterEdits() {
         auto rule = jointRule();
         rule.windowConditions[1].replicaId = "A";
@@ -140,6 +222,27 @@ private slots:
         e.invalidate("A", 1);
         QVERIFY(!e.conditionMet(1, 1));
     }
+    void invalidOrEmptyWindowConditionRemainsUnmatched()
+    {
+        auto rule = jointRule();
+        rule.windowConditions[1].expression.clear();
+        WindowColorLogicEngine engine;
+        engine.configure({rule});
+        QVERIFY(!engine.watches("B"));
+        QVERIFY(engine.observe("A", {10, 2, 0}, 0, 100).isEmpty());
+        QVERIFY(!engine.conditionMet(1, 0));
+
+        rule.windowConditions[1].expression = QStringLiteral("invalid");
+        engine.configure({rule}, true);
+        QVERIFY(engine.watches("B"));
+        QVERIFY(engine.observe("B", {10, 0, 0}, 1, 100).isEmpty());
+        QVERIFY(!engine.conditionMet(1, 1));
+
+        rule.triggerConditionRelation = TriggerConditionRelation::Or;
+        engine.configure({rule}, true);
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 2, 100).size(), 1);
+    }
+
     void loopWaitsForCompletionAndNextSample() {
         auto r = jointRule(); r.postTriggerAction = PostTriggerAction::Loop;
         WindowColorLogicEngine e; e.configure({r});

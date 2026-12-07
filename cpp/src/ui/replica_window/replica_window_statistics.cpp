@@ -4,7 +4,7 @@
 
 void ReplicaWindow::initializeStatistics()
 {
-    statisticsCoordinator_.setResultHandler(replicaId_, this,
+    services_.statistics.subscribe(replicaId_, this,
         [this](const std::optional<PixelStatistics>& result) {
             if (!result) {
                 emit pixelStatisticsUnavailable();
@@ -31,14 +31,12 @@ void ReplicaWindow::setStatisticsInterval(int milliseconds)
         return;
     }
     const bool changed = statisticsIntervalMs_ != milliseconds;
-    statisticsIntervalMs_ = milliseconds;
     const bool enabled = milliseconds != kStatisticsIntervalDisabledMs;
+    const bool wasEnabled = statisticsIntervalMs_ != kStatisticsIntervalDisabledMs;
+    statisticsIntervalMs_ = milliseconds;
     if (!enabled) { colorLogicEngine_.resetNotificationObservation(); }
-    if (enabled != statisticsEnabled_) {
-        statisticsEnabled_ = enabled;
-        if (!enabled) {
-            emit pixelStatisticsUnavailable();
-        }
+    if (wasEnabled && !enabled) {
+        emit pixelStatisticsUnavailable();
     }
     syncStatisticsRegistration();
     if (changed) {
@@ -48,30 +46,15 @@ void ReplicaWindow::setStatisticsInterval(int milliseconds)
 
 void ReplicaWindow::syncStatisticsRegistration()
 {
-    // Keep the configured interval intact while no active logic needs this window.
-    if (!statisticsEnabled_ || !source_.has_value()
-        || (globalColorLogicManaged_ && logicRequiredColors_.isEmpty())) {
-        statisticsCoordinator_.remove(replicaId_);
-        return;
+    const auto request = planReplicaSampling(
+        source_ ? std::optional{source_->hwnd} : std::nullopt,
+        capturedRegion_, statisticsIntervalMs_, globalColorLogicManaged_, statisticsColors_,
+        logicRequiredColors_, appliedColorRules_, {colorLogicSlotRule(1), colorLogicSlotRule(2)});
+    if (request) {
+        services_.statistics.update(replicaId_, *request);
+    } else {
+        services_.statistics.remove(replicaId_);
     }
-    auto targets = statisticsColors_;
-    for (const auto& target : logicRequiredColors_) {
-        if (!targets.contains(target)) { targets.append(target); }
-    }
-    for (const auto& rule : appliedColorRules_) {
-        if (rule.number != colorLogicSlotRule(1) && rule.number != colorLogicSlotRule(2)) { continue; }
-        for (const auto& condition : {rule.triggerCondition1, rule.triggerCondition2}) {
-            if (!condition.isEmpty() && pixelColorValue(condition.pixel).isValid()) {
-                const PixelColorTarget target{condition.pixel, condition.tolerance};
-                if (!targets.contains(target)) { targets.append(target); }
-            }
-        }
-    }
-    statisticsCoordinator_.upsert(
-        replicaId_,
-        source_->hwnd,
-        capturedRegion_,
-        statisticsIntervalMs_, targets);
 }
 
 void ReplicaWindow::setStatisticsColors(const QList<PixelColorTarget>& colors)

@@ -67,7 +67,10 @@ QList<ReplicaConfig> ReplicaController::snapshot() const
 }
 void ReplicaController::appendDormant(const ReplicaConfig& config) { workspace_.appendDormant(config); }
 const QList<ReplicaConfig>& ReplicaController::dormantConfigs() const noexcept { return workspace_.dormantConfigs(); }
-bool ReplicaController::removeDormantAt(int index) noexcept { return workspace_.removeDormantAt(index); }
+QList<ReplicaConfig> ReplicaController::takeDormantMatching(const DormantReplicaMatcher& matches)
+{
+    return workspace_.takeDormantMatching(matches);
+}
 void ReplicaController::clearDormant() noexcept { workspace_.clearDormant(); }
 bool ReplicaController::reorder(ReplicaId sourceId, ReplicaId targetId, bool insertAfter) noexcept
 {

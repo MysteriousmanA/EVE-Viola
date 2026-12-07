@@ -130,23 +130,12 @@ void ReplicaWindow::setLogicRequiredColors(const QList<PixelColorTarget>& colors
     syncStatisticsRegistration();
     emit pixelStatisticsUnavailable();
 }
-void ReplicaWindow::executeSharedColorLogic(int ruleNumber, quint64 token, bool popup,
-    std::function<void()> completed)
+void ReplicaWindow::announceSharedColorLogic(int ruleNumber)
 {
     ColorLogicEffect effect;
     effect.kind = ColorLogicEffectKind::Triggered;
     handleColorLogicTrigger(effect, ruleNumber);
-    if (!popup) { return; }
-    if (isVisible() || desktopPetMode_ != DesktopPetMode::Resident || presentationSuppressed_) {
-        completed(); return;
-    }
-    sharedPopupCallbacks_.insert(token, std::move(completed));
-    setVisible(true);
-    raise();
-    activateWindow();
-    emit visibilityChanged(true);
 }
-void ReplicaWindow::cancelSharedColorLogic(quint64 token) { sharedPopupCallbacks_.remove(token); }
 void ReplicaWindow::setSharedFlashActive(bool active)
 {
     if (flashActive_ == active) { return; }

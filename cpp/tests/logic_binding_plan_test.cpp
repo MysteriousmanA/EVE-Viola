@@ -5,7 +5,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include "config/json_config_store.h"
+#include "features/color_rule/color_logic_window_index.h"
 #include "features/color_rule/logic_binding_plan.h"
+#include "features/color_rule/runtime_color_rule_compiler.h"
 #include "features/region_preset/region_preset_config.h"
 
 class LogicBindingPlanTest final : public QObject {
@@ -22,6 +24,50 @@ class LogicBindingPlanTest final : public QObject {
         return {a, b};
     }
 private slots:
+    void boundPresetNamesTakePrecedenceOverTheRowPreset()
+    {
+        const QString boundName = QStringLiteral("护盾");
+        const QString rowName = QStringLiteral("本地");
+        AppConfig config;
+        config.colorTolerances = {{QStringLiteral("红色"), 12}};
+        config.regionPresets = {{boundName, QRect(0, 0, 20, 10)}, {rowName, QRect(20, 0, 20, 10)}};
+        config.regionPresets[0].colorTolerances = {{QStringLiteral("红色"), 3}};
+        config.regionPresets[1].colorTolerances = {{QStringLiteral("红色"), 7}};
+        LogicBindingConfig first;
+        first.enabled = false;
+        first.windowIds = {{logicRegionPresetId(boundName), QStringLiteral("bound")},
+            {logicRegionPresetId(QStringLiteral("已删除")), QStringLiteral("missing-preset")}};
+        LogicBindingConfig second;
+        second.windowIds.insert(logicRegionPresetId(rowName), QStringLiteral("bound"));
+
+        const auto names = boundPresetNamesByWindow({first, second}, logicRegionPresetNames(config.regionPresets));
+        const auto colors = [&](const QString& windowId) {
+            return regionColorTolerances(config, names.value(windowId, rowName));
+        };
+        QCOMPARE(colors(QStringLiteral("bound")), config.regionPresets[0].colorTolerances);
+        QCOMPARE(colors(QStringLiteral("unbound")), config.regionPresets[1].colorTolerances);
+        QCOMPARE(colors(QStringLiteral("missing-preset")), config.colorTolerances);
+    }
+
+    void ruleReferencesAreListedOncePerWindowInConfigurationOrder()
+    {
+        auto first = rule();
+        first.note = QStringLiteral("条件和执行");
+        first.windowSwitches = {{QStringLiteral("A"), {}, 0}, {QStringLiteral("C"), {}, 0}};
+        auto second = rule();
+        second.number = 2;
+        second.note = QStringLiteral("仅执行");
+        second.windowConditions.clear();
+
+        const auto references = colorLogicReferencesByWindow({first, second});
+        const QList<ColorLogicRuleReference> firstOnly{{first.number, first.note}};
+        QCOMPARE(references.value(QStringLiteral("A")),
+            (QList<ColorLogicRuleReference>{{first.number, first.note}, {second.number, second.note}}));
+        QCOMPARE(references.value(QStringLiteral("B")), firstOnly);
+        QCOMPARE(references.value(QStringLiteral("C")), firstOnly);
+        QVERIFY(!references.contains(QStringLiteral("D")));
+    }
+
     void toleranceSettingsAreSharedByRegionAndPersist()
     {
         AppConfig config;
@@ -111,6 +157,59 @@ private slots:
         QVERIFY(plan.error.isEmpty()); QCOMPARE(plan.rules.size(), 2);
         QCOMPARE(plan.rules[0].jumpToRule, 11); QCOMPARE(plan.rules[1].jumpToRule, 10);
         QVERIFY(plan.rules[0].enabled); QVERIFY(!plan.rules[1].enabled);
+    }
+    void readyChainsShareRulesAndKeepTheirNumbersAcrossReordering()
+    {
+        auto warning = rule();
+        warning.postTriggerAction = PostTriggerAction::Jump;
+        warning.jumpToRule = 9;
+        warning.windowSwitches = {{QStringLiteral("A"), QColor(Qt::red), 9}};
+        auto reverse = warning;
+        reverse.number = 9;
+        reverse.jumpToRule = warning.number;
+        reverse.windowSwitches.first().middleClickRule = warning.number;
+        auto entry = reverse;
+        entry.number = 11;
+        const QList<ColorRule> definitions{warning, reverse, entry};
+        const auto regions = templates();
+
+        LogicBindingConfig binding;
+        binding.id = QStringLiteral("warning");
+        binding.ruleNumber = warning.number;
+        binding.sourceTitle = QStringLiteral("EVE - A");
+        binding.windowIds = {{QStringLiteral("A"), QStringLiteral("shared-A")},
+            {QStringLiteral("B"), QStringLiteral("shared-B")}};
+        const auto first = planLogicBinding(binding, definitions, regions, 1);
+        binding.id = QStringLiteral("other-entry");
+        binding.ruleNumber = entry.number;
+        const auto shared = planLogicBinding(binding, definitions, regions, 1);
+        binding.id = QStringLiteral("independent");
+        binding.ruleNumber = warning.number;
+        binding.sourceTitle = QStringLiteral("EVE - B");
+        binding.windowIds.clear();
+        const auto independent = planLogicBinding(binding, definitions, regions, 1);
+        QVERIFY(first.error.isEmpty() && shared.error.isEmpty() && independent.error.isEmpty());
+
+        RuntimeColorRuleCompiler compiler;
+        const auto compiled = compiler.compile({first.rules, shared.rules, independent.rules});
+        QCOMPARE(compiled.rules.size(), 5);
+        const auto& rules = compiled.rules;
+        QCOMPARE(rules[0].jumpToRule, rules[1].number);
+        QCOMPARE(rules[1].jumpToRule, rules[0].number);
+        QCOMPARE(rules[2].definitionNumber, entry.number);
+        QCOMPARE(rules[2].jumpToRule, rules[0].number);
+        QCOMPARE(rules[2].windowSwitches.first().middleClickRule, rules[0].number);
+        QVERIFY(rules[0].number != rules[3].number);
+        QCOMPARE(rules[3].jumpToRule, rules[4].number);
+        QCOMPARE(rules[4].jumpToRule, rules[3].number);
+        QCOMPARE(compiled.middleClickSwitches.value(QStringLiteral("shared-A")),
+            qMakePair(rules[0].number, rules[1].number));
+        QCOMPARE(compiled.middleClickSwitches.value(rules[3].targetReplicaId),
+            qMakePair(rules[3].number, rules[4].number));
+
+        const auto reordered = compiler.compile({independent.rules, first.rules, shared.rules});
+        QCOMPARE(reordered.rules, (QList<ColorRule>{rules[3], rules[4], rules[0], rules[1], rules[2]}));
+        QCOMPARE(reordered.middleClickSwitches, compiled.middleClickSwitches);
     }
     void switchTargetsStayWithTheirBindingSource() {
         auto warning = rule();

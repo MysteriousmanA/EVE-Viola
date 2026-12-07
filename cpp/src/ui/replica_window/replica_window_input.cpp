@@ -32,12 +32,10 @@ void ReplicaWindow::initializeInput()
 
 void ReplicaWindow::mousePressEvent(QMouseEvent* event)
 {
-    if (frameCapturePending_) { event->accept(); return; }
-    if (capturingRegion_) {
+    if (regionCapture_.waitingForFrame()) { event->accept(); return; }
+    if (isCapturingRegion()) {
         if (event->button() == Qt::LeftButton) {
-            captureOrigin_ = event->position().toPoint();
-            captureCurrent_ = captureOrigin_;
-            selectedRegion_.reset();
+            regionCapture_.beginDrag(event->position().toPoint());
             update();
             event->accept();
         }
@@ -63,10 +61,9 @@ void ReplicaWindow::mousePressEvent(QMouseEvent* event)
 
 void ReplicaWindow::mouseMoveEvent(QMouseEvent* event)
 {
-    if (frameCapturePending_) { event->accept(); return; }
-    if (capturingRegion_) {
-        if (event->buttons().testFlag(Qt::LeftButton)) {
-            captureCurrent_ = event->position().toPoint();
+    if (regionCapture_.waitingForFrame()) { event->accept(); return; }
+    if (isCapturingRegion()) {
+        if (event->buttons().testFlag(Qt::LeftButton) && regionCapture_.moveDrag(event->position().toPoint())) {
             update();
             event->accept();
         }
@@ -83,11 +80,9 @@ void ReplicaWindow::mouseMoveEvent(QMouseEvent* event)
 
 void ReplicaWindow::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (frameCapturePending_) { event->accept(); return; }
-    if (capturingRegion_) {
-        if (event->button() == Qt::LeftButton) {
-            captureCurrent_ = event->position().toPoint();
-            selectedRegion_ = QRect(captureOrigin_, captureCurrent_).normalized();
+    if (regionCapture_.waitingForFrame()) { event->accept(); return; }
+    if (isCapturingRegion()) {
+        if (event->button() == Qt::LeftButton && regionCapture_.endDrag(event->position().toPoint())) {
             update();
         }
         event->accept();
@@ -130,7 +125,7 @@ bool ReplicaWindow::nativeEvent(
     const UINT mouseMessage = nativeMessage != nullptr
         ? HIWORD(nativeMessage->lParam)
         : 0;
-    if (!capturingRegion_
+    if (!isCapturingRegion()
         && nativeMessage != nullptr
         && nativeMessage->message == WM_MOUSEACTIVATE
         && (mouseMessage == WM_LBUTTONDOWN || mouseMessage == WM_MBUTTONDOWN)) {
@@ -148,7 +143,7 @@ bool ReplicaWindow::nativeEvent(
 
 void ReplicaWindow::wheelEvent(QWheelEvent* event)
 {
-    if (capturingRegion_ || frameCapturePending_ || wheelZoomLocked_) {
+    if (isCapturingRegion() || regionCapture_.waitingForFrame() || wheelZoomLocked_) {
         event->accept();
         return;
     }
@@ -169,14 +164,14 @@ void ReplicaWindow::wheelEvent(QWheelEvent* event)
 
 void ReplicaWindow::keyPressEvent(QKeyEvent* event)
 {
-    if (frameCapturePending_ && event->key() == Qt::Key_Escape) {
+    if (regionCapture_.waitingForFrame() && event->key() == Qt::Key_Escape) {
         cancelRegionCapture();
         event->accept();
         return;
     }
-    if (capturingRegion_) {
+    if (isCapturingRegion()) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            finishRegionCapture(selectedRegion_.has_value());
+            finishRegionCapture(true);
             event->accept();
             return;
         }

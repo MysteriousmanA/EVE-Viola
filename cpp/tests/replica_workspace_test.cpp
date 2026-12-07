@@ -1,11 +1,61 @@
 #include <QtTest>
 
+#include "features/replica/replica_sync_plan.h"
 #include "features/replica/replica_workspace.h"
 
 class ReplicaWorkspaceTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void syncTargetsKeepTheFirstEntryPerHandle()
+    {
+        const WindowInfo source{10, QStringLiteral("EVE - Alpha")};
+        const WindowInfo first{20, source.title};
+        const WindowInfo duplicate{20, QStringLiteral("Duplicate")};
+        const WindowInfo second{30, source.title};
+        const QList<WindowInfo> expected{first, second};
+
+        QCOMPARE(replicaSyncTargets(source.hwnd, {source, first, duplicate, second}), expected);
+    }
+
+    void syncPlanCopiesLiveRegionsAndClosesOnlyTargetReplicas()
+    {
+        ReplicaConfig first;
+        first.id = QStringLiteral("first");
+        first.statisticsIntervalMs = 3000;
+        first.visible = false;
+        first.capturedRegion = QRect(1, 2, 3, 4);
+        ReplicaConfig second = first;
+        second.id = QStringLiteral("second");
+        second.collapsed = true;
+        const QRect liveRegion(10, 20, 30, 40);
+        const WindowInfo target{20, QStringLiteral("EVE - Target")};
+        const QList<ReplicaSyncEntry> entries{
+            {2, 20, {}, std::nullopt}, {7, 10, first, liveRegion},
+            {9, 30, {}, std::nullopt}, {4, 10, second, std::nullopt},
+            {6, 20, {}, std::nullopt},
+        };
+
+        const auto plan = planReplicaSync(entries, 10, target);
+        const QList<ReplicaId> expectedClosures{2, 6};
+        QCOMPARE(plan.replicasToClose, expectedClosures);
+        auto expectedFirst = first;
+        expectedFirst.sourceTitle = target.title;
+        expectedFirst.capturedRegion = liveRegion;
+        auto expectedSecond = second;
+        expectedSecond.sourceTitle = target.title;
+        expectedSecond.capturedRegion = {};
+        const QList<ReplicaConfig> expectedCopies{expectedFirst, expectedSecond};
+        QCOMPARE(plan.replicasToCreate, expectedCopies);
+
+        const auto emptySource = planReplicaSync(entries, 99, target);
+        QVERIFY(emptySource.replicasToClose.isEmpty());
+        QVERIFY(emptySource.replicasToCreate.isEmpty());
+        const auto sameSource = planReplicaSync(entries, target.hwnd, target);
+        QVERIFY(sameSource.replicasToClose.isEmpty());
+        QVERIFY(sameSource.replicasToCreate.isEmpty());
+    }
+
     void preservesInsertionOrderAndDesiredConfig()
     {
         ReplicaWorkspace workspace;

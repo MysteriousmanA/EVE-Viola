@@ -1,10 +1,10 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include <QColor>
-#include <QDeadlineTimer>
 #include <QImage>
 #include <QPoint>
 #include <QPointer>
@@ -12,13 +12,14 @@
 #include <QWidget>
 
 #include "config/app_config.h"
-#include "ui/audio_feedback_manager.h"
+#include "runtime/color_logic_feedback.h"
 #include "features/color_rule/color_logic_engine.h"
 #include "features/desktop_pet/desktop_pet_mode.h"
-#include "platform/native_gateway.h"
 #include "features/replica/pixel_statistics.h"
 #include "features/replica/replica_manager.h"
-#include "features/replica/statistics_coordinator.h"
+#include "features/replica/replica_region_capture.h"
+#include "features/replica/replica_thumbnail_recovery.h"
+#include "ui/replica_window_services.h"
 
 class QLabel;
 class QMenu;
@@ -34,6 +35,7 @@ class QTimer;
 class QWheelEvent;
 
 class ActivationCoordinator;
+class ReplicaColorLogicTarget;
 
 class ReplicaWindow final : public QWidget {
     Q_OBJECT
@@ -53,9 +55,8 @@ public:
 
     explicit ReplicaWindow(
         ReplicaId replicaId,
-        NativeGateway& gateway,
+        ReplicaWindowServices services,
         ActivationCoordinator& activation,
-        StatisticsCoordinator& statisticsCoordinator,
         AudioFeedbackManager& audioFeedbackManager,
         ClosedCallback onClosed = {},
         QWidget* parent = nullptr);
@@ -95,10 +96,13 @@ public:
     [[nodiscard]] bool raiseOnClickEnabled() const noexcept;
     [[nodiscard]] bool automaticActivationEnabled() const noexcept;
     [[nodiscard]] int automaticActivationCooldownMs() const noexcept;
+    [[nodiscard]] ReplicaColorLogicTarget* colorLogicTarget() const noexcept { return colorLogicTarget_.get(); }
     void setGlobalColorLogicManaged(bool managed);
     void setLogicRequiredColors(const QList<PixelColorTarget>& colors);
-    void executeSharedColorLogic(int ruleNumber, quint64 token, bool popup, std::function<void()> completed);
-    void cancelSharedColorLogic(quint64 token);
+    void announceSharedColorLogic(int ruleNumber);
+    [[nodiscard]] bool showSharedColorLogicPopup(quint64 token, std::function<void()> completed);
+    void cancelSharedColorLogicPopup(quint64 token);
+    void clearSharedColorLogicPopups() { sharedPopupCallbacks_.clear(); }
     void setSharedFlashActive(bool active);
     void setSharedLogicBorderColor(const QColor& color);
 
@@ -171,19 +175,16 @@ private:
     static constexpr int kLeftPressLongMs = 150;
     static constexpr int kMiddlePressLongMs = 1000;
     static constexpr int kFlashIntervalMs = 350;
-    static constexpr int kSourceCheckIntervalMs = 2000;
-    static constexpr int kThumbnailSafetyRenewalMs = 60000;
 
     void initializeStatistics();
     void initializeRegionCapture();
     void initializeInput();
     void initializeFlash();
     void initializeSourceMonitoring();
-    void initializeAudioFeedback();
 
     void updateThumbnail();
     void renewThumbnail();
-    bool sourceWindowPresent(std::uintptr_t hwnd) const;
+    [[nodiscard]] ReplicaThumbnailRecovery::SourcePresence sourcePresence(std::uintptr_t hwnd) const;
     void closeUnavailableSource(const QString& title);
     void selectSourceImpl(const WindowInfo& source, bool preserveRegion);
     void setFlashActive(bool active);
@@ -205,14 +206,16 @@ private:
     void handleSourceClick();
     void handleColorLogicTrigger(const ColorLogicEffect& effect, int externalRuleNumber = 0);
     void applyColorLogicEffects(const QList<ColorLogicEffect>& effects);
+    [[nodiscard]] bool canRevealColorLogicPopup() const;
+    void revealColorLogicPopup();
+    void acknowledgeColorLogicPopups();
     void applyColorLogicBorder();
     void toggleActiveColorLogicSlot();
 
     ReplicaId replicaId_{};
-    NativeGateway& gateway_;
+    ReplicaWindowServices services_;
     ActivationCoordinator& activation_;
-    StatisticsCoordinator& statisticsCoordinator_;
-    AudioFeedbackManager& audioFeedbackManager_;
+    ColorLogicFeedback feedback_;
     ClosedCallback onClosed_;
     std::optional<ThumbnailHandle> thumbnail_;
     std::optional<WindowInfo> source_;
@@ -227,20 +230,11 @@ private:
     bool middleLongPressHandled_{false};
     bool closedNotified_{false};
     bool sourceClosing_{false};
-    bool thumbnailRecoveryPending_{false};
-    QDeadlineTimer thumbnailRetryDeadline_{0};
-    QDeadlineTimer thumbnailSafetyDeadline_{kThumbnailSafetyRenewalMs};
+    ReplicaThumbnailRecovery thumbnailRecovery_;
 
-    bool capturingRegion_{false};
-    bool frameCapturePending_{false};
-    quint64 frameCaptureRequest_{};
-    QImage frozenFrame_;
-    QPoint captureOrigin_;
-    QPoint captureCurrent_;
-    std::optional<QRect> selectedRegion_;
+    ReplicaRegionCapture regionCapture_;
     std::optional<QRect> capturedRegion_;
     QList<RegionPreset> regionPresets_;
-    bool statisticsEnabled_{true};
     int statisticsIntervalMs_{kDefaultStatisticsIntervalMs};
     qint64 lastRedCount_{};
     qint64 lastWhiteCount_{};
@@ -255,11 +249,8 @@ private:
     QColor colorLogicSlotColor_[2]{QColor(46, 204, 64), QColor(41, 121, 255)};
     QColor borderColor_{QColor(255, 255, 255)};
     QColor sharedLogicBorderColor_;
-    quint64 nextAudioRequestToken_{};
-    quint64 activeAudioRequestToken_{};
-    quint64 activeAudioFeedbackId_{};
     bool popupRevealed_{false};
-    quint64 popupRevealedFeedbackId_{};
+    std::function<void()> localPopupCompleted_;
     QTimer* flashTimer_{};
     QTimer* sourceCheckTimer_{};
     bool flashActive_{false};
@@ -270,7 +261,7 @@ private:
     bool automaticActivationEnabled_{true};
     DesktopPetMode desktopPetMode_{DesktopPetMode::Resident};
     bool presentationSuppressed_{false};
-    bool audioFeedbackEnabled_{true};
     int automaticActivationCooldownMs_{kDefaultAutomaticActivationCooldownMs};
     QColor flashColor_{QColor(255, 255, 255)};
+    std::unique_ptr<ReplicaColorLogicTarget> colorLogicTarget_;
 };

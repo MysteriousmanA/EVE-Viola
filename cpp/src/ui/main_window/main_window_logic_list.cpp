@@ -1,15 +1,12 @@
 #include "ui/main_window.h"
 #include "config/logic_binding_keys.h"
-#include "features/color_rule/logic_replica_plan.h"
 #include "ui/logic_binding_runtime.h"
 #include "ui/pages/logic_list/logic_list_page.h"
-#include "ui/replica_row.h"
+#include "ui/replica_restore_coordinator.h"
 #include "ui/replica_window.h"
 #include "platform/window_catalog.h"
-#include <QComboBox>
 #include <QHash>
 #include <QScopedValueRollback>
-#include <QSet>
 #include <utility>
 
 QWidget* MainWindow::buildLogicListPage()
@@ -62,103 +59,13 @@ QWidget* MainWindow::buildLogicListPage()
     return logicListPage_;
 }
 
-QList<ReplicaConfig> MainWindow::synchronizeLogicBindingReplicas(
-    const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing)
-{
-    const auto configurations = replicas;
-    QList<WindowInfo> sources;
-    try {
-        if (windowCatalog_) { sources = windowCatalog_->windows(); }
-    } catch (const NativeException&) {
-    }
-
-    QMultiHash<QString, WindowInfo> activeSources;
-    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
-        if (it.value()) {
-            if (const auto source = it.value()->source()) {
-                activeSources.insert(replicaController_.desiredConfig(it.key()).id, *source);
-            }
-        }
-    }
-    auto plan = planLogicReplicas(configurations, config_.logicBindings, config_.colorRules,
-        colorLogicTemplates(), sources, activeSources, QPoint(x() + width() + 18, y() + 40),
-        createMissing);
-    config_.logicBindings = std::move(plan.bindings);
-    if (!materialize) { return std::move(plan.configurations); }
-
-    // Source and region changes emit synchronous signals while this batch is
-    // still being applied. Refresh bindings only after the batch is complete.
-    const QScopedValueRollback restoring(restoringReplicas_, true);
-
-    QHash<QString, ReplicaId> activeIds;
-    for (const auto id : replicaController_.ids()) {
-        if (auto* window = windows_.value(id); window && window->isClosing()) { continue; }
-        const auto configId = replicaController_.desiredConfig(id).id;
-        activeIds.insert(configId, id);
-        if (auto* row = rows_.value(id, nullptr)) {
-            const bool managed = plan.required.contains(configId);
-            row->sourceCombo()->setEnabled(!managed);
-            row->sourceCombo()->setToolTip(managed ? QStringLiteral("源窗口由逻辑列表统一管理")
-                : QStringLiteral("选择该小窗绑定的 EVE 窗口"));
-        }
-    }
-    const auto oldDormant = replicaController_.dormantConfigs();
-    const auto restore = planLogicReplicaRestore(plan,
-        QSet<QString>(activeIds.keyBegin(), activeIds.keyEnd()), oldDormant,
-        config_.restoreWindowsWithGame, createMissing);
-
-    for (auto it = plan.required.cbegin(); it != plan.required.cend(); ++it) {
-        const auto id = it.key();
-        const auto& config = it.value();
-        const auto active = activeIds.constFind(id);
-        if (active == activeIds.cend()) { continue; }
-        const auto replicaId = active.value();
-        replicaController_.setDesiredConfig(replicaId, config);
-        auto* window = windows_.value(replicaId, nullptr);
-        if (!window) { continue; }
-        window->setStatisticsColors(config.statisticsColors);
-        if (auto* row = rows_.value(replicaId, nullptr)) {
-            if (row->statisticsColors() != config.statisticsColors) { row->setStatisticsColors(config.statisticsColors); }
-            row->sourceCombo()->setEnabled(false);
-            row->sourceCombo()->setToolTip(QStringLiteral("源窗口由逻辑列表统一管理"));
-        }
-        const auto selected = plan.selectedSources.constFind(id);
-        if (selected != plan.selectedSources.cend()) {
-            const auto current = window->source();
-            if (!current || current->hwnd != selected->hwnd) {
-                window->selectSource(selected.value());
-                if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {
-                    window->setCapturedRegion(config.capturedRegion);
-                }
-            }
-        } else {
-            const auto current = window->source();
-            if (current && (config.sourceTitle.isEmpty() || current->title != config.sourceTitle)) {
-                window->selectSource(WindowInfo{});
-            }
-            if (!window->source()) {
-                if (auto* row = rows_.value(replicaId, nullptr)) { row->setSourceTitle(config.sourceTitle); }
-            }
-        }
-    }
-
-    if (restore.dormant != oldDormant) {
-        replicaController_.clearDormant();
-        for (const auto& config : restore.dormant) { replicaController_.appendDormant(config); }
-    }
-    for (const auto& config : restore.toRestore) { restoreReplica(config, sources); }
-    refreshReplicaFilters();
-    refreshReplicaGroups();
-    return std::move(plan.configurations);
-}
-
 void MainWindow::refreshLogicBindings(bool force, bool createMissing)
 {
-    if (restoringReplicas_ || refreshingLogicBindings_ || closing_ || !logicListPage_ || !windowCatalog_) { return; }
+    if (replicaRestore_->inProgress() || refreshingLogicBindings_ || closing_ || !logicListPage_ || !windowCatalog_) { return; }
     const QScopedValueRollback guard(refreshingLogicBindings_, true);
     QList<WindowInfo> sources;
     try { sources = windowCatalog_->windows(force); } catch (const NativeException&) {}
-    auto synchronized = synchronizeLogicBindingReplicas(replicaController_.snapshot(), true, createMissing);
+    auto synchronized = replicaRestore_->synchronizeBindings(replicaController_.snapshot(), true, createMissing);
     if (createMissing) { config_.replicas = std::move(synchronized); }
     QHash<QString, ReplicaWindow*> replicas;
     for (const auto id : replicaController_.ids()) {

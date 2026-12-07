@@ -9,6 +9,7 @@
 #include <QtTypes>
 
 #include "config/config_types.h"
+#include "features/color_rule/compiled_color_condition.h"
 
 enum class ColorLogicEffectKind {
     Triggered,
@@ -46,6 +47,10 @@ public:
     [[nodiscard]] bool activateDeferredFeedback(quint64 feedbackId);
     [[nodiscard]] bool hasActiveFeedback() const { return activeFeedback_.has_value(); }
     [[nodiscard]] QList<ColorLogicEffect> feedbackCompleted(quint64 feedbackId);
+    [[nodiscard]] bool hasPendingFeedback(quint64 feedbackId) const noexcept
+    {
+        return activeFeedback_ && activeFeedback_->id == feedbackId;
+    }
     [[nodiscard]] QList<ColorLogicEffect> feedbackFailed(quint64 feedbackId);
 
     [[nodiscard]] bool enabled() const noexcept;
@@ -54,6 +59,8 @@ public:
     [[nodiscard]] int triggerCount(int slotIndex) const noexcept;
 
 private:
+    using SlotConditions = std::array<std::optional<CompiledColorCondition>, 2>;
+
     struct SlotState {
         int ruleNumber{};
         bool busy{};
@@ -62,6 +69,7 @@ private:
         bool replayBlocked{};
         quint64 latestFeedbackId{};
         int triggerCount{};
+        std::optional<SlotConditions> conditions;
     };
 
     struct ActiveFeedback {
@@ -71,9 +79,8 @@ private:
     };
 
     [[nodiscard]] const ColorRule* findRule(int number) const;
-    [[nodiscard]] bool conditionMet(
-        const ColorRule& rule,
-        const PixelStatistics& statistics) const;
+    [[nodiscard]] static bool conditionMet(
+        const ColorRule& rule, SlotState& state, const PixelStatistics& statistics);
     [[nodiscard]] QList<ColorLogicEffect> cancelSlotFeedback(int slotIndex);
     [[nodiscard]] QList<ColorLogicEffect> completeSlot(int slotIndex);
     void failSlot(int slotIndex);

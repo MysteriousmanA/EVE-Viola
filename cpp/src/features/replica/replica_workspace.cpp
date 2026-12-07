@@ -71,13 +71,27 @@ const QList<ReplicaConfig>& ReplicaWorkspace::dormantConfigs() const noexcept
     return dormantConfigs_;
 }
 
-bool ReplicaWorkspace::removeDormantAt(int index) noexcept
+QList<ReplicaConfig> ReplicaWorkspace::takeDormantMatching(const DormantReplicaMatcher& matches)
 {
-    if (index < 0 || index >= dormantConfigs_.size()) {
-        return false;
+    if (!matches) {
+        return {};
     }
-    dormantConfigs_.removeAt(index);
-    return true;
+
+    QList<ReplicaConfig> selected;
+    QList<qsizetype> selectedIndexes;
+    // Keep the existing restore order and commit the batch once selection is complete.
+    for (auto index = dormantConfigs_.size(); index > 0;) {
+        --index;
+        const auto& config = dormantConfigs_.at(index);
+        if (matches(config)) {
+            selected.append(config);
+            selectedIndexes.append(index);
+        }
+    }
+    for (const auto index : selectedIndexes) {
+        dormantConfigs_.removeAt(index);
+    }
+    return selected;
 }
 
 void ReplicaWorkspace::clearDormant() noexcept

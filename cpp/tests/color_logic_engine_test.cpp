@@ -127,6 +127,28 @@ private slots:
         }
     }
 
+    void reevaluatesConditionsAfterEditingOrReassigningASlot()
+    {
+        auto first = redRule();
+        auto second = redRule(2);
+        second.triggerCondition1 = {QStringLiteral("白色"), QStringLiteral(">=3")};
+        ColorLogicEngine engine({first, second});
+        engine.setSlotRule(1, 1);
+        engine.setEnabled(true);
+        QCOMPARE(engine.observeNotification({0, 2, 0}), std::optional<int>(1));
+
+        first.triggerCondition1.expression = QStringLiteral(">=3");
+        engine.setRules({first, second});
+        QVERIFY(!engine.observeNotification({0, 2, 0}));
+        QCOMPARE(engine.observeNotification({0, 3, 0}), std::optional<int>(1));
+        QCOMPARE(triggerCount(engine.observe(3, 0)), 1);
+
+        engine.setSlotRule(1, 2);
+        QVERIFY(!engine.observeNotification({0, 3, 0}));
+        QCOMPARE(engine.observeNotification({0, 0, 3}), std::optional<int>(2));
+        QCOMPARE(triggerCount(engine.observe(0, 3)), 1);
+    }
+
     void notificationObservationDoesNotExecuteOrAdvanceRules()
     {
         ColorLogicEngine engine({audioRule(PostTriggerAction::Jump)});

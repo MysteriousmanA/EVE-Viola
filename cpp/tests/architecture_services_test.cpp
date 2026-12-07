@@ -1,4 +1,5 @@
 #include <stdexcept>
+#include <utility>
 #include <QtTest>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -10,11 +11,46 @@
 #include "app/activation_coordinator.h"
 #include "features/region_preset/preset_service.h"
 #include "features/replica/replica_controller.h"
+#include "features/replica/replica_restore_plan.h"
 #include "runtime/runtime_policy.h"
+#include "runtime/audio_feedback_manager.h"
+#include "runtime/window_color_logic_runtime.h"
 #include "platform/window_catalog.h"
 #include "platform/native_gateway.h"
 
 namespace {
+class SilentAudioChannel final : public AudioChannelBackend {
+public:
+    using AudioChannelBackend::AudioChannelBackend;
+    bool playFile(quint64, const QString&) override { return false; }
+    void stopPlayback() override {}
+};
+
+class LogicTarget final : public ReplicaColorLogicTarget {
+public:
+    bool isClosing() const override { return false; }
+    std::optional<quintptr> sourceHandle() const override { return 123; }
+    int statisticsIntervalMs() const override { return 1500; }
+    void enableSharedLogic() override { shared = true; }
+    void setRequiredColors(const QList<PixelColorTarget>& targets) override { colors = targets; }
+    void applyVisualState(const WindowColorLogicVisualState& state) override { flash = state.flashing; }
+    void announceTrigger(int ruleNumber) override { triggers.append(ruleNumber); }
+    void notifyTrigger(int) override {}
+    bool showPopup(quint64 token, std::function<void()> completed) override
+    {
+        popups.insert(token, std::move(completed));
+        return true;
+    }
+    void cancelPopup(quint64 token) override { popups.remove(token); }
+    void clearPopups() override { popups.clear(); }
+
+    bool shared{};
+    bool flash{};
+    QList<PixelColorTarget> colors;
+    QList<int> triggers;
+    QHash<quint64, std::function<void()>> popups;
+};
+
 class Replica final : public CloseableReplica {
 public:
     explicit Replica(int& closed) : closed_(closed) {}
@@ -33,6 +69,42 @@ ReplicaId create(ReplicaController& controller, int& closed)
 class ArchitectureServicesTest final : public QObject {
     Q_OBJECT
 private slots:
+    void sharedColorLogicAcceptsAReplacementTargetWithoutWidgets()
+    {
+        AudioFeedbackManager audio([](QObject* parent) { return new SilentAudioChannel(parent); });
+        WindowColorLogicRuntime runtime(audio);
+        LogicTarget original;
+        LogicTarget replacement;
+        ColorRule rule;
+        rule.number = 7;
+        rule.targetReplicaId = QStringLiteral("sample");
+        rule.triggerFeedback = TriggerFeedback::Popup;
+        rule.postTriggerAction = PostTriggerAction::ReverseWait;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, rule.targetReplicaId}};
+        runtime.configure({rule});
+        runtime.attach(rule.targetReplicaId, &original);
+
+        QVERIFY(original.shared);
+        QCOMPARE(original.colors, (QList<PixelColorTarget>{{QStringLiteral("红色"), -1}}));
+        const PixelStatistics sample{2, 2, 0};
+        emit original.statisticsAvailable(sample);
+        QCOMPARE(original.triggers, QList<int>{rule.number});
+        QCOMPARE(original.popups.size(), 1);
+        QVERIFY(original.flash);
+
+        runtime.attach(rule.targetReplicaId, &replacement);
+        QVERIFY(original.colors.isEmpty());
+        QVERIFY(original.popups.isEmpty());
+        QVERIFY(!original.flash);
+        QVERIFY(replacement.shared);
+        emit replacement.statisticsAvailable(sample);
+        QCOMPARE(replacement.popups.size(), 1);
+        const auto complete = replacement.popups.take(replacement.popups.constBegin().key());
+        complete();
+        QVERIFY(!replacement.flash);
+        runtime.stop();
+    }
+
     void failedBackgroundActivationCanRecover()
     {
         std::atomic<int> calls{};
@@ -151,19 +223,29 @@ private slots:
         known.capturedRegion = QRect(1200, 20, 640, 480);
         missing.sourceTitle = QStringLiteral("Beta");
         const QList<WindowInfo> duplicate{{1, known.sourceTitle}, {2, known.sourceTitle}};
-        const auto ambiguous = PresetService::planRestore({known, missing}, duplicate, true);
+        const auto ambiguous = planReplicaRestore({known, missing}, duplicate, true);
         QVERIFY(ambiguous.active.isEmpty());
         QCOMPARE(ambiguous.dormant, QList<ReplicaConfig>({known, missing}));
-        const auto plan = PresetService::planRestore({known, missing}, {{3, known.sourceTitle}}, true);
+        const QList<WindowInfo> unique{{3, known.sourceTitle}};
+        const auto plan = planReplicaRestore({known, missing}, unique, true);
         QCOMPARE(plan.active, QList<ReplicaConfig>({known}));
         QCOMPARE(plan.dormant, QList<ReplicaConfig>({missing}));
-        int closed = 0;
         ReplicaController controller;
+        auto later = known;
+        later.capturedRegion = QRect(80, 20, 160, 120);
         controller.appendDormant(known);
         controller.appendDormant(missing);
-        QCOMPARE(PresetService::takeRestorable(controller, {{3, known.sourceTitle}}), plan.active);
+        controller.appendDormant(later);
+        const auto takeRestorable = [&controller](const QList<WindowInfo>& windows) {
+            return controller.takeDormantMatching([&windows](const ReplicaConfig& config) {
+                return findReplicaRestoreSource(windows, config.sourceTitle) != nullptr;
+            });
+        };
+        QVERIFY(takeRestorable(duplicate).isEmpty());
+        QCOMPARE(controller.dormantConfigs(), (QList<ReplicaConfig>{known, missing, later}));
+        QCOMPARE(takeRestorable(unique), (QList<ReplicaConfig>{later, known}));
         QCOMPARE(controller.dormantConfigs(), plan.dormant);
-        QVERIFY(PresetService::takeRestorable(controller, {{3, known.sourceTitle}}).isEmpty());
+        QVERIFY(takeRestorable(unique).isEmpty());
     }
     void presetCollisionKeepsBindingAvailableForOtherPresets()
     {

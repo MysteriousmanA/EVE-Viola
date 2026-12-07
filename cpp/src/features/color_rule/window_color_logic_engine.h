@@ -2,6 +2,7 @@
 #include <optional>
 #include <QHash>
 #include "config/config_types.h"
+#include "features/color_rule/compiled_color_condition.h"
 
 struct WindowLogicTrigger {
     ColorRule rule;
@@ -29,6 +30,10 @@ public:
     int triggerCount(int ruleNumber) const;
 private:
     struct Sample { PixelStatistics statistics; qint64 expiresAt{}; };
+    struct WindowCondition {
+        QString replicaId;
+        std::optional<CompiledColorCondition> condition;
+    };
     struct State {
         ColorRule rule;
         bool active{};
@@ -36,7 +41,7 @@ private:
         bool replay{};
         quint64 pending{};
         int count{};
-        QList<std::optional<TriggerCondition>> conditions;
+        QList<WindowCondition> conditions;
     };
     bool conditionMet(const State& state, qint64 now) const;
     void refreshConditions(qint64 now);

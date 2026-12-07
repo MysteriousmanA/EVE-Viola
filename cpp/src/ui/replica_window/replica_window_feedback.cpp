@@ -3,47 +3,12 @@
 
 #include <utility>
 
-void ReplicaWindow::initializeAudioFeedback()
-{
-    connect(
-        &audioFeedbackManager_,
-        &AudioFeedbackManager::feedbackCompleted,
-        this,
-        [this](ReplicaId id, quint64 token) {
-            if (id != replicaId_
-                || token != activeAudioRequestToken_
-                || activeAudioFeedbackId_ == 0) {
-                return;
-            }
-            activeAudioRequestToken_ = 0;
-            const quint64 feedbackId = activeAudioFeedbackId_;
-            activeAudioFeedbackId_ = 0;
-            applyColorLogicEffects(colorLogicEngine_.feedbackCompleted(feedbackId));
-        });
-    connect(
-        &audioFeedbackManager_,
-        &AudioFeedbackManager::feedbackFailed,
-        this,
-        [this](ReplicaId id, quint64 token) {
-            if (id != replicaId_
-                || token != activeAudioRequestToken_
-                || activeAudioFeedbackId_ == 0) {
-                return;
-            }
-            activeAudioRequestToken_ = 0;
-            const quint64 feedbackId = activeAudioFeedbackId_;
-            activeAudioFeedbackId_ = 0;
-            applyColorLogicEffects(colorLogicEngine_.feedbackFailed(feedbackId));
-        });
-}
-
 void ReplicaWindow::setDesktopPetMode(DesktopPetMode mode)
 {
     if (!isValidDesktopPetMode(mode) || desktopPetMode_ == mode) {
         return;
     }
     desktopPetMode_ = mode;
-    audioFeedbackEnabled_ = mode == DesktopPetMode::Resident;
     colorLogicEngine_.resetNotificationObservation();
     activation_.cancelAutomaticActivation(replicaId_);
     applyColorLogicEffects(colorLogicEngine_.resetPendingFeedback());
@@ -58,49 +23,40 @@ void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effect
         switch (effect.kind) {
         case ColorLogicEffectKind::Triggered: {
             handleColorLogicTrigger(effect);
-            if (effect.feedback == TriggerFeedback::Popup) {
-                if (isVisible() || desktopPetMode_ != DesktopPetMode::Resident || presentationSuppressed_) {
-                    auto followUp = colorLogicEngine_.feedbackCompleted(effect.feedbackId);
-                    followUp.append(std::move(pending));
-                    pending = std::move(followUp);
-                } else {
+            // Trigger listeners can close the window or invalidate the feedback synchronously.
+            if (isClosing()) { return; }
+            if (!colorLogicEngine_.hasPendingFeedback(effect.feedbackId)) {
+                break;
+            }
+            const auto result = feedback_.start({
+                .kind = effect.feedback,
+                .owner = replicaId_,
+                .token = effect.feedbackId,
+                .audioPath = effect.audioPath,
+                .completeEmptyAudio = true,
+            },
+                [this](std::function<void()> completed) {
+                    if (!canRevealColorLogicPopup()) { return false; }
                     popupRevealed_ = true;
-                    popupRevealedFeedbackId_ = effect.feedbackId;
-                    setVisible(true);
-                    raise();
-                    activateWindow();
-                    emit visibilityChanged(true);
-                }
-            } else if (effect.feedback == TriggerFeedback::Audio) {
-                if (!audioFeedbackEnabled_ || effect.audioPath.isEmpty()) {
-                    auto followUp = colorLogicEngine_.feedbackCompleted(effect.feedbackId);
-                    followUp.append(std::move(pending));
-                    pending = std::move(followUp);
-                } else {
-                    activeAudioFeedbackId_ = effect.feedbackId;
-                    activeAudioRequestToken_ = ++nextAudioRequestToken_;
-                    if (audioFeedbackManager_.request(
-                            replicaId_, activeAudioRequestToken_, effect.audioPath)
-                        != AudioRequestDisposition::Joined) {
-                        const quint64 failedFeedbackId = activeAudioFeedbackId_;
-                        activeAudioFeedbackId_ = 0;
-                        activeAudioRequestToken_ = 0;
-                        auto followUp = colorLogicEngine_.feedbackFailed(failedFeedbackId);
-                        followUp.append(std::move(pending));
-                        pending = std::move(followUp);
-                    }
-                }
+                    localPopupCompleted_ = std::move(completed);
+                    revealColorLogicPopup();
+                    return true;
+                },
+                [this, id = effect.feedbackId](bool success) {
+                    applyColorLogicEffects(success ? colorLogicEngine_.feedbackCompleted(id)
+                                                   : colorLogicEngine_.feedbackFailed(id));
+                });
+            if (result != ColorLogicFeedback::Result::Pending) {
+                auto followUp = result == ColorLogicFeedback::Result::Completed
+                    ? colorLogicEngine_.feedbackCompleted(effect.feedbackId)
+                    : colorLogicEngine_.feedbackFailed(effect.feedbackId);
+                followUp.append(std::move(pending));
+                pending = std::move(followUp);
             }
             break;
         }
         case ColorLogicEffectKind::CancelAudio:
-            if (effect.feedback == TriggerFeedback::Audio
-                && activeAudioFeedbackId_ == effect.feedbackId) {
-                const quint64 token = activeAudioRequestToken_;
-                activeAudioFeedbackId_ = 0;
-                activeAudioRequestToken_ = 0;
-                audioFeedbackManager_.cancel(replicaId_, token);
-            }
+            feedback_.cancelAudio(replicaId_, effect.feedbackId);
             break;
         case ColorLogicEffectKind::SwitchActiveSlot:
             applyColorLogicBorder();
@@ -111,5 +67,47 @@ void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effect
             setFlashActive(effect.flashActive);
             break;
         }
+    }
+}
+
+bool ReplicaWindow::canRevealColorLogicPopup() const
+{
+    return !isClosing() && !isVisible()
+        && desktopPetMode_ == DesktopPetMode::Resident && !presentationSuppressed_;
+}
+
+void ReplicaWindow::revealColorLogicPopup()
+{
+    setVisible(true);
+    raise();
+    activateWindow();
+    emit visibilityChanged(true);
+}
+
+bool ReplicaWindow::showSharedColorLogicPopup(quint64 token, std::function<void()> completed)
+{
+    if (!canRevealColorLogicPopup()) { return false; }
+    sharedPopupCallbacks_.insert(token, std::move(completed));
+    revealColorLogicPopup();
+    return true;
+}
+
+void ReplicaWindow::cancelSharedColorLogicPopup(quint64 token)
+{
+    sharedPopupCallbacks_.remove(token);
+}
+
+void ReplicaWindow::acknowledgeColorLogicPopups()
+{
+    if (!sharedPopupCallbacks_.isEmpty()) {
+        const auto callbacks = std::exchange(sharedPopupCallbacks_, {});
+        setVisible(false);
+        emit visibilityChanged(false);
+        for (const auto& callback : callbacks) { callback(); }
+    }
+    if (auto completed = std::exchange(localPopupCompleted_, {})) {
+        setVisible(false);
+        emit visibilityChanged(false);
+        completed();
     }
 }

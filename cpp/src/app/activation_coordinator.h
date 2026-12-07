@@ -12,12 +12,28 @@
 
 // The application thread owns policy and pending requests; the async worker only
 // receives copies of activation inputs. Input hooks update atomic activity state.
-// Injected activation and clock callbacks must support worker-thread invocation.
+// Injected activation, clock and diagnostics callbacks must support worker-thread invocation.
 class ActivationCoordinator final {
 public:
     using Activate = std::function<std::uintptr_t(std::uintptr_t)>;
     using Clock = std::function<std::int64_t()>;
-    explicit ActivationCoordinator(Activate activate, Clock clock = {});
+    struct Outcome {
+        std::uint64_t replicaId{};
+        std::uintptr_t targetHwnd{};
+        QString triggerEventId;
+        QString smallWindowName;
+        QString targetWindowTitle;
+        QString result;
+        QString reason;
+        std::optional<std::uintptr_t> observedForegroundHwnd;
+    };
+
+    struct Diagnostics {
+        std::function<QJsonObject()> captureBefore;
+        std::function<void(const Outcome&, const QJsonObject&)> writeOutcome;
+    };
+
+    explicit ActivationCoordinator(Activate activate, Clock clock = {}, Diagnostics diagnostics = {});
     ~ActivationCoordinator();
     void noteInputPressed() noexcept;
     void noteInputReleased() noexcept;
@@ -47,12 +63,13 @@ private:
         QString sourceWindowTitle;
     };
 
-    static void logAutomaticActivationOutcome(
+    static void reportOutcome(
+        const Diagnostics& diagnostics,
         std::uint64_t replicaId,
         const AutomaticActivationRequest& request,
         const QString& result,
         const QString& reason,
-        QJsonObject windowStateBefore = {},
+        const QJsonObject& windowStateBefore = {},
         std::optional<std::uintptr_t> activationCheckForegroundHwnd = std::nullopt);
     void flushAutomaticActivations(bool asynchronous);
     void collectAutomaticActivation();
@@ -60,6 +77,7 @@ private:
 
     Activate activate_;
     Clock clock_;
+    Diagnostics diagnostics_;
     QFuture<std::optional<std::int64_t>> automaticActivation_;
     std::shared_ptr<std::atomic<bool>> automaticActivationCancelled_;
     std::uint64_t automaticActivationReplicaId_{};

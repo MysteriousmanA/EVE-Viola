@@ -6,12 +6,16 @@
 #include <vector>
 #include <thread>
 #include <chrono>
+#include <QPointer>
 #include <QScopeGuard>
+#include <QThread>
 #include <QTimer>
 
 #include <QtTest>
 
 #include "features/replica/statistics_coordinator.h"
+#include "features/replica_list/statistics_workload_estimator.h"
+#include "platform/native_gateway.h"
 
 namespace {
 
@@ -349,7 +353,7 @@ private slots:
         QCOMPARE(captures[22], QList<qint64>({4700, 7500}));
     }
 
-    void preservesPerReplicaTargetsInPlannedBatches()
+    void preservesPerReplicaTargetsAndFrameSizeInPlannedBatches()
     {
         qint64 nowMs = 0;
         ManualExecutor executor;
@@ -357,7 +361,9 @@ private slots:
         StatisticsCoordinator coordinator([&] { return nowMs; },
             PlannedStatisticsCapture{[&](std::uintptr_t, const QList<PixelStatisticsRequest>& requests) {
                 captured = requests;
-                return QList<std::optional<PixelStatistics>>(requests.size(), PixelStatistics{1, 1, 0});
+                return StatisticsCaptureBatch{
+                    QList<std::optional<PixelStatistics>>(requests.size(), PixelStatistics{1, 1, 0}),
+                    QSize(8, 6)};
             }}, [&](std::function<void()> task) { executor.submit(std::move(task)); });
         const QList<PixelColorTarget> first{{QStringLiteral("#123456"), 0}};
         const QList<PixelColorTarget> second{{QStringLiteral("#abcdef"), 25}};
@@ -367,6 +373,9 @@ private slots:
         QCOMPARE(executor.pendingCount(), 1);
         executor.runFirst();
         QCOMPARE(captured.size(), 2);
+        const auto workload = coordinator.estimateSourceWorkload(77);
+        QVERIFY(workload.samplingScheduled);
+        QCOMPARE(workload.capturePixelsPerSecond, 32.0);
         for (const auto& request : captured) {
             QCOMPARE(request.targets, request.region->x() == 0 ? first : second);
         }
@@ -432,6 +441,34 @@ private slots:
         coordinator.processDue();
         executor.runFirst();
         QCOMPARE(failures, 1);
+    }
+
+    void queuedRecipientDestructionDoesNotRemoveReplacement()
+    {
+        ManualExecutor executor;
+        StatisticsCoordinator coordinator([] { return qint64{0}; },
+            [](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { executor.submit(std::move(task)); });
+        QThread oldOwnerThread;
+        auto* oldOwner = new QObject;
+        const QPointer<QObject> oldOwnerGuard(oldOwner);
+        oldOwner->moveToThread(&oldOwnerThread);
+        connect(&oldOwnerThread, &QThread::finished, oldOwner, &QObject::deleteLater);
+        coordinator.setResultHandler(1, oldOwner, [](const auto&) { QFAIL("Delivered to the retired recipient"); });
+        oldOwnerThread.start();
+        oldOwnerThread.quit();
+        QVERIFY(oldOwnerThread.wait());
+        QVERIFY(!oldOwnerGuard);
+
+        QObject replacement;
+        int deliveries = 0;
+        coordinator.setResultHandler(1, &replacement, [&](const auto&) { ++deliveries; });
+        coordinator.upsert(1, 77, std::nullopt, 1500);
+        coordinator.processDue();
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst(); // Processes the old owner's queued notification before delivery.
+        QCOMPARE(deliveries, 1);
     }
 
     void mergesColorTargetsAndDiscardsResultsWhenOnlyToleranceChanges()
@@ -507,7 +544,8 @@ private slots:
         FrameGate gate;
         frameGate = &gate;
         NativeGateway gateway(frameFunctions());
-        StatisticsCoordinator coordinator(gateway);
+        StatisticsCoordinator coordinator(
+            gateway.statisticsCaptureFunction(), gateway.frameCaptureFunction());
         const auto release = qScopeGuard([&gate] { gate.release = true; });
         QSignalSpy ready(&coordinator, &StatisticsCoordinator::frameReady);
         QVERIFY(coordinator.requestFrame(1, 101) != 0);
@@ -522,7 +560,8 @@ private slots:
         FrameGate gate;
         frameGate = &gate;
         NativeGateway gateway(frameFunctions());
-        StatisticsCoordinator coordinator(gateway);
+        StatisticsCoordinator coordinator(
+            gateway.statisticsCaptureFunction(), gateway.frameCaptureFunction());
         const auto release = qScopeGuard([&gate] { gate.release = true; });
         QSignalSpy ready(&coordinator, &StatisticsCoordinator::frameReady);
         const auto first = coordinator.requestFrame(1, 101);
@@ -548,7 +587,8 @@ private slots:
         FrameGate gate;
         frameGate = &gate;
         NativeGateway gateway(frameFunctions());
-        StatisticsCoordinator coordinator(gateway);
+        StatisticsCoordinator coordinator(
+            gateway.statisticsCaptureFunction(), gateway.frameCaptureFunction());
         const auto release = qScopeGuard([&gate] { gate.release = true; });
         QSignalSpy ready(&coordinator, &StatisticsCoordinator::frameReady);
         QSignalSpy idle(&coordinator, &StatisticsCoordinator::idle);

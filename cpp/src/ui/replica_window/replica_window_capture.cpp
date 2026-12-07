@@ -5,17 +5,14 @@
 
 void ReplicaWindow::initializeRegionCapture()
 {
-    connect(&statisticsCoordinator_, &StatisticsCoordinator::frameReady, this,
-        [this](ReplicaId id, quint64 request, const QImage& frame) {
-            if (id == replicaId_ && frameCapturePending_ && request == frameCaptureRequest_) {
-                frameCapturePending_ = false;
+    services_.frames.subscribe(replicaId_, this,
+        [this](quint64 request, const QImage& frame) {
+            if (regionCapture_.takeFrameRequest(request)) {
                 acceptFrozenFrame(frame);
             }
-        });
-    connect(&statisticsCoordinator_, &StatisticsCoordinator::frameUnavailable, this,
-        [this](ReplicaId id, quint64 request, const QString& error) {
-            if (id == replicaId_ && frameCapturePending_ && request == frameCaptureRequest_) {
-                frameCapturePending_ = false;
+        },
+        [this](quint64 request, const QString& error) {
+            if (regionCapture_.takeFrameRequest(request)) {
                 showFailure(QStringLiteral("无法冻结画面"), NativeException(error, -4));
             }
         });
@@ -23,12 +20,12 @@ void ReplicaWindow::initializeRegionCapture()
 
 bool ReplicaWindow::isCapturingRegion() const noexcept
 {
-    return capturingRegion_;
+    return regionCapture_.selecting();
 }
 
 const std::optional<QRect>& ReplicaWindow::selectedRegion() const noexcept
 {
-    return selectedRegion_;
+    return regionCapture_.selectedRegion();
 }
 
 const std::optional<QRect>& ReplicaWindow::capturedRegion() const noexcept
@@ -51,16 +48,15 @@ QString ReplicaWindow::regionDescription() const noexcept
 
 void ReplicaWindow::beginRegionCapture()
 {
-    if (!thumbnail_.has_value() || !source_.has_value() || capturingRegion_ || frameCapturePending_) {
+    if (!thumbnail_ || !source_ || isCapturingRegion() || regionCapture_.waitingForFrame()) {
         return;
     }
     colorLogicEngine_.resetNotificationObservation();
     emptyLabel_->hide();
-    frameCapturePending_ = true;
-    frameCaptureRequest_ = statisticsCoordinator_.requestFrame(
+    const auto request = services_.frames.request(
         replicaId_, static_cast<std::uintptr_t>(winId()));
-    if (frameCaptureRequest_ == 0) {
-        frameCapturePending_ = false;
+    regionCapture_.setFrameRequest(request);
+    if (request == 0) {
         showFailure(QStringLiteral("无法冻结画面"), NativeException(QStringLiteral("捕获服务不可用"), -4));
     }
 }
@@ -68,17 +64,12 @@ void ReplicaWindow::beginRegionCapture()
 void ReplicaWindow::acceptFrozenFrame(const QImage& frame)
 {
     if (!source_ || !thumbnail_ || closedNotified_) { return; }
-    frozenFrame_ = frame;
-    if (frozenFrame_.isNull()) {
+    if (frame.isNull()) {
         showFailure(QStringLiteral("无法冻结画面"), NativeException(QStringLiteral("捕获窗口画面"), -4));
         return;
     }
 
-    capturingRegion_ = true;
-    // Keep checking source lifetime while the frozen frame is displayed.
-    selectedRegion_.reset();
-    captureOrigin_ = {};
-    captureCurrent_ = {};
+    regionCapture_.startSelection(frame);
     const QRect source = capturedRegion_.value_or(
         QRect(0, 0, sourceSize_.width(), sourceSize_.height()));
     thumbnail_->update(source, thumbnailDestinationRect(), 255, false);
@@ -87,8 +78,8 @@ void ReplicaWindow::acceptFrozenFrame(const QImage& frame)
 
 void ReplicaWindow::cancelRegionCapture()
 {
-    frameCapturePending_ = false;
-    statisticsCoordinator_.cancelFrame(replicaId_);
+    regionCapture_.cancelFrameRequest();
+    services_.frames.cancel(replicaId_);
     finishRegionCapture(false);
 }
 
@@ -99,7 +90,7 @@ void ReplicaWindow::setRegionPresets(const QList<RegionPreset>& presets)
 
 void ReplicaWindow::applyRegionPreset(const RegionPreset& preset)
 {
-    if (frameCapturePending_) { cancelRegionCapture(); }
+    if (regionCapture_.waitingForFrame()) { cancelRegionCapture(); }
     if (!source_.has_value()) {
         if (!preset.region.isValid() || preset.region.isEmpty()) { return; }
         capturedRegion_ = preset.region;
@@ -118,7 +109,7 @@ void ReplicaWindow::applyRegionPreset(const RegionPreset& preset)
     }
     colorLogicEngine_.resetNotificationObservation();
     capturedRegion_ = applied;
-    selectedRegion_.reset();
+    regionCapture_.clearSelection();
     applyContentAspectRatio();
     updateThumbnail();
     emit regionCaptured(applied);
@@ -130,7 +121,7 @@ void ReplicaWindow::applyRegionPreset(const RegionPreset& preset)
 
 void ReplicaWindow::setCapturedRegion(const QRect& region)
 {
-    if (frameCapturePending_) { cancelRegionCapture(); }
+    if (regionCapture_.waitingForFrame()) { cancelRegionCapture(); }
     if (!source_.has_value() && region.isValid() && !region.isEmpty()) {
         capturedRegion_ = region;
         emit regionCaptured(region);
@@ -157,7 +148,7 @@ void ReplicaWindow::setCapturedRegion(const QRect& region)
     }
     colorLogicEngine_.resetNotificationObservation();
     capturedRegion_ = applied;
-    selectedRegion_.reset();
+    regionCapture_.clearSelection();
     applyContentAspectRatio();
     updateThumbnail();
     emit regionCaptured(applied);
@@ -168,12 +159,11 @@ void ReplicaWindow::setCapturedRegion(const QRect& region)
 
 void ReplicaWindow::finishRegionCapture(bool confirmed)
 {
-    if (!capturingRegion_) {
+    if (!isCapturingRegion()) {
         return;
     }
-    const auto region = selectedRegion_;
-    capturingRegion_ = false;
-    frozenFrame_ = QImage{};
+    const auto region = selectedRegion();
+    regionCapture_.endSelection();
 
     if (confirmed && region.has_value() && !region->isEmpty()) {
         const auto sourceRegion = mapToSource(*region);
@@ -192,9 +182,7 @@ void ReplicaWindow::finishRegionCapture(bool confirmed)
 
 void ReplicaWindow::resumeFromCapture()
 {
-    selectedRegion_.reset();
-    captureOrigin_ = {};
-    captureCurrent_ = {};
+    regionCapture_.clearSelection();
     if (!thumbnail_.has_value() || !source_.has_value()) {
         emptyLabel_->show();
         return;

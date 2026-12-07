@@ -61,9 +61,13 @@ RadialAccountClients buildRadialAccountClients(
 }
 
 } // namespace
-AccountSwitchController::AccountSwitchController(NativeGateway& gateway, WindowCatalog& catalog,
+AccountSwitchController::AccountSwitchController(ActivateWindow activateWindow, WindowCatalog& catalog,
     const QuickSwitchConfig& config, QuickSwitchService& service, QWidget* host)
-    : QObject(host), gateway_(gateway), catalog_(catalog), config_(config), quickSwitchService_(service)
+    : QObject(host)
+    , activateWindow_(std::move(activateWindow))
+    , catalog_(catalog)
+    , config_(config)
+    , quickSwitchService_(service)
 {
     clock_.start();
     foregroundVisitTimer_ = new QTimer(this);
@@ -90,7 +94,7 @@ void AccountSwitchController::stop()
 }
 void AccountSwitchController::setAccountTriggers(const QHash<quintptr, QStringList>& triggers)
 {
-    accountTriggers_ = triggers;
+    radialCandidates_.setTriggerLabels(triggers);
 }
 void AccountSwitchController::recordForegroundVisit()
 {
@@ -100,28 +104,17 @@ void AccountSwitchController::recordForegroundVisit()
         for (const auto& client : clients) {
             const auto hwnd = static_cast<quintptr>(client.hwnd);
             available.insert(hwnd);
-            if (quickSwitchService_.isForegroundWindow(hwnd)) { lastVisited_[hwnd] = clock_.elapsed(); }
+            if (quickSwitchService_.isForegroundWindow(hwnd)) {
+                radialCandidates_.recordVisit(hwnd, clock_.elapsed());
+            }
         }
-        for (auto it = lastVisited_.begin(); it != lastVisited_.end();) {
-            if (!available.contains(it.key())) { it = lastVisited_.erase(it); }
-            else { ++it; }
-        }
+        radialCandidates_.forgetUnavailable(available);
     } catch (const std::exception&) { }
-}
-bool AccountSwitchController::eligibleTrigger(quintptr hwnd) const
-{
-    if (hwnd == radialSwitchForegroundHwnd_ || accountTriggers_.value(hwnd).isEmpty()) { return false; }
-    const auto visit = lastVisited_.constFind(hwnd);
-    return visit == lastVisited_.cend()
-        || clock_.elapsed() - visit.value() >= qBound(1, config_.radialSwitchRecentSeconds, 3600) * 1000LL;
 }
 QList<WindowInfo> AccountSwitchController::triggerCandidates(const QList<WindowInfo>& clients) const
 {
-    QList<WindowInfo> candidates;
-    for (const auto& client : clients) {
-        if (eligibleTrigger(static_cast<quintptr>(client.hwnd))) { candidates.append(client); }
-    }
-    return candidates;
+    return radialCandidates_.select(clients, radialSwitchForegroundHwnd_,
+        config_.radialSwitchRecentSeconds, clock_.elapsed());
 }
 void AccountSwitchController::setInputCaptureActive(bool active)
 {
@@ -152,9 +145,10 @@ void AccountSwitchController::switchEveClient(bool next, quintptr foregroundHwnd
         const qsizetype currentIndex = std::distance(clients.cbegin(), current);
         const qsizetype targetIndex =
             (currentIndex + (next ? 1 : clients.size() - 1)) % clients.size();
-        lastVisited_[foregroundHwnd] = clock_.elapsed();
-        if (gateway_.activateWindow(clients[targetIndex].hwnd) == clients[targetIndex].hwnd) {
-            lastVisited_[static_cast<quintptr>(clients[targetIndex].hwnd)] = clock_.elapsed();
+        radialCandidates_.recordVisit(foregroundHwnd, clock_.elapsed());
+        const auto targetHwnd = clients[targetIndex].hwnd;
+        if (activateWindow_(targetHwnd) == targetHwnd) {
+            radialCandidates_.recordVisit(static_cast<quintptr>(targetHwnd), clock_.elapsed());
         }
     } catch (const std::exception& error) {
         RuntimeLogger::writeEvent(
@@ -180,7 +174,7 @@ void AccountSwitchController::beginRadialSwitchHold(
     radialSwitchSessionId_ = sessionId;
     radialSwitchForegroundHwnd_ = foregroundHwnd;
     radialSwitchOriginHwnd_ = foregroundHwnd;
-    lastVisited_[foregroundHwnd] = clock_.elapsed();
+    radialCandidates_.recordVisit(foregroundHwnd, clock_.elapsed());
     holdClock_.start();
     radialSwitchAnchor_ = QCursor::pos();
     radialSwitchKeyHeld_ = true;
@@ -218,7 +212,8 @@ void AccountSwitchController::endRadialSwitchHold(
         radialSwitchOverlay_->updateCursorPosition(QCursor::pos());
         selectedIndex = radialSwitchOverlay_->selectedIndex();
         if (selectedIndex >= 0 && selectedIndex < radialSwitchClients_.size()
-            && eligibleTrigger(static_cast<quintptr>(radialSwitchClients_.at(selectedIndex).hwnd))) {
+            && radialCandidates_.isEligible(static_cast<quintptr>(radialSwitchClients_.at(selectedIndex).hwnd),
+                radialSwitchForegroundHwnd_, config_.radialSwitchRecentSeconds, clock_.elapsed())) {
             selectedClient = radialSwitchClients_.at(selectedIndex);
             hasSelection = true;
         }
@@ -274,7 +269,7 @@ void AccountSwitchController::showRadialSwitchWheel()
         }
         const RadialAccountClients radialClients = buildRadialAccountClients(
             candidates, config_.radialAccounts);
-        radialSwitchOverlay_->setTriggerLabels(accountTriggers_);
+        radialSwitchOverlay_->setTriggerLabels(radialCandidates_.triggerLabels());
         if (radialSwitchWheelVisible_ && radialSwitchClients_ == radialClients.orderedClients) {
             radialSwitchOverlay_->updateCursorPosition(QCursor::pos());
             return;
@@ -386,9 +381,9 @@ void AccountSwitchController::activateRadialSwitchClient(
                 return current.hwnd == client.hwnd;
             });
         if (stillAvailable) {
-            if (sourceHwnd != 0) { lastVisited_[sourceHwnd] = clock_.elapsed(); }
-            if (gateway_.activateWindow(client.hwnd) == client.hwnd) {
-                lastVisited_[static_cast<quintptr>(client.hwnd)] = clock_.elapsed();
+            if (sourceHwnd != 0) { radialCandidates_.recordVisit(sourceHwnd, clock_.elapsed()); }
+            if (activateWindow_(client.hwnd) == client.hwnd) {
+                radialCandidates_.recordVisit(static_cast<quintptr>(client.hwnd), clock_.elapsed());
             }
         }
     } catch (const std::exception& error) {

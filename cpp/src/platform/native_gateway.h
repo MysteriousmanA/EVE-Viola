@@ -18,8 +18,8 @@
 #include <QSize>
 #include <QString>
 
-#include "eve_viola_native.h"
-#include "features/replica/pixel_statistics_calculator.h"
+#include "features/replica/statistics_capture.h"
+#include "platform/native_window_resources.h"
 #include "platform/window_info.h"
 
 class WindowCatalog;
@@ -47,57 +47,6 @@ struct NativeFunctions {
     [[nodiscard]] bool isComplete() const noexcept;
 };
 
-class NativeException final : public std::runtime_error {
-public:
-    NativeException(
-        QString operation,
-        std::int32_t status,
-        std::optional<std::uintptr_t> observedForegroundHwnd = std::nullopt);
-
-    [[nodiscard]] const QString& operation() const noexcept;
-    [[nodiscard]] std::int32_t status() const noexcept;
-    [[nodiscard]] std::optional<std::uintptr_t> observedForegroundHwnd() const noexcept;
-
-private:
-    QString operation_;
-    std::int32_t status_{};
-    std::optional<std::uintptr_t> observedForegroundHwnd_;
-};
-
-class ThumbnailHandle final {
-public:
-    ThumbnailHandle() = default;
-    ~ThumbnailHandle() noexcept;
-
-    ThumbnailHandle(const ThumbnailHandle&) = delete;
-    ThumbnailHandle& operator=(const ThumbnailHandle&) = delete;
-    ThumbnailHandle(ThumbnailHandle&& other) noexcept;
-    ThumbnailHandle& operator=(ThumbnailHandle&& other) noexcept;
-
-    [[nodiscard]] bool isValid() const noexcept;
-    [[nodiscard]] std::uintptr_t nativeHandle() const noexcept;
-    [[nodiscard]] QSize sourceSize() const;
-    void update(
-        const QRect& source,
-        const QRect& destination,
-        std::uint8_t opacity = 255,
-        bool visible = true) const;
-
-private:
-    friend class NativeGateway;
-
-    ThumbnailHandle(NativeFunctions functions, std::uintptr_t handle) noexcept;
-    void reset() noexcept;
-
-    NativeFunctions functions_{};
-    std::uintptr_t handle_{};
-};
-
-struct PixelStatisticsRequest {
-    std::optional<QRect> region;
-    QList<PixelColorTarget> targets;
-};
-
 class NativeGateway final {
 public:
     explicit NativeGateway(NativeFunctions functions = NativeFunctions::linked());
@@ -113,6 +62,8 @@ public:
     [[nodiscard]] QFuture<std::optional<NativeException>> activateWindowAsync(std::uintptr_t hwnd);
     [[nodiscard]] QImage captureWindow(std::uintptr_t hwnd) const;
     [[nodiscard]] std::function<QImage(std::uintptr_t)> frameCaptureFunction() const;
+    // The gateway must outlive workers using the returned callback.
+    [[nodiscard]] PlannedStatisticsCapture statisticsCaptureFunction() const;
     [[nodiscard]] QList<std::optional<PixelStatistics>> captureWindowStatistics(
         std::uintptr_t hwnd,
         const QList<std::optional<QRect>>& regions,

@@ -112,7 +112,8 @@ int main(int argc, char* argv[])
                 return 2;
             }
         }
-        StatisticsCoordinator coordinator(gateway);
+        StatisticsCoordinator coordinator(
+            gateway.statisticsCaptureFunction(), gateway.frameCaptureFunction());
         ReplicaId nextId = 1;
         QList<Plan> plans;
         const auto addRegistration = [&](std::uintptr_t hwnd, std::optional<QRect> region,

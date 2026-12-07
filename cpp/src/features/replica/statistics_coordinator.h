@@ -5,16 +5,17 @@
 #include <optional>
 
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QObject>
-#include <QPointer>
 #include <QRect>
 #include <QSet>
 #include <QSize>
 #include <QThreadPool>
 
-#include "platform/native_gateway.h"
 #include "features/replica/replica_manager.h"
+#include "features/replica/statistics_capture.h"
+#include "features/replica/statistics_result_recipients.h"
 
 class QTimer;
 struct StatisticsWorkloadEstimate;
@@ -26,9 +27,6 @@ using StatisticsCapture = std::function<QList<std::optional<PixelStatistics>>(
 using StatisticsExecutor = std::function<void(std::function<void()>)>;
 using ColorStatisticsCapture = std::function<QList<std::optional<PixelStatistics>>(
     std::uintptr_t, const QList<std::optional<QRect>>&, const QList<PixelColorTarget>&)>;
-using PlannedStatisticsCapture = std::function<QList<std::optional<PixelStatistics>>(
-    std::uintptr_t, const QList<PixelStatisticsRequest>&)>;
-using StatisticsResultHandler = std::function<void(const std::optional<PixelStatistics>&)>;
 
 struct StatisticsDiagnostics {
     quint64 completedBatches{};
@@ -43,7 +41,8 @@ class StatisticsCoordinator final : public QObject {
     Q_OBJECT
 
 public:
-    explicit StatisticsCoordinator(NativeGateway& gateway, QObject* parent = nullptr);
+    StatisticsCoordinator(PlannedStatisticsCapture capture,
+        std::function<QImage(std::uintptr_t)> frameCapture, QObject* parent = nullptr);
     StatisticsCoordinator(
         StatisticsClock clock,
         StatisticsCapture capture,
@@ -91,11 +90,6 @@ signals:
     void idle();
 
 private:
-    struct ResultHandler {
-        QPointer<QObject> owner;
-        StatisticsResultHandler callback;
-        QMetaObject::Connection destroyed;
-    };
     struct Registration {
         ReplicaId id{};
         std::uintptr_t hwnd{};
@@ -129,12 +123,10 @@ private:
         QSize capturedFrameSize,
         bool failed);
     void armTimer();
-    void deliverResult(ReplicaId id, const std::optional<PixelStatistics>& result);
 
     StatisticsClock clock_;
     ColorStatisticsCapture capture_;
-    std::function<QList<std::optional<PixelStatistics>>(
-        std::uintptr_t, const QList<PixelStatisticsRequest>&, QSize*)> plannedCapture_;
+    PlannedStatisticsCapture plannedCapture_;
     StatisticsExecutor executor_;
     std::function<QImage(std::uintptr_t)> frameCapture_;
     QHash<ReplicaId, quint64> frameRequests_;
@@ -143,7 +135,7 @@ private:
     quint64 nextFrameRequest_{1};
     QHash<ReplicaId, Registration> registrations_;
     QHash<std::uintptr_t, QSize> capturedFrameSizes_;
-    QHash<ReplicaId, ResultHandler> resultHandlers_;
+    StatisticsResultRecipients resultRecipients_{this};
     QSet<std::uintptr_t> inFlightSources_;
     // Retained across registration edits and stop/start to prevent capture bursts.
     QHash<std::uintptr_t, qint64> sourceReadyAtMs_;

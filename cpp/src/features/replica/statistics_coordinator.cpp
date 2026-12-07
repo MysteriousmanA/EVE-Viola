@@ -20,8 +20,7 @@ constexpr int kMaximumCaptureConcurrency = 2;
 constexpr int kMinimumSourceCaptureIntervalMs = kStatisticsIntervalMinimumMs;
 
 struct BatchOutcome {
-    QList<std::optional<PixelStatistics>> results;
-    QSize frameSize;
+    StatisticsCaptureBatch capture;
     bool failed{};
 };
 
@@ -34,17 +33,16 @@ qint64 alignedStatisticsPeriod(int intervalMs, int baseIntervalMs)
 
 } // namespace
 
-StatisticsCoordinator::StatisticsCoordinator(NativeGateway& gateway, QObject* parent)
+StatisticsCoordinator::StatisticsCoordinator(
+    PlannedStatisticsCapture capture, std::function<QImage(std::uintptr_t)> frameCapture,
+    QObject* parent)
     : QObject(parent)
+    , plannedCapture_(std::move(capture))
+    , frameCapture_(std::move(frameCapture))
 {
     auto elapsed = std::make_shared<QElapsedTimer>();
     elapsed->start();
     clock_ = [elapsed] { return elapsed->elapsed(); };
-    plannedCapture_ = [&gateway](std::uintptr_t hwnd,
-                          const QList<PixelStatisticsRequest>& requests, QSize* frameSize) {
-        return gateway.captureWindowStatisticsRequests(hwnd, requests, frameSize);
-    };
-    frameCapture_ = gateway.frameCaptureFunction();
     ownsExecutor_ = true;
     threadPool_.setMaxThreadCount(kMaximumCaptureConcurrency);
     executor_ = [this](std::function<void()> task) {
@@ -99,12 +97,10 @@ StatisticsCoordinator::~StatisticsCoordinator()
 StatisticsCoordinator::StatisticsCoordinator(
     StatisticsClock clock, PlannedStatisticsCapture capture, StatisticsExecutor executor,
     QObject* parent)
-    : QObject(parent), clock_(std::move(clock)),
-      plannedCapture_([capture = std::move(capture)](std::uintptr_t hwnd,
-                          const QList<PixelStatisticsRequest>& requests, QSize*) {
-          return capture(hwnd, requests);
-      }),
-      executor_(std::move(executor))
+    : QObject(parent)
+    , clock_(std::move(clock))
+    , plannedCapture_(std::move(capture))
+    , executor_(std::move(executor))
 {
     initialize();
 }
@@ -112,25 +108,7 @@ StatisticsCoordinator::StatisticsCoordinator(
 void StatisticsCoordinator::setResultHandler(
     ReplicaId id, QObject* owner, StatisticsResultHandler handler)
 {
-    auto previous = resultHandlers_.find(id);
-    if (previous != resultHandlers_.end()) {
-        disconnect(previous->destroyed);
-        resultHandlers_.erase(previous);
-    }
-    if (!owner || !handler) { return; }
-    const auto destroyed = connect(owner, &QObject::destroyed, this,
-        [this, id] { resultHandlers_.remove(id); });
-    resultHandlers_.insert(id, {owner, std::move(handler), destroyed});
-}
-
-void StatisticsCoordinator::deliverResult(
-    ReplicaId id, const std::optional<PixelStatistics>& result)
-{
-    const auto found = resultHandlers_.constFind(id);
-    if (found == resultHandlers_.cend() || !found->owner) { return; }
-    // The callback may remove or replace its own subscription.
-    const auto callback = found->callback;
-    callback(result);
+    resultRecipients_.setHandler(id, owner, std::move(handler));
 }
 
 void StatisticsCoordinator::initialize()
@@ -494,9 +472,12 @@ void StatisticsCoordinator::dispatchBatch(
         }
         BatchOutcome outcome;
         try {
-            outcome.results = plannedCapture ? plannedCapture(hwnd, requests, &outcome.frameSize)
-                                             : capture(hwnd, regions, targets);
-            outcome.failed = outcome.results.size() != snapshots.size();
+            if (plannedCapture) {
+                outcome.capture = plannedCapture(hwnd, requests);
+            } else {
+                outcome.capture.results = capture(hwnd, regions, targets);
+            }
+            outcome.failed = outcome.capture.results.size() != snapshots.size();
         } catch (...) {
             outcome.failed = true;
         }
@@ -518,8 +499,8 @@ void StatisticsCoordinator::dispatchBatch(
                     guard->completeBatch(
                         hwnd,
                         snapshots,
-                        outcome.results,
-                        outcome.frameSize,
+                        outcome.capture.results,
+                        outcome.capture.frameSize,
                         outcome.failed);
                 }
             },
@@ -567,7 +548,7 @@ void StatisticsCoordinator::completeBatch(
             iterator->inFlight = false;
             if (failed || index >= results.size() || !results[index].has_value()) {
                 emit statisticsUnavailable(snapshot.id);
-                deliverResult(snapshot.id, std::nullopt);
+                resultRecipients_.deliver(snapshot.id, std::nullopt);
             } else {
                 PerformanceRecorder::record("scheduler.result_age",
                     std::max<qint64>(0, clock_() - snapshot.requestedAtMs) * 1000000, hwnd);
@@ -576,7 +557,7 @@ void StatisticsCoordinator::completeBatch(
                     results[index]->redCount,
                     results[index]->whiteCount);
                 emit colorStatisticsReady(snapshot.id, *results[index]);
-                deliverResult(snapshot.id, results[index]);
+                resultRecipients_.deliver(snapshot.id, results[index]);
             }
         }
     }

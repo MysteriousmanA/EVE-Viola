@@ -3,7 +3,6 @@
 
 #include <QTimer>
 #include <QFutureWatcher>
-#include <utility>
 #include <QJsonArray>
 #include "config/config_validation.h"
 #include "runtime/runtime_logger.h"
@@ -116,24 +115,11 @@ void ReplicaWindow::handleSourceClick()
                             : QString{}},
                     });
             });
-        watcher->setFuture(gateway_.activateWindowAsync(clickedSource.hwnd));
+        watcher->setFuture(services_.sources.activate(clickedSource.hwnd));
     }
 
     if (source_.has_value()) {
-        if (!sharedPopupCallbacks_.isEmpty()) {
-            const auto callbacks = std::exchange(sharedPopupCallbacks_, {});
-            setVisible(false);
-            emit visibilityChanged(false);
-            for (const auto& callback : callbacks) { callback(); }
-        }
-        if (popupRevealed_) {
-            const quint64 revealedFeedbackId = popupRevealedFeedbackId_;
-            setVisible(false);
-            emit visibilityChanged(false);
-            popupRevealedFeedbackId_ = 0;
-            applyColorLogicEffects(
-                colorLogicEngine_.feedbackCompleted(revealedFeedbackId));
-        }
+        acknowledgeColorLogicPopups();
     }
     if (raiseOnClickEnabled_ && isVisible()) {
         raise();

@@ -3,10 +3,11 @@
 #include <QPointer>
 #include <QTimer>
 #include <QSet>
+#include "features/color_rule/account_trigger_history.h"
 #include "features/color_rule/window_color_logic_engine.h"
 #include "features/desktop_pet/desktop_pet_mode.h"
-class ReplicaWindow;
-class AudioFeedbackManager;
+#include "runtime/color_logic_feedback.h"
+#include "runtime/replica_color_logic_target.h"
 
 class WindowColorLogicRuntime final : public QObject {
     Q_OBJECT
@@ -15,9 +16,9 @@ public:
         QObject* parent = nullptr);
     void configure(const QList<ColorRule>& rules,
         const QHash<QString, QPair<int, int>>& middleClickSwitches = {});
-    void attach(const QString& id, ReplicaWindow* window);
+    void attach(const QString& id, ReplicaColorLogicTarget* target);
     void detach(const QString& id);
-    QString idForWindow(const ReplicaWindow* window) const;
+    QString idForTarget(const ReplicaColorLogicTarget* target) const;
     void setMode(DesktopPetMode mode);
     void stop();
 signals:
@@ -25,7 +26,7 @@ signals:
 private:
     friend class MainWindowTest;
     struct Pending { ColorRule rule; QString target; bool executing{}; };
-    struct RecentTrigger { ColorRule rule; quintptr hwnd{}; qint64 expiresAt{}; };
+    [[nodiscard]] std::optional<quintptr> sourceForReplica(const QString& id) const;
     void refreshAccountTriggers();
     QList<PixelColorTarget> samplingColors(const QString& id) const;
     void syncSampling();
@@ -37,14 +38,13 @@ private:
     void finish(quint64 token, bool success);
     void cancel(quint64 token);
     void toggleRulesForWindow(const QString& id);
-    AudioFeedbackManager& audio_;
+    ColorLogicFeedback feedback_;
     WindowColorLogicEngine engine_;
     QList<ColorRule> rules_;
     QHash<QString, QPair<int, int>> middleClickSwitches_;
     QSet<int> triggeredRules_;
-    QHash<quintptr, QStringList> accountTriggers_;
-    QHash<int, RecentTrigger> recentAccountTriggers_;
-    QHash<QString, QPointer<ReplicaWindow>> windows_;
+    AccountTriggerHistory accountTriggerHistory_;
+    QHash<QString, QPointer<ReplicaColorLogicTarget>> targets_;
     QHash<quint64, Pending> pending_;
     QElapsedTimer clock_;
     QTimer timer_;

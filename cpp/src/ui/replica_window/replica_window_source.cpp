@@ -7,16 +7,17 @@
 #include <QTimer>
 
 #include "runtime/runtime_logger.h"
-#include "platform/window_catalog.h"
+
+using SourcePresence = ReplicaThumbnailRecovery::SourcePresence;
 
 void ReplicaWindow::initializeSourceMonitoring()
 {
     sourceCheckTimer_ = new QTimer(this);
-    sourceCheckTimer_->setInterval(kSourceCheckIntervalMs);
+    sourceCheckTimer_->setInterval(ReplicaThumbnailRecovery::kRetryIntervalMs);
     connect(sourceCheckTimer_, &QTimer::timeout, this, [this] {
         // DWM can keep accepting updates for a dead source. Check independently
         // of thumbnail errors, visibility, capture and popup presentation.
-        if (source_ && !sourceWindowPresent(source_->hwnd)) {
+        if (source_ && sourcePresence(source_->hwnd) == SourcePresence::Missing) {
             closeUnavailableSource(source_->title);
             return;
         }
@@ -24,13 +25,12 @@ void ReplicaWindow::initializeSourceMonitoring()
     });
 }
 
-bool ReplicaWindow::sourceWindowPresent(std::uintptr_t hwnd) const
+SourcePresence ReplicaWindow::sourcePresence(std::uintptr_t hwnd) const
 {
     try {
-        return gateway_.windowCatalog().isWindowPresent(hwnd);
+        return services_.sources.isPresent(hwnd) ? SourcePresence::Present : SourcePresence::Missing;
     } catch (const NativeException&) {
-        // Failed enumeration is not evidence that the source has exited.
-        return true;
+        return SourcePresence::Unknown;
     }
 }
 
@@ -46,7 +46,7 @@ void ReplicaWindow::closeUnavailableSource(const QString& title)
     source_.reset();
     sourceCheckTimer_->stop();
     activation_.cancelAutomaticActivation(replicaId_);
-    statisticsCoordinator_.remove(replicaId_);
+    services_.statistics.remove(replicaId_);
     emit pixelStatisticsUnavailable();
     emit sourceUnavailable(unavailableTitle);
     close();
@@ -55,12 +55,12 @@ void ReplicaWindow::closeUnavailableSource(const QString& title)
 void ReplicaWindow::renewThumbnail()
 {
     if (!thumbnail_ || !source_ || !isVisible() || isMinimized()
-        || capturingRegion_ || frameCapturePending_ || closedNotified_) {
+        || isCapturingRegion() || regionCapture_.waitingForFrame() || closedNotified_) {
         updateThumbnail();
         return;
     }
     try {
-        gateway_.resumeThumbnailSource(source_->hwnd);
+        services_.sources.resumeThumbnailSource(source_->hwnd);
         try {
             const QSize size = thumbnail_->sourceSize();
             if (!size.isValid() || size.isEmpty()) {
@@ -72,15 +72,11 @@ void ReplicaWindow::renewThumbnail()
             }
             updateThumbnail();
         } catch (const NativeException&) {
-            thumbnailRecoveryPending_ = true;
+            thumbnailRecovery_.requestRenewal();
         }
         if (!source_ || sourceClosing_ || closedNotified_) { return; }
-        // DWM normally updates the existing relationship itself. Retain only a
-        // slow safety renewal for silent stale surfaces (no progress API exists).
-        if ((!thumbnailRecoveryPending_ && !thumbnailSafetyDeadline_.hasExpired())
-            || !thumbnailRetryDeadline_.hasExpired()) { return; }
-        thumbnailRetryDeadline_.setRemainingTime(kSourceCheckIntervalMs);
-        auto replacement = gateway_.createThumbnail(
+        if (!thumbnailRecovery_.tryBeginRenewal()) { return; }
+        auto replacement = services_.sources.createThumbnail(
             static_cast<std::uintptr_t>(winId()), source_->hwnd);
         const QSize size = replacement.sourceSize();
         if (!size.isValid() || size.isEmpty()) {
@@ -91,8 +87,7 @@ void ReplicaWindow::renewThumbnail()
         // so a failed renewal keeps the existing picture and source settings.
         replacement.update(source, thumbnailDestinationRect(), 255, true);
         thumbnail_ = std::move(replacement);
-        thumbnailRecoveryPending_ = false;
-        thumbnailSafetyDeadline_.setRemainingTime(kThumbnailSafetyRenewalMs);
+        thumbnailRecovery_.renewalSucceeded();
         if (sourceSize_ != size) {
             sourceSize_ = size;
             applyContentAspectRatio();
@@ -146,20 +141,17 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
     colorLogicEngine_.resetNotificationObservation();
     cancelRegionCapture();
     activation_.cancelAutomaticActivation(replicaId_);
-    statisticsCoordinator_.remove(replicaId_);
+    services_.statistics.remove(replicaId_);
     emit pixelStatisticsUnavailable();
     thumbnail_.reset();
     source_.reset();
-    thumbnailRecoveryPending_ = false;
-    thumbnailRetryDeadline_.setRemainingTime(0);
-    thumbnailSafetyDeadline_.setRemainingTime(kThumbnailSafetyRenewalMs);
-    selectedRegion_.reset();
+    thumbnailRecovery_.reset();
     const auto previousRegion = preserveRegion
         ? capturedRegion_
         : std::optional<QRect>{};
     capturedRegion_.reset();
     try {
-        auto thumbnail = gateway_.createThumbnail(
+        auto thumbnail = services_.sources.createThumbnail(
             static_cast<std::uintptr_t>(winId()),
             source.hwnd);
         const auto sourceSize = thumbnail.sourceSize();
@@ -198,8 +190,8 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
         source_.reset();
         activation_.cancelAutomaticActivation(replicaId_);
         sourceCheckTimer_->stop();
-        statisticsCoordinator_.remove(replicaId_);
-        if (source.hwnd != 0 && !sourceWindowPresent(source.hwnd)) {
+        services_.statistics.remove(replicaId_);
+        if (source.hwnd != 0 && sourcePresence(source.hwnd) == SourcePresence::Missing) {
             closeUnavailableSource(source.title);
             return;
         }
@@ -220,27 +212,20 @@ void ReplicaWindow::updateThumbnail()
         // DWM thumbnails are composed above the QWidget backing store. Once a
         // capture starts, showing the live thumbnail again would cover the
         // frozen QImage and make the selection appear to resume playing.
-        const bool visible = !capturingRegion_;
+        const bool visible = !isCapturingRegion();
         thumbnail_->update(source, destination, 255, visible);
     } catch (const NativeException& error) {
-        thumbnailRecoveryPending_ = true;
-        if (popupRevealed_ && source_ && sourceWindowPresent(source_->hwnd)) {
-            return;
-        }
-        // A DWM relationship can fail while the game window is still alive.
-        // Keep the source and let the monitoring timer renew the relationship;
-        // closing here would turn a transient preview failure into a lost window.
-        if (source_) {
-            const bool sourcePresent = sourceWindowPresent(source_->hwnd);
-            if (sourcePresent) {
+        const auto presence = source_ ? sourcePresence(source_->hwnd) : SourcePresence::Missing;
+        if (thumbnailRecovery_.recoverFromUpdateFailure(presence)) {
+            if (!popupRevealed_) {
                 RuntimeLogger::writeEvent(QStringLiteral("thumbnail_update_retry"), QJsonObject{
                     {QStringLiteral("replica_id"), static_cast<double>(replicaId_)},
                     {QStringLiteral("source_hwnd"), RuntimeLogger::formatWindowHandle(source_->hwnd)},
                     {QStringLiteral("operation"), error.operation()},
                     {QStringLiteral("status"), error.status()},
                 });
-                return;
             }
+            return;
         }
         const QString unavailableTitle = source_.has_value() ? source_->title : QString{};
         closeUnavailableSource(unavailableTitle);

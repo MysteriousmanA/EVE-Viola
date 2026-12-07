@@ -133,9 +133,9 @@ std::optional<std::uintptr_t> NativeException::observedForegroundHwnd() const no
 }
 
 ThumbnailHandle::ThumbnailHandle(
-    NativeFunctions functions,
+    Operations operations,
     std::uintptr_t handle) noexcept
-    : functions_(functions)
+    : operations_(operations)
     , handle_(handle)
 {
 }
@@ -146,7 +146,7 @@ ThumbnailHandle::~ThumbnailHandle() noexcept
 }
 
 ThumbnailHandle::ThumbnailHandle(ThumbnailHandle&& other) noexcept
-    : functions_(other.functions_)
+    : operations_(other.operations_)
     , handle_(std::exchange(other.handle_, 0))
 {
 }
@@ -155,7 +155,7 @@ ThumbnailHandle& ThumbnailHandle::operator=(ThumbnailHandle&& other) noexcept
 {
     if (this != &other) {
         reset();
-        functions_ = other.functions_;
+        operations_ = other.operations_;
         handle_ = std::exchange(other.handle_, 0);
     }
     return *this;
@@ -176,7 +176,7 @@ QSize ThumbnailHandle::sourceSize() const
     std::int32_t width = 0;
     std::int32_t height = 0;
     checkStatus(
-        functions_.thumbnailSourceSize(handle_, &width, &height),
+        operations_.sourceSize(handle_, &width, &height),
         QStringLiteral("读取源窗口尺寸"));
     return QSize(width, height);
 }
@@ -201,15 +201,15 @@ void ThumbnailHandle::update(
         destination.top() + destination.height(),
     };
     checkStatus(
-        functions_.updateThumbnail(handle_, sourceRect, rect, opacity, visible ? 1 : 0),
+        operations_.update(handle_, sourceRect, rect, opacity, visible ? 1 : 0),
         QStringLiteral("更新 DWM 小窗"));
 }
 
 void ThumbnailHandle::reset() noexcept
 {
     const auto handle = std::exchange(handle_, 0);
-    if (handle != 0 && functions_.destroyThumbnail != nullptr) {
-        static_cast<void>(functions_.destroyThumbnail(handle));
+    if (handle != 0 && operations_.destroy != nullptr) {
+        static_cast<void>(operations_.destroy(handle));
     }
 }
 
@@ -263,7 +263,9 @@ QList<WindowInfo> NativeGateway::listEveWindows() const
 
 WindowCatalog& NativeGateway::windowCatalog()
 {
-    if (!windowCatalog_) { windowCatalog_ = std::make_unique<WindowCatalog>(*this); }
+    if (!windowCatalog_) {
+        windowCatalog_ = std::make_unique<WindowCatalog>([this] { return listEveWindows(); });
+    }
     return *windowCatalog_;
 }
 
@@ -275,7 +277,9 @@ ThumbnailHandle NativeGateway::createThumbnail(
     checkStatus(
         functions_.createThumbnail(destinationHwnd, sourceHwnd, &handle),
         QStringLiteral("注册 DWM 小窗"));
-    return ThumbnailHandle(functions_, handle);
+    return ThumbnailHandle({
+        functions_.thumbnailSourceSize, functions_.updateThumbnail, functions_.destroyThumbnail,
+    }, handle);
 }
 
 void NativeGateway::resumeThumbnailSource(std::uintptr_t hwnd) const
@@ -345,6 +349,15 @@ std::function<QImage(std::uintptr_t)> NativeGateway::frameCaptureFunction() cons
     return [functions = functions_](std::uintptr_t hwnd) {
         NativeGateway gateway(functions);
         return gateway.captureWindow(hwnd);
+    };
+}
+
+PlannedStatisticsCapture NativeGateway::statisticsCaptureFunction() const
+{
+    return [this](std::uintptr_t hwnd, const QList<PixelStatisticsRequest>& requests) {
+        StatisticsCaptureBatch batch;
+        batch.results = captureWindowStatisticsRequests(hwnd, requests, &batch.frameSize);
+        return batch;
     };
 }
 

@@ -1,8 +1,13 @@
 #pragma once
-#include <functional>
+#include <cstdint>
 #include <exception>
+#include <functional>
+#include <optional>
+
+#include <QList>
 #include <QObject>
-#include "platform/native_gateway.h"
+
+#include "platform/window_info.h"
 
 class QTimer;
 class WindowCatalog final : public QObject {
@@ -11,8 +16,7 @@ public:
     static constexpr int kSnapshotLifetimeMs = 1500;
     using Enumerate = std::function<QList<WindowInfo>()>;
     using Clock = std::function<qint64()>;
-    explicit WindowCatalog(NativeGateway& gateway, QObject* parent = nullptr);
-    WindowCatalog(Enumerate enumerate, Clock clock, QObject* parent = nullptr);
+    explicit WindowCatalog(Enumerate enumerate, Clock clock = {}, QObject* parent = nullptr);
     [[nodiscard]] QList<WindowInfo> windows(bool forceRefresh = false);
     [[nodiscard]] bool isWindowPresent(std::uintptr_t hwnd);
     void setMonitoring(bool enabled);

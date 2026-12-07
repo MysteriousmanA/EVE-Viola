@@ -36,14 +36,20 @@ add_library(eve_viola_domain STATIC
     src/features/quick_switch/quick_switch_keys.cpp
     src/features/quick_switch/radial_account_order.h
     src/features/quick_switch/radial_account_order.cpp
+    src/features/quick_switch/radial_switch_candidates.cpp
+    src/features/quick_switch/radial_switch_candidates.h
     src/config/config_validation.h
     src/config/config_validation.cpp
     src/features/color_rule/trigger_condition.h
     src/features/color_rule/trigger_condition.cpp
+    src/features/color_rule/compiled_color_condition.cpp
+    src/features/color_rule/compiled_color_condition.h
     src/features/color_rule/color_rule_config.h
     src/features/color_rule/color_rule_config.cpp
     src/features/region_preset/region_preset_config.h
     src/features/region_preset/region_preset_config.cpp
+    src/features/region_preset/preset_service.cpp
+    src/features/region_preset/preset_service.h
     src/config/serialization/region_presets_json.h
     src/config/serialization/region_presets_json.cpp
     src/config/serialization/color_rules_json.h
@@ -61,15 +67,25 @@ add_library(eve_viola_domain STATIC
     src/config/serialization/application_options_json.h
     src/config/serialization/application_options_json.cpp
     src/config/json_config_store.cpp
+    src/config/startup_config.cpp
+    src/config/startup_config.h
     src/config/app_config.h
     src/features/color_rule/logic_binding_plan.cpp
     src/features/color_rule/logic_binding_plan.h
+    src/features/color_rule/color_logic_window_index.cpp
+    src/features/color_rule/color_logic_window_index.h
+    src/features/color_rule/runtime_color_rule_compiler.cpp
+    src/features/color_rule/runtime_color_rule_compiler.h
     src/features/color_rule/logic_binding_source.h
     src/features/color_rule/logic_replica_plan.cpp
     src/features/color_rule/logic_replica_plan.h
     src/platform/window_info.h
+    src/features/color_rule/account_trigger_history.cpp
+    src/features/color_rule/account_trigger_history.h
     src/features/color_rule/window_color_logic_engine.cpp
     src/features/color_rule/window_color_logic_engine.h
+    src/features/color_rule/window_color_logic_visuals.cpp
+    src/features/color_rule/window_color_logic_visuals.h
     src/features/color_rule/color_logic_engine.cpp
     src/features/color_rule/color_logic_engine.h
     src/features/replica/pixel_statistics.cpp
@@ -77,6 +93,16 @@ add_library(eve_viola_domain STATIC
     src/features/replica/pixel_statistics_calculator.cpp
     src/features/replica/pixel_statistics_calculator.h
     src/features/replica/replica_manager.cpp
+    src/features/replica/replica_region_capture.cpp
+    src/features/replica/replica_region_capture.h
+    src/features/replica/replica_restore_plan.cpp
+    src/features/replica/replica_restore_plan.h
+    src/features/replica/replica_sampling_plan.cpp
+    src/features/replica/replica_sampling_plan.h
+    src/features/replica/replica_sync_plan.cpp
+    src/features/replica/replica_sync_plan.h
+    src/features/replica/replica_thumbnail_recovery.cpp
+    src/features/replica/replica_thumbnail_recovery.h
     src/features/replica/replica_workspace.cpp
     src/features/replica/replica_workspace.h
     src/features/replica/replica_controller.cpp
@@ -106,12 +132,13 @@ set_tests_properties(cpp_page_feature_services_test PROPERTIES
 add_library(eve_viola_cpp_core STATIC
     src/app/activation_coordinator.cpp
     src/app/activation_coordinator.h
-    src/features/region_preset/preset_service.cpp
-    src/features/region_preset/preset_service.h
     src/runtime/runtime_policy.h
+    src/platform/window_capture_source.cpp
+    src/platform/window_capture_source.h
     src/platform/window_catalog.cpp
     src/platform/window_catalog.h
     src/platform/native_gateway.cpp
+    src/platform/native_window_resources.h
     src/runtime/performance_recorder.cpp
     src/runtime/performance_recorder.h
     src/features/quick_switch/quick_switch_service.cpp
@@ -126,10 +153,22 @@ add_library(eve_viola_cpp_core STATIC
     src/features/quick_switch/quick_switch_mouse_input.cpp
     src/features/quick_switch/quick_switch_hook_thread.cpp
     src/features/quick_switch/quick_switch_service.h
+    src/runtime/audio_feedback_manager.cpp
+    src/runtime/audio_feedback_manager.h
+    src/runtime/color_logic_feedback.cpp
+    src/runtime/color_logic_feedback.h
+    src/runtime/replica_color_logic_target.h
+    src/runtime/window_color_logic_runtime.cpp
+    src/runtime/window_color_logic_runtime.h
     src/runtime/runtime_logger.cpp
     src/runtime/runtime_logger.h
+    src/runtime/window_activation_diagnostics.cpp
+    src/runtime/window_activation_diagnostics.h
+    src/features/replica/statistics_capture.h
     src/features/replica/statistics_coordinator.cpp
     src/features/replica/statistics_coordinator.h
+    src/features/replica/statistics_result_recipients.cpp
+    src/features/replica/statistics_result_recipients.h
 )
 set_target_properties(eve_viola_cpp_core PROPERTIES AUTOMOC ON)
 target_compile_features(eve_viola_cpp_core PUBLIC cxx_std_20)
@@ -240,7 +279,7 @@ add_executable(cpp_audio_feedback_manager_test tests/audio_feedback_manager_test
 set_target_properties(cpp_audio_feedback_manager_test PROPERTIES AUTOMOC ON)
 target_compile_features(cpp_audio_feedback_manager_test PRIVATE cxx_std_20)
 target_include_directories(cpp_audio_feedback_manager_test PRIVATE src)
-target_link_libraries(cpp_audio_feedback_manager_test PRIVATE eve_viola_cpp_ui Qt6::Test)
+target_link_libraries(cpp_audio_feedback_manager_test PRIVATE eve_viola_cpp_core Qt6::Test)
 
 add_test(NAME cpp_audio_feedback_manager_test COMMAND cpp_audio_feedback_manager_test)
 set_tests_properties(cpp_audio_feedback_manager_test PROPERTIES
@@ -320,12 +359,10 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/pages/logic_list/logic_list_page.h
     src/ui/pages/logic_list/logic_list_page.cpp
     src/ui/main_window/main_window_logic_list.cpp
-    src/ui/window_color_logic_runtime.h
-    src/ui/window_color_logic_runtime.cpp
     src/ui/replica_binding.cpp
     src/ui/replica_binding.h
-    src/ui/audio_feedback_manager.cpp
-    src/ui/audio_feedback_manager.h
+    src/platform/qt_audio_channel.cpp
+    src/platform/qt_audio_channel.h
     src/ui/desktop_pet_page.cpp
     src/ui/desktop_pet/desktop_pet_constants.h
     src/ui/desktop_pet/avatar_painting.h
@@ -391,7 +428,11 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/replica_row/replica_row_drag_drop.cpp
     src/ui/replica_row/replica_row_layout.cpp
     src/ui/replica_row.h
+    src/ui/replica_restore_coordinator.cpp
+    src/ui/replica_restore_coordinator.h
     src/ui/replica_window.cpp
+    src/ui/replica_window_services.cpp
+    src/ui/replica_window_services.h
     src/ui/replica_window/replica_window_menu.cpp
     src/ui/replica_window/replica_window_input.cpp
     src/ui/replica_window/replica_window_geometry.cpp

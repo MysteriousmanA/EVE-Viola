@@ -10,5 +10,7 @@ LogicBindingPlan planLogicBinding(const LogicBindingConfig& binding,
     const QList<ColorRule>& definitions, const QList<ReplicaConfig>& templates, int firstRuntimeNumber);
 void migrateLogicBindings(AppConfig& config);
 QString logicRegionPresetId(const QString& name);
+QHash<QString, QString> logicRegionPresetNames(const QList<RegionPreset>& presets);
 QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets);
+QList<ReplicaConfig> logicRegionTemplates(const AppConfig& config);
 void migrateLogicRegionReferences(AppConfig& config);

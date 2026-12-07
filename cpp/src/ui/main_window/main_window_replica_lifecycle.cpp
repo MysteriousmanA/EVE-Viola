@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/replica_restore_coordinator.h"
 
 #include <memory>
 #include <utility>
@@ -50,9 +51,8 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
             ReplicaManager::CloseCallback removeFromManager) {
             auto window = std::make_unique<ReplicaWindow>(
                 replicaId,
-                gateway_,
+                makeReplicaWindowServices(gateway_, *statisticsCoordinator_),
                 *activation_,
-                *statisticsCoordinator_,
                 *audioFeedbackManager_,
                 [this, removeFromManager = std::move(removeFromManager)](
                     ReplicaId closedId) mutable {
@@ -117,7 +117,7 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     row->setSourceOptions(sourceOptions);
     connectReplicaSignals(createdWindow, row);
     ReplicaBinding::attach(replicaController_, *createdWindow, *row, this,
-        [this] { return restoringReplicas_; });
+        [this] { return replicaRestore_->inProgress(); });
     row->setWindowSize(createdWindow->size());
     connect(row, &ReplicaRow::saveRegionPresetRequested, this, [this, id] {
         saveRegionPresetFromReplica(id);
@@ -136,7 +136,7 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     updateFlashAggregate();
     schedulePersistReplicas();
     refreshReplicaListSize();
-    if (!restoringReplicas_) { refreshColorLogicWindows(); }
+    if (!replicaRestore_->inProgress()) { refreshColorLogicWindows(); }
     return createdWindow;
 }
 
@@ -150,7 +150,7 @@ ReplicaWindow* MainWindow::duplicateReplica(ReplicaId id)
     QList<WindowInfo> available;
     try { available = windowCatalog_->windows(); }
     catch (const NativeException&) {}
-    auto* copy = restoreReplica(config, available, source ? &*source : nullptr, true);
+    auto* copy = replicaRestore_->restoreReplica(config, available, source ? &*source : nullptr, true);
     if (copy != nullptr && replicaListPage_ != nullptr) {
         const QPointer<ReplicaRow> row(rows_.value(copy->replicaId()));
         QTimer::singleShot(0, this, [this, row] {

@@ -40,7 +40,7 @@ QRect ReplicaWindow::deviceAspectFit(
 
 void ReplicaWindow::resizeEvent(QResizeEvent* event)
 {
-    if (contentAspectRatio_ > 0.0 && !capturingRegion_) {
+    if (contentAspectRatio_ > 0.0 && !isCapturingRegion()) {
         enforceAspectRatio();
     }
     QWidget::resizeEvent(event);
@@ -159,7 +159,7 @@ void ReplicaWindow::setWheelZoomLocked(bool locked)
 
 void ReplicaWindow::resizeToScalePercentage(double percentage)
 {
-    if (frameCapturePending_) { cancelRegionCapture(); }
+    if (regionCapture_.waitingForFrame()) { cancelRegionCapture(); }
     if (!capturedRegion_.has_value() || capturedRegion_->isEmpty()
         || !std::isfinite(percentage) || percentage <= 0.0) {
         return;

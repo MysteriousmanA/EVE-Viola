@@ -7,6 +7,15 @@ QString logicRegionPresetId(const QString& name)
     return QStringLiteral("region-preset:") + name;
 }
 
+QHash<QString, QString> logicRegionPresetNames(const QList<RegionPreset>& presets)
+{
+    QHash<QString, QString> names;
+    for (const auto& preset : presets) {
+        names.insert(logicRegionPresetId(preset.name), preset.name);
+    }
+    return names;
+}
+
 QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets)
 {
     QList<ReplicaConfig> result;
@@ -20,6 +29,15 @@ QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets)
         result.append(window);
     }
     return result;
+}
+
+QList<ReplicaConfig> logicRegionTemplates(const AppConfig& config)
+{
+    auto presets = config.regionPresets;
+    for (auto& preset : presets) {
+        preset.colorTolerances = regionColorTolerances(config, preset.name);
+    }
+    return logicRegionTemplates(presets);
 }
 
 void migrateLogicRegionReferences(AppConfig& config)

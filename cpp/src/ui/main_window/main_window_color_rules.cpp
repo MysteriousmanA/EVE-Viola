@@ -1,7 +1,8 @@
 #include "ui/common/editor_dialogs.h"
 #include "ui/main_window.h"
+#include "features/color_rule/color_logic_window_index.h"
 #include "features/color_rule/logic_binding_plan.h"
-#include "ui/window_color_logic_runtime.h"
+#include "runtime/window_color_logic_runtime.h"
 
 #include "ui/pages/color_rule/color_rule_page.h"
 #include "ui/pages/color_rule/color_rule_controller.h"
@@ -88,7 +89,7 @@ QWidget* MainWindow::buildColorRulePage()
     });
     colorRuleController_ = new ColorRuleController(config_, this);
     colorRuleController_->setReplicaProvider([this] { return colorLogicTemplates(); });
-    colorRuleController_->setRegionPresetNameProvider([this] { return colorLogicRegionPresetNames(); });
+    colorRuleController_->setRegionPresetNameProvider([this] { return logicRegionPresetNames(config_.regionPresets); });
     connect(colorRuleController_, &ColorRuleController::rulesChanged, this, &MainWindow::refreshColorRules);
     connect(colorRuleController_, &ColorRuleController::persistRequested, this, &MainWindow::persistConfiguration);
     connect(colorRulePage_, &ColorRulePage::addRequested, colorRuleController_, &ColorRuleController::createColorRule);
@@ -114,65 +115,36 @@ void MainWindow::refreshColorRules()
 void MainWindow::refreshColorLogicWindows()
 {
     if (!colorRulePage_) { return; }
-    const auto replicas = colorLogicTemplates();
-    colorRulePage_->setReplicas(replicas, colorLogicRegionPresetNames());
+    const auto presetNames = logicRegionPresetNames(config_.regionPresets);
+    colorRulePage_->setReplicas(colorLogicTemplates(), presetNames);
     colorRulePage_->setRules(config_.colorRules);
-    // Resolve by binding identity first, so fine-tuned window rectangles retain their policy.
+    const auto boundPresets = boundPresetNamesByWindow(config_.logicBindings, presetNames);
     for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
         if (!it.value()) { continue; }
         const auto saved = replicaController_.desiredConfig(it.key());
-        QString name;
-        bool bound = false;
-        for (const auto& binding : config_.logicBindings) {
-            for (auto entry = binding.windowIds.cbegin(); entry != binding.windowIds.cend(); ++entry) {
-                if (entry.value() == saved.id) {
-                    name = entry.key().mid(QStringLiteral("region-preset:").size());
-                    bound = true;
-                    break;
-                }
-            }
-            if (bound) { break; }
-        }
         auto* row = rows_.value(it.key());
-        if (!bound && row) { name = row->currentRegionPresetName(); }
+        const auto name = boundPresets.value(saved.id, row ? row->currentRegionPresetName() : QString{});
         const auto targets = regionColorTolerances(config_, name);
         it.value()->setStatisticsColors(targets);
         if (row && row->statisticsColors() != targets) { row->setStatisticsColors(targets); }
     }
     refreshLogicBindings();
+    const auto ruleReferences = colorLogicReferencesByWindow(config_.colorRules);
     for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
         const auto config = replicaController_.desiredConfig(it.key());
-        windowColorLogicRuntime_->attach(config.id, it.value());
-        QStringList references;
-        for (const auto& rule : config_.colorRules) {
-            bool referenced = rule.targetReplicaId == config.id;
-            for (const auto& condition : rule.windowConditions) {
-                referenced = referenced || condition.replicaId == config.id;
-            }
-            for (const auto& setting : rule.windowSwitches) {
-                referenced = referenced || setting.replicaId == config.id;
-            }
-            if (referenced) { references.append(QStringLiteral("#%1 %2").arg(rule.number).arg(rule.note)); }
-        }
+        windowColorLogicRuntime_->attach(config.id, it.value()->colorLogicTarget());
         if (auto row = rows_.value(it.key())) {
+            QStringList references;
+            for (const auto& reference : ruleReferences.value(config.id)) {
+                references.append(QStringLiteral("#%1 %2").arg(reference.number).arg(reference.note));
+            }
             row->setColorLogicSummary(references.isEmpty() ? QStringLiteral("未被图色逻辑引用")
                 : QStringLiteral("关联图色逻辑：%1").arg(references.join(QStringLiteral("、"))));
         }
     }
 }
 
-QHash<QString, QString> MainWindow::colorLogicRegionPresetNames() const
-{
-    QHash<QString, QString> names;
-    for (const auto& preset : config_.regionPresets) {
-        names.insert(logicRegionPresetId(preset.name), preset.name);
-    }
-    return names;
-}
-
 QList<ReplicaConfig> MainWindow::colorLogicTemplates() const
 {
-    auto presets = config_.regionPresets;
-    for (auto& preset : presets) { preset.colorTolerances = regionColorTolerances(config_, preset.name); }
-    return logicRegionTemplates(presets);
+    return logicRegionTemplates(config_);
 }

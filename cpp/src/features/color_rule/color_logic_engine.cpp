@@ -1,5 +1,4 @@
 #include "features/color_rule/color_logic_engine.h"
-#include "features/color_rule/trigger_condition.h"
 
 #include <algorithm>
 #include <utility>
@@ -16,6 +15,7 @@ QList<ColorLogicEffect> ColorLogicEngine::setRules(QList<ColorRule> rules)
     notificationCondition_ = false;
     QList<ColorLogicEffect> effects;
     for (int slot = 0; slot < 2; ++slot) {
+        slots_[slot].conditions.reset();
         if (slots_[slot].ruleNumber != 0
             && std::none_of(rules.cbegin(), rules.cend(), [this, slot](const ColorRule& rule) {
                    return rule.number == slots_[slot].ruleNumber;
@@ -39,6 +39,7 @@ QList<ColorLogicEffect> ColorLogicEngine::setSlotRule(int slotIndex, int ruleNum
     notificationCondition_ = false;
     auto effects = cancelSlotFeedback(slot);
     slots_[slot].ruleNumber = ruleNumber;
+    slots_[slot].conditions.reset();
     slots_[slot].condition = false;
     slots_[slot].replayRequested = false;
     return effects;
@@ -95,7 +96,7 @@ QList<ColorLogicEffect> ColorLogicEngine::resetPendingFeedback()
 std::optional<int> ColorLogicEngine::observeNotification(const PixelStatistics& statistics)
 {
     const ColorRule* rule = enabled_ ? findRule(ruleNumberForSlot(activeSlot_)) : nullptr;
-    const bool met = rule && conditionMet(*rule, statistics);
+    const bool met = rule && conditionMet(*rule, slots_[activeSlot_ - 1], statistics);
     const bool triggered = met && !notificationCondition_;
     notificationCondition_ = met;
     return triggered ? std::optional<int>(rule->number) : std::nullopt;
@@ -116,9 +117,9 @@ QList<ColorLogicEffect> ColorLogicEngine::observe(const PixelStatistics& statist
         return {};
     }
 
-    const auto& state = slots_[slot];
+    auto& state = slots_[slot];
     const ColorRule* rule = findRule(state.ruleNumber);
-    const bool met = rule != nullptr && conditionMet(*rule, statistics);
+    const bool met = rule != nullptr && conditionMet(*rule, state, statistics);
     if (slots_[slot].busy) {
         slots_[slot].condition = met;
         return {ColorLogicEffect{
@@ -279,29 +280,25 @@ const ColorRule* ColorLogicEngine::findRule(int number) const
 }
 
 bool ColorLogicEngine::conditionMet(
-    const ColorRule& rule,
-    const PixelStatistics& statistics) const
+    const ColorRule& rule, SlotState& state, const PixelStatistics& statistics)
 {
-    const ColorRuleCondition conditions[]{rule.triggerCondition1, rule.triggerCondition2};
-    const bool anyCondition = rule.triggerConditionRelation == TriggerConditionRelation::Or;
-    int activeConditionCount = 0;
-    for (const auto& ruleCondition : conditions) {
-        if (ruleCondition.isEmpty()) {
-            continue;
-        }
-        ++activeConditionCount;
-        const auto parsed = parseTriggerCondition(ruleCondition.expression);
-        const qint64 count = statistics.count({ruleCondition.pixel, ruleCondition.tolerance});
-        const bool met = count >= 0 && parsed.has_value() && !parsed->isEmpty()
-            && evaluateTriggerCondition(*parsed, static_cast<double>(count));
-        if (anyCondition && met) {
-            return true;
-        }
-        if (!anyCondition && !met) {
-            return false;
-        }
+    if (!state.conditions) {
+        // Only compile rules that a slot actually observes.
+        state.conditions = SlotConditions{
+            compileColorCondition(rule.triggerCondition1),
+            compileColorCondition(rule.triggerCondition2),
+        };
     }
-    return !anyCondition && activeConditionCount > 0;
+    const bool anyCondition = rule.triggerConditionRelation == TriggerConditionRelation::Or;
+    bool hasCondition = false;
+    for (const auto& condition : *state.conditions) {
+        if (!condition) { continue; }
+        hasCondition = true;
+        const bool met = condition->matches(statistics);
+        if (anyCondition && met) { return true; }
+        if (!anyCondition && !met) { return false; }
+    }
+    return !anyCondition && hasCondition;
 }
 
 QList<ColorLogicEffect> ColorLogicEngine::cancelSlotFeedback(int slotIndex)

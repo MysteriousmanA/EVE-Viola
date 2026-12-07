@@ -3,11 +3,14 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "runtime/runtime_logger.h"
+#include "runtime/window_activation_diagnostics.h"
 
 class RuntimeLoggerTest final : public QObject {
     Q_OBJECT
@@ -47,6 +50,47 @@ private slots:
         QCOMPARE(event.value(QStringLiteral("value")).toInt(), 42);
         QVERIFY(RuntimeLogger::flush());
         QCOMPARE(lines(directory.path()).size(), 1);
+    }
+
+    void automaticActivationRetainsWindowDiagnostics()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto close = qScopeGuard([] { RuntimeLogger::initialize({}); });
+        RuntimeLogger::initialize(directory.path());
+        const std::uintptr_t observedForeground = 0x456;
+        QSemaphore reported;
+        auto diagnostics = windowActivationDiagnostics();
+        diagnostics.writeOutcome = [writeOutcome = std::move(diagnostics.writeOutcome), &reported](
+            const ActivationCoordinator::Outcome& outcome, const QJsonObject& before) {
+            writeOutcome(outcome, before);
+            reported.release();
+        };
+        ActivationCoordinator coordinator([observedForeground](std::uintptr_t) {
+            return observedForeground;
+        }, {}, std::move(diagnostics));
+        coordinator.queueAutomaticActivation(7, 0x123, 0,
+            QStringLiteral("test-trigger"), QStringLiteral("小窗 #7"), QStringLiteral("EVE - Test"));
+        coordinator.flushAutomaticActivationsAsync();
+        QVERIFY(reported.tryAcquire(1, 5000));
+
+        QVERIFY(RuntimeLogger::flush());
+        const auto saved = lines(directory.path());
+        QCOMPARE(saved.size(), 1);
+        const auto event = QJsonDocument::fromJson(saved.first()).object();
+        QCOMPARE(event.value(QStringLiteral("event")).toString(), QStringLiteral("window_activation"));
+        QCOMPARE(event.value(QStringLiteral("origin")).toString(), QStringLiteral("color_logic"));
+        QCOMPARE(event.value(QStringLiteral("trigger_event_id")).toString(), QStringLiteral("test-trigger"));
+        QCOMPARE(event.value(QStringLiteral("replica_id")).toInt(), 7);
+        QCOMPARE(event.value(QStringLiteral("target_hwnd")).toString(), RuntimeLogger::formatWindowHandle(0x123));
+        QCOMPARE(event.value(QStringLiteral("result")).toString(), QStringLiteral("success"));
+        QVERIFY(event.value(QStringLiteral("activation_check_foreground_available")).toBool());
+#ifdef Q_OS_WIN
+        QVERIFY(event.contains(QStringLiteral("before_foreground_hwnd")));
+        QVERIFY(event.contains(QStringLiteral("after_z_order_first_visible_hwnd")));
+        QCOMPARE(event.value(QStringLiteral("activation_check_foreground_hwnd")).toString(),
+            RuntimeLogger::formatWindowHandle(observedForeground));
+#endif
     }
 
     void thresholdAndConcurrentEventsPreserveEveryLine()

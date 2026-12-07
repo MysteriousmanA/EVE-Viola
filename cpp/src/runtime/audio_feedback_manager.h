@@ -36,6 +36,7 @@ class AudioFeedbackManager final : public QObject {
     Q_OBJECT
 
 public:
+    // Each backend is created with the parent supplied by the manager.
     using ChannelFactory = std::function<AudioChannelBackend*(QObject*)>;
 
     struct RecoveryPolicy {
@@ -44,7 +45,6 @@ public:
         int maxAttempts{4};
     };
 
-    explicit AudioFeedbackManager(QObject* parent = nullptr);
     AudioFeedbackManager(ChannelFactory factory, QObject* parent = nullptr);
     AudioFeedbackManager(
         ChannelFactory factory,

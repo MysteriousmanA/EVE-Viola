@@ -3,7 +3,8 @@
 #include <QHash>
 #include <QStringList>
 #include "config/config_types.h"
-#include "platform/native_gateway.h"
+#include "features/color_rule/runtime_color_rule_compiler.h"
+#include "platform/window_info.h"
 class ReplicaWindow;
 class WindowColorLogicRuntime;
 
@@ -27,7 +28,5 @@ private:
     QHash<QString, QString> statuses_;
     QHash<QString, ReplicaWindow*> replicas_;
     QHash<QString, QStringList> bindingWindowIds_;
-    QList<ColorRule> canonicalRules_;
-    QList<int> runtimeNumbers_;
-    int nextRuntimeNumber_{1};
+    RuntimeColorRuleCompiler ruleCompiler_;
 };

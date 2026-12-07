@@ -4,15 +4,20 @@
 #include <utility>
 #include <QTimer>
 
-WindowCatalog::WindowCatalog(NativeGateway& gateway, QObject* parent)
-    : WindowCatalog([&gateway] { return gateway.listEveWindows(); }, [] {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-    }, parent)
+namespace {
+
+qint64 steadyClockMilliseconds()
 {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+
+} // namespace
+
 WindowCatalog::WindowCatalog(Enumerate enumerate, Clock clock, QObject* parent)
-    : QObject(parent), enumerate_(std::move(enumerate)), clock_(std::move(clock))
+    : QObject(parent)
+    , enumerate_(std::move(enumerate))
+    , clock_(clock ? std::move(clock) : Clock{steadyClockMilliseconds})
 {
     timer_ = new QTimer(this);
     timer_->setInterval(5000);

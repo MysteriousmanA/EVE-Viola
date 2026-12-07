@@ -46,13 +46,13 @@
 #include <QWheelEvent>
 
 #include "config/app_config.h"
-#include "ui/audio_feedback_manager.h"
+#include "runtime/audio_feedback_manager.h"
 #include "features/replica/statistics_coordinator.h"
 #include "ui/main_window.h"
 #include "app/activation_coordinator.h"
 #include "ui/account_switch_controller.h"
 #include "ui/radial_switch_overlay.h"
-#include "ui/window_color_logic_runtime.h"
+#include "runtime/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
@@ -63,8 +63,10 @@
 #include "ui/desktop_pet_page.h"
 #include "ui/desktop_pet/floating_pet_window.h"
 #include "ui/page_partition_page.h"
+#include "ui/region_capture_controller.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
+#include "ui/screen_region_capture_overlay.h"
 #include "ui/theme.h"
 #include "ui/pixel_color_editor.h"
 #include "ui/pages/color_rule/color_rule_dialog.h"
@@ -180,12 +182,12 @@ void setMockWindow(int index, std::uintptr_t hwnd, const wchar_t* title)
 void bindGlobalRule(MainWindow& manager, ReplicaWindow* window, ColorRule rule)
 {
     auto* runtime = manager.findChild<WindowColorLogicRuntime*>();
-    const QString id = runtime->idForWindow(window);
+    const QString id = runtime->idForTarget(window->colorLogicTarget());
     rule.windowConditions = {rule.triggerCondition1};
     rule.windowConditions[0].replicaId = id;
     rule.targetReplicaId = id;
     runtime->configure({rule});
-    runtime->attach(id, window);
+    runtime->attach(id, window->colorLogicTarget());
 }
 
 QString freshConfigPath()
@@ -441,6 +443,38 @@ private slots:
         QVERIFY(history->toPlainText().contains(QStringLiteral("Alpha · 规则 #1")));
     }
 
+    void keyboardAndRadialSwitchesUseTheWindowActivator()
+    {
+        const auto previousWindowCount = mockWindowCount;
+        const auto resetWindows = qScopeGuard([previousWindowCount] {
+            mockWindowCount = previousWindowCount;
+        });
+        mockWindowCount = 2;
+        setMockWindow(0, 123, L"EVE - Alpha");
+        setMockWindow(1, 456, L"EVE - Beta");
+
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        auto* accounts = manager.findChild<AccountSwitchController*>();
+        QVERIFY(accounts);
+        const auto activationCount = mockActivationCount.load();
+        const WindowInfo target{456, QStringLiteral("EVE - Beta")};
+        accounts->setAccountTriggers({{456, {QStringLiteral("#1")}}});
+        QCOMPARE(accounts->triggerCandidates({target}), QList<WindowInfo>{target});
+
+        emit manager.quickSwitchService_->switchRequested(true, 123);
+        QCOMPARE(mockActivationCount.load(), activationCount + 1);
+        QVERIFY(accounts->triggerCandidates({target}).isEmpty());
+
+        accounts->activateRadialSwitchClient(target, 0);
+        QCOMPARE(mockActivationCount.load(), activationCount + 2);
+
+        mockWindowCount = 1;
+        accounts->activateRadialSwitchClient(target, 0);
+        QCOMPARE(mockActivationCount.load(), activationCount + 2);
+        manager.close();
+    }
+
     void radialCandidatesExcludeCurrentRecentAndInactiveAccounts()
     {
         NativeGateway gateway(functions());
@@ -452,16 +486,17 @@ private slots:
             {3, "EVE - C"}, {4, "EVE - D"}};
         accounts->setAccountTriggers({{1, {"#1 当前"}}, {2, {"#2 飘逸预警"}}});
         QCOMPARE(accounts->triggerCandidates(clients), QList<WindowInfo>{clients[1]});
-        accounts->lastVisited_[2] = accounts->clock_.elapsed();
+        const auto visitedAt = accounts->clock_.elapsed();
+        accounts->radialCandidates_.recordVisit(2, visitedAt);
         QVERIFY(accounts->triggerCandidates(clients).isEmpty());
-        accounts->lastVisited_[2] -= 11000;
+        accounts->radialCandidates_.recordVisit(2, visitedAt - 11000);
         QCOMPARE(accounts->triggerCandidates(clients), QList<WindowInfo>{clients[1]});
         auto* recentSeconds = manager.findChild<QSpinBox*>(QStringLiteral("radialSwitchRecentSeconds"));
         QVERIFY(recentSeconds);
         QCOMPARE(recentSeconds->value(), 10);
         recentSeconds->setValue(20);
         QVERIFY(accounts->triggerCandidates(clients).isEmpty());
-        accounts->lastVisited_[2] -= 10000;
+        accounts->radialCandidates_.recordVisit(2, visitedAt - 21000);
         QCOMPARE(accounts->triggerCandidates(clients), QList<WindowInfo>{clients[1]});
         accounts->setAccountTriggers({{3, {"#3 异常"}}, {4, {"#4 速度"}}});
         QCOMPARE(accounts->triggerCandidates(clients), (QList<WindowInfo>{clients[2], clients[3]}));
@@ -488,26 +523,29 @@ private slots:
         second.note = QStringLiteral("速度预警"); second.targetReplicaId = "reason-B";
         second.windowConditions[0].replicaId = "reason-B";
         runtime->configure({first, second});
-        runtime->attach("reason-A", a); runtime->attach("reason-B", b);
+        runtime->attach("reason-A", a->colorLogicTarget());
+        runtime->attach("reason-B", b->colorLogicTarget());
+        const auto& triggerLabels = accounts->radialCandidates_.triggerLabels();
         emit a->colorStatisticsChanged({10, 2, 0});
-        QCOMPARE(accounts->accountTriggers_.value(123), QStringList{QStringLiteral("#3 飘逸预警")});
+        QCOMPARE(triggerLabels.value(123), QStringList{QStringLiteral("#3 飘逸预警")});
         emit b->colorStatisticsChanged({10, 2, 0});
-        QCOMPARE(accounts->accountTriggers_.size(), 2);
-        accounts->overlay()->setTriggerLabels(accounts->accountTriggers_);
+        QCOMPARE(triggerLabels.size(), 2);
+        accounts->overlay()->setTriggerLabels(triggerLabels);
         QCOMPARE(accounts->overlay()->triggerLabels(456), QStringList{QStringLiteral("#4 速度预警")});
         emit a->colorStatisticsChanged({10, 0, 0});
         emit b->pixelStatisticsUnavailable();
-        QCOMPARE(accounts->accountTriggers_.size(), 2); // Feedback/condition ending does not erase the event.
-        runtime->recentAccountTriggers_[10].expiresAt = runtime->clock_.elapsed() + 1000;
+        QCOMPARE(triggerLabels.size(), 2); // Feedback/condition ending does not erase the event.
+        auto& history = runtime->accountTriggerHistory_;
+        history.record(first, 123, runtime->clock_.elapsed() - AccountTriggerHistory::kRetentionMs + 1000);
         runtime->refreshAccountTriggers();
-        QVERIFY(accounts->accountTriggers_.contains(123));
-        runtime->recentAccountTriggers_[10].expiresAt = runtime->clock_.elapsed();
+        QVERIFY(triggerLabels.contains(123));
+        history.record(first, 123, runtime->clock_.elapsed() - AccountTriggerHistory::kRetentionMs);
         runtime->refreshAccountTriggers();
-        QVERIFY(!accounts->accountTriggers_.contains(123));
-        QVERIFY(accounts->accountTriggers_.contains(456));
-        runtime->recentAccountTriggers_[11].expiresAt = runtime->clock_.elapsed();
+        QVERIFY(!triggerLabels.contains(123));
+        QVERIFY(triggerLabels.contains(456));
+        history.record(second, 456, runtime->clock_.elapsed() - AccountTriggerHistory::kRetentionMs);
         runtime->refreshAccountTriggers();
-        QVERIFY(accounts->accountTriggers_.isEmpty());
+        QVERIFY(triggerLabels.isEmpty());
         manager.close();
     }
 
@@ -1312,11 +1350,13 @@ private slots:
             StatisticsCapture{[](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
                 return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{10, 2, 1});
             }}, [&](auto task) { tasks.append(std::move(task)); });
-        ReplicaWindow a(1, gateway, activation, scheduler, audio);
-        ReplicaWindow b(2, gateway, activation, scheduler, audio);
-        ReplicaWindow border(3, gateway, activation, scheduler, audio);
+        ReplicaWindow a(1, makeReplicaWindowServices(gateway, scheduler), activation, audio);
+        ReplicaWindow b(2, makeReplicaWindowServices(gateway, scheduler), activation, audio);
+        ReplicaWindow border(3, makeReplicaWindowServices(gateway, scheduler), activation, audio);
         WindowColorLogicRuntime runtime(audio);
-        runtime.attach("a", &a); runtime.attach("b", &b); runtime.attach("border", &border);
+        runtime.attach("a", a.colorLogicTarget());
+        runtime.attach("b", b.colorLogicTarget());
+        runtime.attach("border", border.colorLogicTarget());
         for (auto* window : {&a, &b, &border}) {
             window->selectSource({123, "EVE - A"});
             window->setStatisticsInterval(1500);
@@ -1389,7 +1429,8 @@ private slots:
             {QStringLiteral("白色"), QStringLiteral("<2"), -1, "test-B"}};
         rule.postTriggerAction = PostTriggerAction::ReverseWait;
         runtime->configure({rule});
-        runtime->attach("test-A", a); runtime->attach("test-B", b);
+        runtime->attach("test-A", a->colorLogicTarget());
+        runtime->attach("test-B", b->colorLogicTarget());
         QSignalSpy triggered(a, &ReplicaWindow::colorLogicTriggered);
         emit a->colorStatisticsChanged({10, 2, 0});
         b->setStatisticsInterval(0);
@@ -1522,6 +1563,39 @@ private slots:
         manager.close();
     }
 
+    void cancelledSharedTriggerDoesNotStartAudio()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        auto* sample = manager.createReplica();
+        sample->selectSource({123, QStringLiteral("EVE - A")});
+        QList<ControlledLogicAudioChannel*> channels;
+        AudioFeedbackManager audio([&](QObject* parent) {
+            auto* channel = new ControlledLogicAudioChannel(parent);
+            channels.append(channel);
+            return channel;
+        });
+        WindowColorLogicRuntime runtime(audio);
+        ColorRule rule;
+        rule.number = 71;
+        rule.targetReplicaId = QStringLiteral("sample");
+        rule.triggerFeedback = TriggerFeedback::Audio;
+        rule.triggerFeedbackAudio = QStringLiteral("controlled-feedback.wav");
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, rule.targetReplicaId}};
+        runtime.configure({rule});
+        runtime.attach(rule.targetReplicaId, sample->colorLogicTarget());
+        connect(sample, &ReplicaWindow::colorLogicTriggered, &runtime, [&runtime] { runtime.configure({}); });
+        QSignalSpy triggered(sample, &ReplicaWindow::colorLogicTriggered);
+
+        emit sample->colorStatisticsChanged({10, 2, 0});
+
+        QCOMPARE(triggered.size(), 1);
+        QVERIFY(runtime.pending_.isEmpty());
+        for (const auto* channel : channels) { QCOMPARE(channel->attempt, quint64{0}); }
+        runtime.stop();
+        manager.close();
+    }
+
     void reverseWaitStopsFlashingAfterFeedback_data()
     {
         QTest::addColumn<int>("feedback");
@@ -1555,10 +1629,11 @@ private slots:
         const QColor color(46, 204, 64);
         rule.windowSwitches = {{"border", color, 0}};
         runtime.configure({rule});
-        runtime.attach("sample", sample); runtime.attach("border", border);
+        runtime.attach("sample", sample->colorLogicTarget());
+        runtime.attach("border", border->colorLogicTarget());
         bool publishedBeforeFeedback = false;
         connect(sample, &ReplicaWindow::colorLogicTriggered, &runtime, [&] {
-            publishedBeforeFeedback = runtime.accountTriggers_.contains(123);
+            publishedBeforeFeedback = runtime.accountTriggerHistory_.labels().contains(123);
         });
         QSignalSpy triggered(sample, &ReplicaWindow::colorLogicTriggered);
         const auto completeFeedback = [&] {
@@ -1571,13 +1646,13 @@ private slots:
         emit sample->colorStatisticsChanged({10, 2, 0});
         QCOMPARE(triggered.size(), 1);
         QVERIFY(publishedBeforeFeedback);
-        QVERIFY(runtime.accountTriggers_.contains(123)); // Eligible while feedback is still pending.
-        const auto remaining = runtime.recentAccountTriggers_.value(71).expiresAt - runtime.clock_.elapsed();
+        QVERIFY(runtime.accountTriggerHistory_.labels().contains(123)); // Eligible while feedback is still pending.
+        const auto remaining = runtime.accountTriggerHistory_.nextExpiry().value_or(0) - runtime.clock_.elapsed();
         QVERIFY(remaining > 9500 && remaining <= 10000);
         QCOMPARE(border->isFlashActive(), rule.triggerFeedback != TriggerFeedback::None);
         completeFeedback();
         QTRY_VERIFY(!border->isFlashActive());
-        QVERIFY(runtime.accountTriggers_.contains(123));
+        QVERIFY(runtime.accountTriggerHistory_.labels().contains(123));
         QCOMPARE(border->borderColor(), color);
         emit sample->colorStatisticsChanged({10, 2, 0});
         QCOMPARE(triggered.size(), 1); // Completion cannot rearm while the condition stays true.
@@ -1597,12 +1672,13 @@ private slots:
     {
         NativeGateway gateway(functions());
         ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
-        StatisticsCoordinator statistics(gateway);
+        StatisticsCoordinator statistics(
+            gateway.statisticsCaptureFunction(), gateway.frameCaptureFunction());
         statistics.stop(); // Deliver controlled samples without background captures.
         AudioFeedbackManager audio([](QObject* parent) {
             return new ControlledLogicAudioChannel(parent);
         });
-        ReplicaWindow sample(1, gateway, activation, statistics, audio);
+        ReplicaWindow sample(1, makeReplicaWindowServices(gateway, statistics), activation, audio);
         sample.selectSource({123, QStringLiteral("EVE - A")});
         WindowColorLogicRuntime runtime(audio);
         ColorRule first;
@@ -1617,7 +1693,7 @@ private slots:
         second.triggerFeedback = TriggerFeedback::Audio;
         second.triggerFeedbackAudio = QStringLiteral("controlled-feedback.wav");
         runtime.configure({first, second});
-        runtime.attach("sample", &sample);
+        runtime.attach("sample", sample.colorLogicTarget());
         QVERIFY(runtime.timer_.isSingleShot());
         QVERIFY(!runtime.timer_.isActive());
         emit sample.colorStatisticsChanged({10, 2, 0});
@@ -1631,17 +1707,18 @@ private slots:
         runtime.refresh();
         QTRY_VERIFY_WITH_TIMEOUT(runtime.pending_.isEmpty(), 1500);
         QVERIFY(!sample.isFlashActive());
-        QVERIFY(runtime.accountTriggers_.contains(123));
+        auto& history = runtime.accountTriggerHistory_;
+        QVERIFY(history.labels().contains(123));
         QVERIFY(runtime.timer_.isActive());
-        runtime.recentAccountTriggers_[2].expiresAt = runtime.clock_.elapsed() + 30;
+        history.record(second, 123, runtime.clock_.elapsed() - AccountTriggerHistory::kRetentionMs + 30);
         runtime.refresh();
-        QTRY_VERIFY_WITH_TIMEOUT(runtime.accountTriggers_.isEmpty(), 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(history.labels().isEmpty(), 1500);
         QVERIFY(!runtime.timer_.isActive());
 
         emit sample.colorStatisticsChanged({10, 2, 0});
-        QVERIFY(runtime.accountTriggers_.contains(123));
+        QVERIFY(history.labels().contains(123));
         sample.selectSource({456, QStringLiteral("EVE - B")});
-        QVERIFY(runtime.accountTriggers_.isEmpty());
+        QVERIFY(history.labels().isEmpty());
         QVERIFY(!runtime.timer_.isActive());
         runtime.stop();
     }
@@ -1667,7 +1744,7 @@ private slots:
         reverse.windowSwitches = {{"test-A", QColor(80, 160, 255), 0}};
 
         runtime->configure({warning, reverse}, {{"test-A", {31, 32}}});
-        runtime->attach("test-A", window);
+        runtime->attach("test-A", window->colorLogicTarget());
         QSignalSpy triggered(window, &ReplicaWindow::colorLogicTriggered);
         QCOMPARE(window->borderColor(), QColor(46, 204, 64));
         QVERIFY(!window->isFlashActive());
@@ -2378,6 +2455,95 @@ private slots:
         QCOMPARE(triggered.size(), 1);
     }
 
+    void screenRegionPresetCaptureSurvivesPreviousOverlayDeletion()
+    {
+        RuntimePolicy policy;
+        QWidget host;
+        constexpr std::uintptr_t sourceHwnd = 123;
+        WindowCaptureGeometry geometry{
+            QRect(0, 0, 200, 160), QRectF(10, 10, 100, 60),
+            QRect(20, 20, 200, 120), QStringLiteral("display")};
+        QList<std::uintptr_t> measuredSources;
+        QList<QRect> savedRegions;
+        RegionCaptureController controller(
+            {
+                [=] { return std::optional{sourceHwnd}; },
+                [&](std::uintptr_t hwnd) {
+                    measuredSources.append(hwnd);
+                    return QSize(200, 120);
+                },
+                [&](std::uintptr_t) { return std::optional{geometry}; },
+            },
+            policy, &host,
+            [](ReplicaId) { return nullptr; }, [] { return QList<ReplicaWindow*>{}; },
+            [](const QString&, int) {},
+            [&](const QRect& region, int interval, bool replace) {
+                QVERIFY(!policy.regionCapture);
+                QCOMPARE(interval, kDefaultStatisticsIntervalMs);
+                QVERIFY(replace);
+                savedRegions.append(region);
+            }, [] {});
+
+        controller.beginRegionPresetCapture();
+        QPointer<ScreenRegionCaptureOverlay> previous = host.findChild<ScreenRegionCaptureOverlay*>();
+        QVERIFY(previous);
+        QVERIFY(policy.regionCapture);
+        QTest::keyClick(previous.data(), Qt::Key_Escape);
+        QVERIFY(!policy.regionCapture);
+        QVERIFY(savedRegions.isEmpty());
+        QVERIFY(previous);
+
+        controller.beginRegionPresetCapture();
+        QCoreApplication::sendPostedEvents(previous.data(), QEvent::DeferredDelete);
+        QVERIFY(!previous);
+        auto* overlay = host.findChild<ScreenRegionCaptureOverlay*>();
+        QVERIFY(overlay && overlay->isVisible());
+        QVERIFY(policy.regionCapture);
+
+        geometry.nativeClientBounds.translate(12, 0);
+        QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(20, 25));
+        QTest::mouseRelease(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(29, 34));
+        QTest::keyClick(overlay, Qt::Key_Return);
+        QCOMPARE(savedRegions, QList<QRect>({QRect(20, 30, 20, 20)}));
+        QCOMPARE(measuredSources, QList<std::uintptr_t>({sourceHwnd, sourceHwnd}));
+        QVERIFY(!policy.regionCapture);
+    }
+
+    void screenRegionCaptureRejectsMovedReplicaSource()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        auto* replica = manager.createReplica();
+        QVERIFY(replica);
+        replica->selectSource({123, QStringLiteral("EVE - Alpha")});
+        QVERIFY(!replica->sourceFrameSize().isEmpty());
+
+        RuntimePolicy policy;
+        QWidget host;
+        WindowCaptureGeometry geometry{
+            QRect(0, 0, 200, 160), QRectF(10, 10, 100, 60),
+            QRect(20, 20, 200, 120), QStringLiteral("display")};
+        QString message;
+        RegionCaptureController controller(
+            {{}, {}, [&](std::uintptr_t) { return std::optional{geometry}; }},
+            policy, &host,
+            [replica](ReplicaId) { return replica; }, [] { return QList<ReplicaWindow*>{}; },
+            [&](const QString& text, int) { message = text; }, {}, [] {});
+        QSignalSpy captured(replica, &ReplicaWindow::regionCaptured);
+
+        controller.beginScreenRegionCapture(replica->replicaId());
+        auto* overlay = host.findChild<ScreenRegionCaptureOverlay*>();
+        QVERIFY(overlay && overlay->isVisible());
+        QVERIFY(policy.regionCapture);
+        geometry.nativeClientBounds.translate(12, 0);
+        QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(20, 25));
+        QTest::mouseRelease(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(29, 34));
+        QTest::keyClick(overlay, Qt::Key_Return);
+        QCOMPARE(captured.size(), 0);
+        QCOMPARE(message, QStringLiteral("游戏窗口位置或尺寸已变化，已取消本次框选"));
+        QVERIFY(!policy.regionCapture);
+    }
+
     void replicaRowEnablesPresetSaveOnlyAfterRegionCapture()
     {
         ReplicaRow row(3);
@@ -3086,6 +3252,71 @@ private slots:
         auto* copyInterval = copyRow->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
         QVERIFY(copyInterval != nullptr);
         QCOMPARE(copyInterval->currentData().toInt(), 1500);
+    }
+
+    void syncToReplacesTargetWithACopyAndKeepsTheSource()
+    {
+        const auto restoreSources = qScopeGuard([count = mockWindowCount,
+            first = mockWindows[0], second = mockWindows[1]] {
+            mockWindowCount = count;
+            mockWindows[0] = first;
+            mockWindows[1] = second;
+        });
+        const WindowInfo source{123, QStringLiteral("EVE - Alpha")};
+        const WindowInfo target{456, QStringLiteral("EVE - Beta")};
+        setMockWindow(0, source.hwnd, L"EVE - Alpha");
+        setMockWindow(1, target.hwnd, L"EVE - Beta");
+        mockWindowCount = 2;
+
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        auto* sourceReplica = manager.createReplica();
+        auto* oldTarget = manager.createReplica();
+        QVERIFY(sourceReplica);
+        QVERIFY(oldTarget);
+        sourceReplica->selectSource(source);
+        oldTarget->selectSource(target);
+        const auto sourceId = sourceReplica->replicaId();
+        const auto oldTargetId = oldTarget->replicaId();
+        const auto sourceConfigId = manager.replicaController_.desiredConfig(sourceId).id;
+        const QRect region(10, 20, 300, 150);
+        sourceReplica->setCapturedRegion(region);
+        sourceReplica->setStatisticsInterval(2500);
+        QSignalSpy targetClosed(oldTarget, &ReplicaWindow::closed);
+
+        bool selectedTarget = false;
+        QTimer::singleShot(0, &manager, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) { return; }
+            const auto* choices = dialog->findChild<QListWidget*>(QStringLiteral("syncTargetWindowList"));
+            if (!choices || choices->count() != 1
+                || choices->item(0)->data(Qt::UserRole).value<WindowInfo>().hwnd != target.hwnd) {
+                dialog->reject();
+                return;
+            }
+            selectedTarget = true;
+            dialog->accept();
+        });
+
+        emit manager.replicaRows().first()->syncToRequested();
+
+        QVERIFY(selectedTarget);
+        QCOMPARE(targetClosed.count(), 1);
+        QTRY_VERIFY(!manager.replicaController_.contains(oldTargetId));
+        QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
+        const auto replicas = manager.replicaWindows();
+        QCOMPARE(replicas.first(), sourceReplica);
+        QVERIFY(sourceReplica->source());
+        QCOMPARE(sourceReplica->source()->hwnd, source.hwnd);
+        const auto* copy = replicas.last();
+        QVERIFY(copy->source());
+        QCOMPARE(copy->source()->hwnd, target.hwnd);
+        QCOMPARE(copy->capturedRegion(), std::optional<QRect>(region));
+        QCOMPARE(copy->statisticsIntervalMs(), 2500);
+        const auto copyConfig = manager.replicaController_.desiredConfig(copy->replicaId());
+        QVERIFY(!copyConfig.id.isEmpty());
+        QVERIFY(copyConfig.id != sourceConfigId);
+        manager.close();
     }
 
     void borderFlashDimmsNonTriggeredReplicas()

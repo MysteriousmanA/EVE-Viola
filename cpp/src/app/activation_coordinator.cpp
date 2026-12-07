@@ -1,17 +1,10 @@
 #include "app/activation_coordinator.h"
 #include <algorithm>
-#include <iterator>
 #include <utility>
 #include <chrono>
 #include <QtConcurrent/QtConcurrentRun>
 #include "config/app_config.h"
 #include "platform/native_gateway.h"
-#include "runtime/runtime_logger.h"
-#ifdef Q_OS_WIN
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#endif
 namespace {
 [[nodiscard]] std::int64_t steadyClockMilliseconds() noexcept
 {
@@ -20,118 +13,12 @@ namespace {
         .count();
 }
 
-#ifdef Q_OS_WIN
-QJsonObject describeWindow(const QString& prefix, HWND hwnd)
-{
-    const bool isWindow = hwnd != nullptr && IsWindow(hwnd) != FALSE;
-    QString title;
-    QString processName;
-    DWORD processId = 0;
-    bool processNameAvailable = false;
-    bool isVisible = false;
-    bool isTopmost = false;
-
-    if (isWindow) {
-        wchar_t titleBuffer[1024]{};
-        const int titleLength = GetWindowTextW(
-            hwnd, titleBuffer, static_cast<int>(std::size(titleBuffer)));
-        if (titleLength > 0) {
-            title = QString::fromWCharArray(titleBuffer, titleLength);
-        }
-
-        GetWindowThreadProcessId(hwnd, &processId);
-        isVisible = IsWindowVisible(hwnd) != FALSE;
-        const auto extendedStyle = static_cast<ULONG_PTR>(
-            GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-        isTopmost = (extendedStyle & WS_EX_TOPMOST) != 0;
-
-        if (processId != 0) {
-            HANDLE process = OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
-            if (process != nullptr) {
-                wchar_t imagePath[32768]{};
-                DWORD imagePathLength = static_cast<DWORD>(std::size(imagePath));
-                if (QueryFullProcessImageNameW(
-                        process, 0, imagePath, &imagePathLength) != FALSE) {
-                    QString fullPath = QString::fromWCharArray(
-                        imagePath, static_cast<qsizetype>(imagePathLength));
-                    const qsizetype separator = fullPath.lastIndexOf(QChar(u'\\'));
-                    processName = separator >= 0
-                        ? fullPath.mid(separator + 1)
-                        : std::move(fullPath);
-                    processNameAvailable = !processName.isEmpty();
-                }
-                CloseHandle(process);
-            }
-        }
-    }
-
-    return QJsonObject{
-        {prefix + QStringLiteral("_hwnd"),
-         RuntimeLogger::formatWindowHandle(
-             reinterpret_cast<std::uintptr_t>(hwnd))},
-        {prefix + QStringLiteral("_title"), title},
-        {prefix + QStringLiteral("_process_id"), static_cast<double>(processId)},
-        {prefix + QStringLiteral("_process_name"), processName},
-        {prefix + QStringLiteral("_process_name_available"), processNameAvailable},
-        {prefix + QStringLiteral("_is_window"), isWindow},
-        {prefix + QStringLiteral("_is_visible"), isVisible},
-        {prefix + QStringLiteral("_is_topmost"), isTopmost},
-    };
-}
-
-BOOL CALLBACK findFrontmostVisibleWindow(HWND hwnd, LPARAM parameter)
-{
-    if (IsWindowVisible(hwnd) == FALSE) {
-        return TRUE;
-    }
-    *reinterpret_cast<HWND*>(parameter) = hwnd;
-    return FALSE;
-}
-#endif
-
-QJsonObject captureWindowState(const QString& phase)
-{
-#ifdef Q_OS_WIN
-    QJsonObject fields = describeWindow(
-        phase + QStringLiteral("_foreground"), GetForegroundWindow());
-
-    HWND frontmostWindow = nullptr;
-    EnumWindows(findFrontmostVisibleWindow,
-                reinterpret_cast<LPARAM>(&frontmostWindow));
-    const QJsonObject frontmostFields = describeWindow(
-        phase + QStringLiteral("_z_order_first_visible"), frontmostWindow);
-    for (auto iterator = frontmostFields.constBegin();
-         iterator != frontmostFields.constEnd();
-         ++iterator) {
-        fields.insert(iterator.key(), iterator.value());
-    }
-    return fields;
-#else
-    Q_UNUSED(phase);
-    return {};
-#endif
-}
-
-QJsonObject describeActivationCheckForeground(
-    std::optional<std::uintptr_t> hwnd)
-{
-#ifdef Q_OS_WIN
-    if (hwnd.has_value()) {
-        return describeWindow(
-            QStringLiteral("activation_check_foreground"),
-            reinterpret_cast<HWND>(*hwnd));
-    }
-#else
-    Q_UNUSED(hwnd);
-#endif
-    return {};
-}
-
 } // namespace
-ActivationCoordinator::ActivationCoordinator(Activate activate, Clock clock)
+
+ActivationCoordinator::ActivationCoordinator(Activate activate, Clock clock, Diagnostics diagnostics)
     : activate_(std::move(activate))
     , clock_(clock ? std::move(clock) : Clock{steadyClockMilliseconds})
+    , diagnostics_(std::move(diagnostics))
     , automaticActivationMouseQuietPeriodMs_(kDefaultAutomaticActivationMouseQuietPeriodMs)
 {
 }
@@ -205,7 +92,8 @@ void ActivationCoordinator::queueAutomaticActivation(
     }
     const auto existing = pendingAutomaticActivations_.find(replicaId);
     if (existing != pendingAutomaticActivations_.end()) {
-        logAutomaticActivationOutcome(
+        reportOutcome(
+            diagnostics_,
             replicaId,
             existing->second,
             QStringLiteral("skipped"),
@@ -240,7 +128,8 @@ void ActivationCoordinator::cancelAutomaticActivation(std::uint64_t replicaId)
     }
     const auto pending = pendingAutomaticActivations_.find(replicaId);
     if (pending != pendingAutomaticActivations_.end()) {
-        logAutomaticActivationOutcome(
+        reportOutcome(
+            diagnostics_,
             replicaId,
             pending->second,
             QStringLiteral("skipped"),
@@ -250,47 +139,21 @@ void ActivationCoordinator::cancelAutomaticActivation(std::uint64_t replicaId)
     activeAutomaticTriggers_.erase(replicaId);
 }
 
-void ActivationCoordinator::logAutomaticActivationOutcome(
+void ActivationCoordinator::reportOutcome(
+    const Diagnostics& diagnostics,
     std::uint64_t replicaId,
     const AutomaticActivationRequest& request,
     const QString& result,
     const QString& reason,
-    QJsonObject windowStateBefore,
+    const QJsonObject& windowStateBefore,
     std::optional<std::uintptr_t> activationCheckForegroundHwnd)
 {
-    QJsonObject fields{
-        {QStringLiteral("origin"), QStringLiteral("color_logic")},
-        {QStringLiteral("trigger_event_id"), request.triggerEventId},
-        {QStringLiteral("replica_id"), static_cast<double>(replicaId)},
-        {QStringLiteral("small_window"), request.smallWindowName},
-        {QStringLiteral("target_window_title"), request.sourceWindowTitle},
-        {QStringLiteral("target_hwnd"), RuntimeLogger::formatWindowHandle(request.hwnd)},
-        {QStringLiteral("result"), result},
-        {QStringLiteral("reason"), reason},
-    };
-
-    for (auto iterator = windowStateBefore.constBegin();
-         iterator != windowStateBefore.constEnd();
-         ++iterator) {
-        fields.insert(iterator.key(), iterator.value());
+    if (diagnostics.writeOutcome) {
+        diagnostics.writeOutcome({
+            replicaId, request.hwnd, request.triggerEventId, request.smallWindowName,
+            request.sourceWindowTitle, result, reason, activationCheckForegroundHwnd,
+        }, windowStateBefore);
     }
-    const QJsonObject activationCheckFields = describeActivationCheckForeground(
-        activationCheckForegroundHwnd);
-    for (auto iterator = activationCheckFields.constBegin();
-         iterator != activationCheckFields.constEnd();
-         ++iterator) {
-        fields.insert(iterator.key(), iterator.value());
-    }
-    fields.insert(
-        QStringLiteral("activation_check_foreground_available"),
-        activationCheckForegroundHwnd.has_value());
-    const QJsonObject windowStateAfter = captureWindowState(QStringLiteral("after"));
-    for (auto iterator = windowStateAfter.constBegin();
-         iterator != windowStateAfter.constEnd();
-         ++iterator) {
-        fields.insert(iterator.key(), iterator.value());
-    }
-    RuntimeLogger::writeEvent(QStringLiteral("window_activation"), std::move(fields));
 }
 
 void ActivationCoordinator::flushAutomaticActivations()
@@ -308,8 +171,8 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
     collectAutomaticActivation();
     // Multiple replicas can schedule a flush in the same event-loop turn.
     if (pendingAutomaticActivations_.empty()) { return; }
-    const QJsonObject windowStateBefore = asynchronous
-        ? QJsonObject{} : captureWindowState(QStringLiteral("before"));
+    const QJsonObject windowStateBefore = !asynchronous && diagnostics_.captureBefore
+        ? diagnostics_.captureBefore() : QJsonObject{};
     auto pending = std::move(pendingAutomaticActivations_);
     pendingAutomaticActivations_.clear();
 
@@ -321,7 +184,8 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
 
     if (triggered.size() != 1 || pending.size() != 1) {
         for (const auto& [replicaId, request] : pending) {
-            logAutomaticActivationOutcome(
+            reportOutcome(
+                diagnostics_,
                 replicaId,
                 request,
                 QStringLiteral("skipped"),
@@ -333,7 +197,8 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
 
     const auto& [replicaId, request] = *pending.cbegin();
     if (hasRecentInputActivity()) {
-        logAutomaticActivationOutcome(
+        reportOutcome(
+            diagnostics_,
             replicaId,
             request,
             QStringLiteral("skipped"),
@@ -343,7 +208,7 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
     }
 
     if (automaticActivation_.isRunning()) {
-        logAutomaticActivationOutcome(replicaId, request, QStringLiteral("skipped"),
+        reportOutcome(diagnostics_, replicaId, request, QStringLiteral("skipped"),
             QStringLiteral("activation_in_progress"), windowStateBefore);
         return;
     }
@@ -351,7 +216,7 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
         const auto now = clock_();
         if (request.cooldownMs > 0 && lastCooldownActivation_
             && now - *lastCooldownActivation_ < request.cooldownMs) {
-            logAutomaticActivationOutcome(replicaId, request, QStringLiteral("skipped"),
+            reportOutcome(diagnostics_, replicaId, request, QStringLiteral("skipped"),
                 QStringLiteral("activation_cooldown"));
             return;
         }
@@ -359,22 +224,23 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
         automaticActivationReplicaId_ = replicaId;
         automaticActivationCancelled_ = std::make_shared<std::atomic<bool>>(false);
         automaticActivation_ = QtConcurrent::run(
-            [activate = activate_, clock = clock_, replicaId, request,
+            [activate = activate_, clock = clock_, diagnostics = diagnostics_, replicaId, request,
              cancelled = automaticActivationCancelled_]() -> std::optional<std::int64_t> {
-                const auto before = captureWindowState(QStringLiteral("before"));
+                const auto before = diagnostics.captureBefore
+                    ? diagnostics.captureBefore() : QJsonObject{};
                 if (cancelled->load()) {
-                    logAutomaticActivationOutcome(replicaId, request, QStringLiteral("skipped"),
+                    reportOutcome(diagnostics, replicaId, request, QStringLiteral("skipped"),
                         QStringLiteral("activation_cancelled"), before);
                     return std::nullopt;
                 }
                 try {
                     const auto observed = activate(request.hwnd);
                     const auto completed = clock();
-                    logAutomaticActivationOutcome(replicaId, request, QStringLiteral("success"),
+                    reportOutcome(diagnostics, replicaId, request, QStringLiteral("success"),
                         {}, before, observed);
                     return completed;
                 } catch (const NativeException& error) {
-                    logAutomaticActivationOutcome(replicaId, request, QStringLiteral("failed"),
+                    reportOutcome(diagnostics, replicaId, request, QStringLiteral("failed"),
                         QStringLiteral("%1 (status %2)").arg(error.operation()).arg(error.status()),
                         before, error.observedForegroundHwnd());
                     return std::nullopt;
@@ -389,7 +255,8 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
                 request.hwnd,
                 request.cooldownMs,
                 &activationCheckForegroundHwnd)) {
-            logAutomaticActivationOutcome(
+            reportOutcome(
+                diagnostics_,
                 replicaId,
                 request,
                 QStringLiteral("success"),
@@ -397,7 +264,8 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
                 windowStateBefore,
                 activationCheckForegroundHwnd);
         } else {
-            logAutomaticActivationOutcome(
+            reportOutcome(
+                diagnostics_,
                 replicaId,
                 request,
                 QStringLiteral("skipped"),
@@ -405,7 +273,8 @@ void ActivationCoordinator::flushAutomaticActivations(bool asynchronous)
                 windowStateBefore);
         }
     } catch (const NativeException& error) {
-        logAutomaticActivationOutcome(
+        reportOutcome(
+            diagnostics_,
             replicaId,
             request,
             QStringLiteral("failed"),

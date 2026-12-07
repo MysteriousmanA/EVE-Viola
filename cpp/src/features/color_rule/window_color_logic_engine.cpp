@@ -1,5 +1,4 @@
 #include "features/color_rule/window_color_logic_engine.h"
-#include "features/color_rule/trigger_condition.h"
 #include "features/replica/pixel_statistics.h"
 #include <utility>
 
@@ -17,7 +16,7 @@ void WindowColorLogicEngine::configure(const QList<ColorRule>& rules, bool prese
         else {
             State state{rule, rule.enabled};
             for (const auto& condition : rule.windowConditions) {
-                state.conditions.append(parseTriggerCondition(condition.expression));
+                state.conditions.append({condition.replicaId, compileColorCondition(condition)});
             }
             updated.append(std::move(state));
         }
@@ -26,16 +25,18 @@ void WindowColorLogicEngine::configure(const QList<ColorRule>& rules, bool prese
     stateIndexes_.clear();
     inputs_.clear();
     for (qsizetype i = 0; i < states_.size(); ++i) {
-        const auto& rule = states_.at(i).rule;
-        if (!stateIndexes_.contains(rule.number)) { stateIndexes_.insert(rule.number, i); }
+        const auto& state = states_.at(i);
+        const int ruleNumber = state.rule.number;
+        if (!stateIndexes_.contains(ruleNumber)) { stateIndexes_.insert(ruleNumber, i); }
         // Include inactive rules too. A jump or toggle can enable them without
         // reconfiguration. Preserve rule order and visit each rule once per sample.
-        for (const auto& c : rule.windowConditions) {
-            if (c.replicaId.isEmpty() || c.isEmpty() || !pixelColorValue(c.pixel).isValid()) { continue; }
-            auto& input = inputs_[c.replicaId];
+        for (const auto& [replicaId, condition] : state.conditions) {
+            if (replicaId.isEmpty() || !condition || !pixelColorValue(condition->target.color).isValid()) {
+                continue;
+            }
+            auto& input = inputs_[replicaId];
             if (input.rules.isEmpty() || input.rules.last() != i) { input.rules.append(i); }
-            const PixelColorTarget target{c.pixel, c.tolerance};
-            if (!input.colors.contains(target)) { input.colors.append(target); }
+            if (!input.colors.contains(condition->target)) { input.colors.append(condition->target); }
         }
     }
     if (!preserveUnchanged) { samples_.clear(); }
@@ -59,19 +60,12 @@ bool WindowColorLogicEngine::conditionMet(int number, qint64 now) const
 
 bool WindowColorLogicEngine::conditionMet(const State& state, qint64 now) const
 {
-    if (!state.active || state.rule.windowConditions.isEmpty()) { return false; }
+    if (!state.active || state.conditions.isEmpty()) { return false; }
     const bool any = state.rule.triggerConditionRelation == TriggerConditionRelation::Or;
-    qsizetype index = 0;
-    for (const auto& condition : state.rule.windowConditions) {
-        const auto& parsed = state.conditions.at(index++);
-        const auto sample = samples_.constFind(condition.replicaId);
-        bool met = false;
-        if (!condition.replicaId.isEmpty() && !condition.isEmpty()
-            && sample != samples_.cend() && now < sample->expiresAt) {
-            const auto count = sample->statistics.count({condition.pixel, condition.tolerance});
-            met = count >= 0 && parsed && !parsed->isEmpty()
-                && evaluateTriggerCondition(*parsed, static_cast<double>(count));
-        }
+    for (const auto& [replicaId, condition] : state.conditions) {
+        const auto sample = samples_.constFind(replicaId);
+        const bool met = !replicaId.isEmpty() && condition && sample != samples_.cend()
+            && now < sample->expiresAt && condition->matches(sample->statistics);
         if (any && met) { return true; }
         if (!any && !met) { return false; }
     }

@@ -15,7 +15,7 @@
 #include <QString>
 
 #include "config/app_config.h"
-#include "ui/audio_feedback_manager.h"
+#include "runtime/audio_feedback_manager.h"
 #include "platform/native_gateway.h"
 #include "features/replica/replica_manager.h"
 #include "features/replica/replica_controller.h"
@@ -25,6 +25,7 @@
 class AccountSwitchController;
 class ActivationCoordinator;
 class RegionCaptureController;
+class ReplicaRestoreCoordinator;
 class WindowCatalog;
 class QLabel;
 class QFrame;
@@ -86,7 +87,6 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
-    [[nodiscard]] bool loadConfiguration(QString& loadError);
     void showConfigurationLoadWarning(const QString& loadError);
     void initializeAccountSwitchController();
     void initializeRegionCaptureController();
@@ -106,12 +106,6 @@ private:
     void forceQuit();
     void refreshSummary();
     void updateFlashAggregate();
-    ReplicaWindow* restoreReplica(
-        const ReplicaConfig& config,
-        const QList<WindowInfo>& availableWindows,
-        const WindowInfo* sourceOverride = nullptr,
-        bool useDefaultPosition = false);
-    void restoreConfiguredReplicas();
     [[nodiscard]] ReplicaWindow* createReplica(
         const QList<WindowInfo>& sourceOptions);
     [[nodiscard]] ReplicaConfig replicaConfigFor(
@@ -133,8 +127,6 @@ private:
     void setupGameRestoreMonitoring();
     void setupPagePartitionEveMonitoring();
     void updatePagePartitionEvePresence();
-    void restorePendingGameWindows();
-    void retryReplicaRegionRestore(ReplicaId id, int remainingAttempts);
     [[nodiscard]] QWidget* buildHomePage();
     [[nodiscard]] QWidget* buildReplicaListPage();
     [[nodiscard]] QWidget* buildRegionPresetPage();
@@ -156,11 +148,8 @@ private:
     void refreshRegionPresets();
     void refreshColorRules();
     void refreshColorLogicWindows();
-    QHash<QString, QString> colorLogicRegionPresetNames() const;
     QList<ReplicaConfig> colorLogicTemplates() const;
     QWidget* buildLogicListPage();
-    QList<ReplicaConfig> synchronizeLogicBindingReplicas(
-        const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing = true);
     void refreshLogicBindings(bool force = false, bool createMissing = false);
     void persistConfiguration();
 
@@ -204,5 +193,5 @@ private:
     bool quitRequested_{false};
     bool closing_{false};
     bool configurationWritable_{true};
-    bool restoringReplicas_{false};
+    std::unique_ptr<ReplicaRestoreCoordinator> replicaRestore_;
 };

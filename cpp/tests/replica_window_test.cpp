@@ -19,8 +19,12 @@
 #endif
 
 #include "ui/replica_window.h"
+#include "platform/qt_audio_channel.h"
+#include "platform/native_gateway.h"
 #include "app/activation_coordinator.h"
 #include "platform/window_catalog.h"
+#include "features/replica/statistics_coordinator.h"
+#include "runtime/audio_feedback_manager.h"
 
 namespace {
 
@@ -195,25 +199,25 @@ private slots:
     {
         std::vector<std::unique_ptr<ReplicaWindow>> windows;
         for (int id = 1; id <= 40; ++id) {
-            auto window = std::make_unique<ReplicaWindow>(id, *gateway_, *activation_,
-                *statisticsCoordinator_, *audioFeedbackManager_);
+            auto window = std::make_unique<ReplicaWindow>(id, windowServices(), *activation_, *audioFeedbackManager_);
             window->setStatisticsInterval(0);
             window->selectSource({123, QStringLiteral("EVE - Alpha")});
             windows.push_back(std::move(window));
         }
+        using SourcePresence = ReplicaThumbnailRecovery::SourcePresence;
         const int before = state_.enumerateCount;
-        for (const auto& window : windows) { QVERIFY(window->sourceWindowPresent(123)); }
+        for (const auto& window : windows) { QCOMPARE(window->sourcePresence(123), SourcePresence::Present); }
         QCOMPARE(state_.enumerateCount, before + 1);
         state_.enumerateStatus = -3;
         QVERIFY_EXCEPTION_THROWN(static_cast<void>(gateway_->windowCatalog().windows(true)), NativeException);
         const int failed = state_.enumerateCount;
-        for (const auto& window : windows) { QVERIFY(window->sourceWindowPresent(123)); }
+        for (const auto& window : windows) { QCOMPARE(window->sourcePresence(123), SourcePresence::Unknown); }
         QCOMPARE(state_.enumerateCount, failed);
         state_.enumerateStatus = 0;
         state_.count = 0;
         static_cast<void>(gateway_->windowCatalog().windows(true));
         const int refreshed = state_.enumerateCount;
-        for (const auto& window : windows) { QVERIFY(!window->sourceWindowPresent(123)); }
+        for (const auto& window : windows) { QCOMPARE(window->sourcePresence(123), SourcePresence::Missing); }
         QCOMPARE(state_.enumerateCount, refreshed);
     }
 
@@ -224,7 +228,7 @@ private slots:
         rule.triggerCondition1 = {QStringLiteral("红色"), QStringLiteral(">=1")};
         rule.triggerFeedback = TriggerFeedback::Popup;
         rule.postTriggerAction = PostTriggerAction::Jump;
-        ReplicaWindow window(81, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(81, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
         window.setColorRules({rule});
@@ -271,7 +275,7 @@ private slots:
         state_.captureWidth = 3;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(0, 255, 0), qRgb(16, 240, 16), qRgb(48, 79, 91)};
-        ReplicaWindow window(77, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(77, windowServices(), *activation_, *audioFeedbackManager_);
         ColorRule rule;
         rule.number = 1;
         rule.triggerCondition1 = {QStringLiteral("#00ff00"), QStringLiteral(">=2"), 16};
@@ -305,7 +309,7 @@ private slots:
                 image.fill(Qt::black);
                 return image;
             }, nullptr);
-        ReplicaWindow window(99, *gateway_, *activation_, coordinator, *audioFeedbackManager_);
+        ReplicaWindow window(99, makeReplicaWindowServices(*gateway_, coordinator), *activation_, *audioFeedbackManager_);
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
         window.setStatisticsInterval(0);
         window.show();
@@ -336,8 +340,9 @@ private slots:
         activation_ = std::make_unique<ActivationCoordinator>([this](std::uintptr_t hwnd) {
             return gateway_->activateWindow(hwnd);
         });
-        statisticsCoordinator_ = std::make_unique<StatisticsCoordinator>(*gateway_);
-        audioFeedbackManager_ = std::make_unique<AudioFeedbackManager>();
+        statisticsCoordinator_ = std::make_unique<StatisticsCoordinator>(
+            gateway_->statisticsCaptureFunction(), gateway_->frameCaptureFunction());
+        audioFeedbackManager_ = std::make_unique<AudioFeedbackManager>(createQtAudioChannel);
     }
 
     void cleanup()
@@ -381,7 +386,7 @@ private slots:
 
     void startsFramelessTopmostWithInstruction()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
 
         QVERIFY(window.windowFlags().testFlag(Qt::FramelessWindowHint));
         QVERIFY(window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
@@ -391,7 +396,7 @@ private slots:
 
     void automaticActivationCooldownUsesFiveSecondDefaultAndHalfSecondSteps()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
 
         QCOMPARE(window.property("automaticActivationCooldownMs").toInt(), 5000);
         window.setProperty("automaticActivationCooldownMs", 1000);
@@ -405,7 +410,7 @@ private slots:
     void emptyEnumerationCreatesDisabledMenuEntry()
     {
         state_.count = 0;
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         const std::unique_ptr<QMenu> menu(window.buildContextMenu());
         auto* sourceMenu = menu->actions().first()->menu();
 
@@ -418,7 +423,7 @@ private slots:
     {
         setRecord(state_);
         int closedCount = 0;
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_, [&closedCount](ReplicaId) {
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_, [&closedCount](ReplicaId) {
             ++closedCount;
         });
         window.resize(800, 600);
@@ -443,7 +448,7 @@ private slots:
 
     void safetyRenewalRecoversWhenPropertyUpdatesKeepAnOldFrame()
     {
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.show();
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
@@ -465,8 +470,8 @@ private slots:
         window.renewThumbnail();
         QCOMPARE(window.thumbnail_->nativeHandle(), originalHandle);
         QCOMPARE(state_.displayedRevision, 1);
-        QCOMPARE(window.thumbnailSafetyDeadline_.remainingTime() > 50000, true);
-        window.thumbnailSafetyDeadline_.setRemainingTime(0);
+        QVERIFY(window.thumbnailRecovery_.safetyDeadline_.remainingTime() > 50000);
+        window.thumbnailRecovery_.safetyDeadline_.setRemainingTime(0);
         window.sourceCheckTimer_->setInterval(30);
         QTRY_COMPARE_WITH_TIMEOUT(state_.displayedRevision, 2, 500);
         QVERIFY(window.thumbnail_->nativeHandle() != originalHandle);
@@ -486,7 +491,7 @@ private slots:
 
     void thumbnailRenewalSkipsHiddenAndMinimizedViews()
     {
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
         const int resumesBefore = state_.resumeCount;
@@ -514,7 +519,7 @@ private slots:
 
     void healthyThumbnailIsReusedAcrossRefreshResizeAndShow()
     {
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.show();
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
@@ -543,7 +548,7 @@ private slots:
 
     void brokenThumbnailRecoversAndFailedRebuildsAreRateLimited()
     {
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.show();
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
@@ -556,16 +561,16 @@ private slots:
         QCOMPARE(state_.createCount, attempts);
         QCOMPARE(window.thumbnail_->nativeHandle(), originalHandle);
         state_.createStatus = 0;
-        window.thumbnailRetryDeadline_.setRemainingTime(0);
+        window.thumbnailRecovery_.retryDeadline_.setRemainingTime(0);
         window.renewThumbnail();
         QVERIFY(window.thumbnail_->nativeHandle() != originalHandle);
-        QVERIFY(!window.thumbnailRecoveryPending_);
+        QVERIFY(!window.thumbnailRecovery_.renewalPending_);
         QCOMPARE(state_.lastDestroyedThumbnail, originalHandle);
     }
 
     void minimizedSourceResumesWithoutClickOrActivation()
     {
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.show();
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
@@ -600,13 +605,13 @@ private slots:
     void failedThumbnailRenewalKeepsExistingRelationship()
     {
         QFETCH(int, failureStage);
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.show();
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
         const auto originalHandle = window.thumbnail_->nativeHandle();
         QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
-        window.thumbnailRecoveryPending_ = true;
+        window.thumbnailRecovery_.requestRenewal();
         if (failureStage == 0) { state_.createStatus = -3; }
         if (failureStage == 1) { state_.sourceStatus = -7; }
         if (failureStage == 2) { state_.rejectedThumbnail = originalHandle + 1; }
@@ -625,7 +630,7 @@ private slots:
         state_.sourceStatus = 0;
         state_.rejectedThumbnail = 0;
         state_.resumeStatus = 0;
-        window.thumbnailRetryDeadline_.setRemainingTime(0);
+        window.thumbnailRecovery_.retryDeadline_.setRemainingTime(0);
         window.renewThumbnail();
         QVERIFY(window.thumbnail_->nativeHandle() != originalHandle);
         QCOMPARE(state_.lastDestroyedThumbnail, originalHandle);
@@ -635,7 +640,7 @@ private slots:
 
     void shortLeftClickActivatesSelectedSource()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.show();
         window.selectSource(WindowInfo{123, QStringLiteral("EVE - Alpha")});
 
@@ -652,7 +657,7 @@ private slots:
 
     void disabledClickRaiseStillActivatesSelectedSource()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.show();
         window.selectSource(WindowInfo{123, QStringLiteral("EVE - Alpha")});
         window.setRaiseOnClickEnabled(false);
@@ -671,7 +676,7 @@ private slots:
 
     void movementBeforeLongPressThresholdDoesNotMoveWindow()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.move(100, 100);
         window.show();
         window.selectSource(WindowInfo{123, QStringLiteral("EVE - Alpha")});
@@ -714,7 +719,7 @@ private slots:
         ActivationCoordinator activation([&gateway](std::uintptr_t hwnd) {
             return gateway.activateWindow(hwnd);
         });
-        ReplicaWindow window(1, gateway, activation, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, makeReplicaWindowServices(gateway, *statisticsCoordinator_), activation, *audioFeedbackManager_);
         window.setStatisticsInterval(0);
         window.selectSource({123, QStringLiteral("EVE - Alpha")});
         auto release = qScopeGuard([] { activationRelease.release(); });
@@ -725,7 +730,8 @@ private slots:
         window.setAutomaticActivationEnabled(false);
         window.hide();
         bool popupCompleted = false;
-        window.executeSharedColorLogic(1, 1, true, [&popupCompleted] { popupCompleted = true; });
+        window.announceSharedColorLogic(1);
+        QVERIFY(window.showSharedColorLogicPopup(1, [&popupCompleted] { popupCompleted = true; }));
         QVERIFY(window.isVisible());
         QVERIFY(!popupCompleted);
         window.handleSourceClick();
@@ -757,8 +763,7 @@ private slots:
         ActivationCoordinator activation([&gateway](std::uintptr_t hwnd) {
             return gateway.activateWindow(hwnd);
         });
-        auto window = std::make_unique<ReplicaWindow>(1, gateway, activation,
-            *statisticsCoordinator_, *audioFeedbackManager_);
+        auto window = std::make_unique<ReplicaWindow>(1, makeReplicaWindowServices(gateway, *statisticsCoordinator_), activation, *audioFeedbackManager_);
         window->setStatisticsInterval(0);
         window->selectSource({123, QStringLiteral("EVE - Alpha")});
         const auto release = qScopeGuard([] { activationRelease.release(); });
@@ -770,7 +775,7 @@ private slots:
 
     void longLeftPressEnablesDraggingWithoutActivation()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.move(100, 100);
         window.show();
         window.selectSource(WindowInfo{123, QStringLiteral("EVE - Alpha")});
@@ -803,7 +808,7 @@ private slots:
     void sourceSizeFailureDestroysNewThumbnail()
     {
         state_.sourceStatus = -7;
-        ReplicaWindow window(3, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(3, windowServices(), *activation_, *audioFeedbackManager_);
 
         window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
 
@@ -817,7 +822,7 @@ private slots:
         state_.count = 0;
         state_.updateStatus = -9;
         int closedCount = 0;
-        ReplicaWindow window(4, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_, [&closedCount](ReplicaId) {
+        ReplicaWindow window(4, windowServices(), *activation_, *audioFeedbackManager_, [&closedCount](ReplicaId) {
             ++closedCount;
         });
         QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
@@ -834,7 +839,7 @@ private slots:
     void sourceDisappearanceClosesStationaryWindow()
     {
         setRecord(state_);
-        ReplicaWindow window(80, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(80, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
         window.show();
         QCoreApplication::processEvents();
@@ -849,7 +854,7 @@ private slots:
 
     void sourceLossCannotRebindOrReshowClosingReplica()
     {
-        ReplicaWindow window(82, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(82, windowServices(), *activation_, *audioFeedbackManager_);
         const WindowInfo source{123, QStringLiteral("EVE Online - Alpha")};
         window.selectSource(source);
         window.show();
@@ -878,7 +883,7 @@ private slots:
 
     void bindingAnExitedSourceClosesInsteadOfLeavingAnErrorWindow()
     {
-        ReplicaWindow window(83, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(83, windowServices(), *activation_, *audioFeedbackManager_);
         window.show();
         QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
         QSignalSpy closed(&window, &ReplicaWindow::closed);
@@ -902,7 +907,7 @@ private slots:
     void sourceLossClosesHiddenAndPopupReplicas()
     {
         QFETCH(int, mode);
-        ReplicaWindow window(84, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(84, windowServices(), *activation_, *audioFeedbackManager_);
         window.selectSource({123, QStringLiteral("EVE Online - Alpha")});
         if (mode != 0) { window.show(); }
         if (mode == 1) { window.popupRevealed_ = true; }
@@ -921,7 +926,7 @@ private slots:
     void previewFailureWithLiveSourceRenewsWithoutClosing()
     {
         setRecord(state_);
-        ReplicaWindow window(81, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(81, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy unavailable(&window, &ReplicaWindow::sourceUnavailable);
         state_.updateStatus = -9;
         window.show();
@@ -943,7 +948,7 @@ private slots:
 
     void enumerationFailureDoesNotCloseLiveReplica()
     {
-        ReplicaWindow window(85, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(85, windowServices(), *activation_, *audioFeedbackManager_);
         window.selectSource({123, QStringLiteral("EVE Online - Alpha")});
         window.show();
         state_.enumerateStatus = -3;
@@ -960,7 +965,7 @@ private slots:
     void wheelZoomScalesWindowKeepingAspectAndThumbnailFilled()
     {
         setRecord(state_);
-        ReplicaWindow window(5, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(5, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1004,7 +1009,7 @@ private slots:
 
     void wheelZoomHonorsMinimumSize()
     {
-        ReplicaWindow window(6, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(6, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(200, 130);
         window.show();
         QCoreApplication::processEvents();
@@ -1025,7 +1030,7 @@ private slots:
 
     void minimumSizeTracksContentAspectWithThirtyPixelShortestEdge()
     {
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         QCOMPARE(window.minimumSize(), QSize(30, 30));
 
         setRecord(state_);
@@ -1054,7 +1059,7 @@ private slots:
     void contextMenuContainsCaptureRegionBetweenActions()
     {
         setRecord(state_);
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
 
         const std::unique_ptr<QMenu> menu(window.buildContextMenu());
@@ -1072,7 +1077,7 @@ private slots:
     void contextMenuAppliesConfiguredRegionPreset()
     {
         setRecord(state_);
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
         window.setRegionPresets({
             {QStringLiteral("总览"), QRect(120, 80, 640, 480), 1500},
@@ -1102,7 +1107,7 @@ private slots:
         setRecord(state_);
         int capturedRegions = 0;
         QRect capturedRect;
-        ReplicaWindow window(2, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(2, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1144,7 +1149,7 @@ private slots:
     {
         setRecord(state_);
         int capturedRegions = 0;
-        ReplicaWindow window(3, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(3, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1168,7 +1173,7 @@ private slots:
     void captureRegionKeepsThumbnailHiddenDuringRefresh()
     {
         setRecord(state_);
-        ReplicaWindow window(31, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(31, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1200,7 +1205,7 @@ private slots:
     {
         setRecord(state_);
         int capturedRegions = 0;
-        ReplicaWindow window(4, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(4, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1220,12 +1225,41 @@ private slots:
         QCOMPARE(state_.lastVisible, 1);
     }
 
+    void captureRegionIgnoresReleaseFromBeforeFrameWasReady()
+    {
+        ReplicaWindow window(31, windowServices(), *activation_, *audioFeedbackManager_);
+        window.setStatisticsInterval(0);
+        window.selectSource({123, QStringLiteral("EVE Online - Alpha")});
+        window.show();
+        QSignalSpy captured(&window, &ReplicaWindow::regionCaptured);
+
+        window.beginRegionCapture();
+        QVERIFY(!window.isCapturingRegion());
+        const QPoint point(120, 90);
+        const QPointF globalPoint(window.mapToGlobal(point));
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(point), globalPoint,
+            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &press);
+
+        QTRY_VERIFY(window.isCapturingRegion());
+        QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point), globalPoint,
+            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &release);
+        QVERIFY(!window.selectedRegion());
+        QTest::keyClick(&window, Qt::Key_Return);
+
+        QVERIFY(!window.isCapturingRegion());
+        QVERIFY(!window.capturedRegion());
+        QCOMPARE(captured.size(), 0);
+        QCOMPARE(state_.lastVisible, 1);
+    }
+
     void secondCaptureFreezesCurrentRegionNotFullFrame()
     {
         setRecord(state_);
         state_.captureWidth = 1920;
         state_.captureHeight = 1080;
-        ReplicaWindow window(5, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(5, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1256,7 +1290,7 @@ private slots:
     {
         setRecord(state_);
         QString regionDescription;
-        ReplicaWindow window(6, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(6, windowServices(), *activation_, *audioFeedbackManager_);
         connect(&window, &ReplicaWindow::regionCaptureChanged, [&](const QString& description) {
             regionDescription = description;
         });
@@ -1280,7 +1314,7 @@ private slots:
     void switchingSourcePreservesUsableRegionAndClips()
     {
         setRecord(state_);
-        ReplicaWindow window(40, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(40, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1301,7 +1335,7 @@ private slots:
     {
         setRecord(state_);
         QString regionDescription;
-        ReplicaWindow window(41, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(41, windowServices(), *activation_, *audioFeedbackManager_);
         connect(&window, &ReplicaWindow::regionCaptureChanged, [&](const QString& description) {
             regionDescription = description;
         });
@@ -1326,7 +1360,7 @@ private slots:
         state_.width = 300;
         state_.height = 200;
         QString regionDescription;
-        ReplicaWindow window(42, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(42, windowServices(), *activation_, *audioFeedbackManager_);
         connect(&window, &ReplicaWindow::regionCaptureChanged, [&](const QString& description) {
             regionDescription = description;
         });
@@ -1340,7 +1374,7 @@ private slots:
     void selectingFullWindowClearsCapturedRegion()
     {
         setRecord(state_);
-        ReplicaWindow window(50, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(50, windowServices(), *activation_, *audioFeedbackManager_);
         window.resize(800, 600);
         window.show();
         QCoreApplication::processEvents();
@@ -1362,7 +1396,7 @@ private slots:
         setRecord(state_);
         int capturedRegions = 0;
         QRect capturedRect;
-        ReplicaWindow window(60, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(60, windowServices(), *activation_, *audioFeedbackManager_);
         connect(&window, &ReplicaWindow::regionCaptured, [&](const QRect& region) {
             ++capturedRegions;
             capturedRect = region;
@@ -1385,7 +1419,7 @@ private slots:
         state_.width = 300;
         state_.height = 200;
         QString regionDescription;
-        ReplicaWindow window(61, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(61, windowServices(), *activation_, *audioFeedbackManager_);
         connect(&window, &ReplicaWindow::regionCaptureChanged, [&](const QString& description) {
             regionDescription = description;
         });
@@ -1403,7 +1437,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(70, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(70, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy flashChanged(&window, &ReplicaWindow::flashStateChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1433,7 +1467,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(73, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(73, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("红态"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -1456,7 +1490,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(74, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(74, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("红态"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -1479,7 +1513,7 @@ private slots:
         state_.captureHeight = 1;
         state_.captureColors = {
             qRgb(255, 0, 0), qRgb(255, 0, 0), qRgb(0, 0, 0)};
-        ReplicaWindow window(71, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(71, windowServices(), *activation_, *audioFeedbackManager_);
         ColorRule rule;
         rule.number = 1;
         rule.note = QStringLiteral("红白同时满足");
@@ -1507,7 +1541,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(72, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(72, windowServices(), *activation_, *audioFeedbackManager_);
         ColorRule oneCondition;
         oneCondition.number = 1;
         oneCondition.triggerCondition1 = {
@@ -1538,7 +1572,7 @@ private slots:
             qRgb(255, 255, 255),
             qRgb(0, 0, 0),
         };
-        ReplicaWindow window(7, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(7, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy statistics(&window, &ReplicaWindow::pixelStatisticsChanged);
         QSignalSpy unavailable(&window, &ReplicaWindow::pixelStatisticsUnavailable);
 
@@ -1560,7 +1594,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 255, 255)};
-        ReplicaWindow window(8, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(8, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy statistics(&window, &ReplicaWindow::pixelStatisticsChanged);
         QSignalSpy unavailable(&window, &ReplicaWindow::pixelStatisticsUnavailable);
 
@@ -1588,7 +1622,7 @@ private slots:
         state_.captureColors = {
             qRgb(255, 0, 0), qRgb(255, 0, 0), qRgb(255, 0, 0), qRgb(0, 0, 0),
         };
-        ReplicaWindow window(9, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(9, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1614,7 +1648,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(11, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(11, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1651,7 +1685,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(10, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(10, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1676,7 +1710,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(10, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(10, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1700,7 +1734,7 @@ private slots:
 
     void enabledSlotColorsTheWindowBorder()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         QCOMPARE(window.borderColor(), QColor(255, 255, 255));
 
         window.setColorLogicSlotColor(2, QColor(255, 0, 0));
@@ -1718,7 +1752,7 @@ private slots:
 
     void middleClickTogglesOnlyActiveColorLogicSlot()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
 
         QTest::mouseClick(&window, Qt::MiddleButton);
@@ -1738,7 +1772,7 @@ private slots:
 
     void sharedLogicBorderAndMiddleClickUseRuntimeSwitch()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         window.setGlobalColorLogicManaged(true);
         QSignalSpy toggleRequested(&window, &ReplicaWindow::sharedLogicToggleRequested);
         window.setSharedLogicBorderColor(QColor(255, 80, 80));
@@ -1753,7 +1787,7 @@ private slots:
     void middleClickDoesNotActivateOrRaiseReplica()
     {
 #ifdef Q_OS_WIN
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         MSG message{};
         message.message = WM_MOUSEACTIVATE;
         message.lParam = MAKELPARAM(HTCLIENT, WM_MBUTTONDOWN);
@@ -1768,7 +1802,7 @@ private slots:
 
     void middleLongPressTogglesColorLogicEnabled()
     {
-        ReplicaWindow window(1, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy enabledChanged(&window, &ReplicaWindow::colorLogicEnabledChanged);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
 
@@ -1796,7 +1830,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(20, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(20, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("循环"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -1816,7 +1850,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(21, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(21, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("等待"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -1847,7 +1881,7 @@ private slots:
         state_.captureColors = {
             qRgb(255, 0, 0), qRgb(255, 0, 0), qRgb(255, 255, 255), qRgb(255, 255, 255),
         };
-        ReplicaWindow window(44, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(44, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1886,7 +1920,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(45, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(45, windowServices(), *activation_, *audioFeedbackManager_);
         QSignalSpy slotChanged(&window, &ReplicaWindow::activeColorLogicSlotChanged);
         window.setStatisticsInterval(1500);
         window.setColorRules({
@@ -1911,7 +1945,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(46, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(46, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("等待"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -1943,7 +1977,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(30, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(30, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("弹窗"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -1967,8 +2001,8 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow first(30, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
-        ReplicaWindow second(31, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow first(30, windowServices(), *activation_, *audioFeedbackManager_);
+        ReplicaWindow second(31, windowServices(), *activation_, *audioFeedbackManager_);
         for (auto* window : {&first, &second}) {
             window->setStatisticsInterval(1500);
             window->setColorRules({
@@ -1992,7 +2026,7 @@ private slots:
         state_.captureWidth = 2;
         state_.captureHeight = 1;
         state_.captureColors = {qRgb(255, 0, 0), qRgb(255, 0, 0)};
-        ReplicaWindow window(31, *gateway_, *activation_, *statisticsCoordinator_, *audioFeedbackManager_);
+        ReplicaWindow window(31, windowServices(), *activation_, *audioFeedbackManager_);
         window.setStatisticsInterval(1500);
         window.setColorRules({
             {1, QStringLiteral("弹窗"), QStringLiteral("红色"), QStringLiteral(">=2"),
@@ -2021,6 +2055,11 @@ private:
     std::unique_ptr<NativeGateway> gateway_;
     std::unique_ptr<ActivationCoordinator> activation_;
     std::unique_ptr<StatisticsCoordinator> statisticsCoordinator_;
+    ReplicaWindowServices windowServices() const
+    {
+        return makeReplicaWindowServices(*gateway_, *statisticsCoordinator_);
+    }
+
     std::unique_ptr<AudioFeedbackManager> audioFeedbackManager_;
 };
 

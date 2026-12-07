@@ -1,7 +1,8 @@
 #include "ui/logic_binding_runtime.h"
+#include <utility>
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
-#include "ui/window_color_logic_runtime.h"
+#include "runtime/window_color_logic_runtime.h"
 #include "ui/replica_window.h"
 
 LogicBindingRuntime::LogicBindingRuntime(WindowColorLogicRuntime& logic, QObject* parent)
@@ -30,11 +31,7 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     statuses_.clear();
     bindingWindowIds_.clear();
 
-    QList<ColorRule> runtimeRules;
-    QList<ColorRule> canonicalRules;
-    QList<int> runtimeNumbers;
-    QHash<int, int> canonicalNumbers;
-    int nextRuleNumber = 1;
+    QList<QList<ColorRule>> readyChains;
     for (const auto& binding : bindings) {
         if (!binding.enabled) { statuses_.insert(binding.id, QStringLiteral("已停用")); continue; }
         if (binding.sourceTitle.isEmpty()) {
@@ -46,7 +43,7 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
             continue;
         }
 
-        auto plan = planLogicBinding(binding, rules, templates, nextRuleNumber);
+        auto plan = planLogicBinding(binding, rules, templates, 1);
         if (!plan.error.isEmpty()) { statuses_.insert(binding.id, plan.error); continue; }
 
         const auto source = resolved.value(binding.id);
@@ -66,56 +63,17 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
         }
 
         bindingWindowIds_.insert(binding.id, windowIds);
-        QHash<int, int> definitionNumbers;
-        for (const auto& rule : plan.rules) { definitionNumbers.insert(rule.number, rule.definitionNumber); }
-        for (const auto& rule : plan.rules) {
-            // Two list entries can reference opposite states of the same chain and
-            // share all their small windows. They must share execution state too.
-            auto canonical = rule;
-            canonical.number = rule.definitionNumber;
-            canonical.enabled = false;
-            canonical.jumpToRule = definitionNumbers.value(rule.jumpToRule);
-            for (auto& setting : canonical.windowSwitches) {
-                setting.middleClickRule = definitionNumbers.value(setting.middleClickRule);
-            }
-            const auto existing = canonicalRules.indexOf(canonical);
-            if (existing >= 0) {
-                canonicalNumbers.insert(rule.number, runtimeRules.at(existing).number);
-            } else {
-                // Rule identity follows its definition and windows, not its position
-                // among the currently available game processes.
-                const auto previous = canonicalRules_.indexOf(canonical);
-                const int number = previous >= 0 ? runtimeNumbers_.at(previous) : nextRuntimeNumber_++;
-                auto runtimeRule = rule;
-                runtimeRule.number = number;
-                canonicalRules.append(canonical);
-                runtimeNumbers.append(number);
-                runtimeRules.append(runtimeRule);
-                canonicalNumbers.insert(rule.number, number);
-            }
-        }
-        nextRuleNumber += plan.rules.size();
+        readyChains.append(std::move(plan.rules));
         statuses_.insert(binding.id, QStringLiteral("已绑定 · %1 个小窗").arg(plan.windows.size()));
     }
 
-    QHash<QString, QPair<int, int>> middleClickSwitches;
-    for (auto& rule : runtimeRules) {
-        rule.jumpToRule = canonicalNumbers.value(rule.jumpToRule);
-        for (auto& setting : rule.windowSwitches) {
-            setting.middleClickRule = canonicalNumbers.value(setting.middleClickRule);
-            if (setting.middleClickRule > 0 && !middleClickSwitches.contains(setting.replicaId)) {
-                middleClickSwitches.insert(setting.replicaId, {rule.number, setting.middleClickRule});
-            }
-        }
-    }
-    canonicalRules_ = canonicalRules;
-    runtimeNumbers_ = runtimeNumbers;
-    logic_.configure(runtimeRules, middleClickSwitches);
+    const auto runtimeRules = ruleCompiler_.compile(readyChains);
+    logic_.configure(runtimeRules.rules, runtimeRules.middleClickSwitches);
     for (auto it = bindingWindowIds_.cbegin(); it != bindingWindowIds_.cend(); ++it) {
         for (const auto& windowId : it.value()) {
             auto* window = replicas_.value(windowId, nullptr);
             if (!window) { continue; }
-            logic_.attach(windowId, window);
+            logic_.attach(windowId, window->colorLogicTarget());
         }
     }
 }

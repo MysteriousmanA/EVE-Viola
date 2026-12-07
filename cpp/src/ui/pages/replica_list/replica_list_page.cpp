@@ -1,8 +1,6 @@
 #include "ui/pages/replica_list/replica_list_page.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
-#include "features/replica/statistics_coordinator.h"
-#include "features/replica_list/statistics_workload_estimator.h"
 #include "ui/common/page_widgets.h"
 #include <algorithm>
 #include <utility>
@@ -19,19 +17,9 @@
 #include <QTimer>
 #include <QMap>
 #include <QMessageBox>
-ReplicaListPage::ReplicaListPage(StatisticsCoordinator &statisticsCoordinator, QWidget *parent)
-    : QWidget(parent), statisticsCoordinator_(statisticsCoordinator)
+ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *parent)
+    : QWidget(parent), estimateWorkload_(std::move(estimateWorkload))
 {
-    connect(&statisticsCoordinator_, &StatisticsCoordinator::workloadChanged, this,
-            [this](std::uintptr_t hwnd) {
-        for (auto group = collapsedGroups_.cbegin(); group != collapsedGroups_.cend(); ++group) {
-            if (group.key() != group.value().first()) { continue; }
-            const auto *window = windows_.value(group.key());
-            if (hwnd == 0 || (window && window->source() && window->source()->hwnd == hwnd)) {
-                refreshCollapsedStatistics(group.value());
-            }
-        }
-    });
     auto *page = this;
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(12, 10, 12, 10);
@@ -192,10 +180,21 @@ void ReplicaListPage::refreshCollapsedStatistics(const QList<ReplicaId> &members
     }
     const auto *window = windows_.value(members.first());
     const auto workload = window && window->source()
-        ? statisticsCoordinator_.estimateSourceWorkload(window->source()->hwnd)
+        ? estimateWorkload_(window->source()->hwnd)
         : StatisticsWorkloadEstimate{};
     representative->setCollapsedStatistics(active, members.size(), details.join(QLatin1Char('\n')),
                                              workload);
+}
+
+void ReplicaListPage::refreshSourceWorkload(std::uintptr_t hwnd)
+{
+    for (auto group = collapsedGroups_.cbegin(); group != collapsedGroups_.cend(); ++group) {
+        if (group.key() != group.value().first()) { continue; }
+        const auto *window = windows_.value(group.key());
+        if (hwnd == 0 || (window && window->source() && window->source()->hwnd == hwnd)) {
+            refreshCollapsedStatistics(group.value());
+        }
+    }
 }
 
 void ReplicaListPage::refreshReplicaGroups()

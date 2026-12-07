@@ -1,11 +1,16 @@
 #pragma once
+#include <cstdint>
+#include <functional>
+
 #include <QObject>
 #include <QPoint>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QList>
 #include <QStringList>
 #include "features/quick_switch/quick_switch_config.h"
-#include "platform/native_gateway.h"
+#include "features/quick_switch/radial_switch_candidates.h"
+#include "platform/window_info.h"
 class QWidget;
 class QTimer;
 class QuickSwitchService;
@@ -14,7 +19,10 @@ class RadialSwitchOverlay;
 class AccountSwitchController final : public QObject {
     Q_OBJECT
 public:
-    AccountSwitchController(NativeGateway& gateway, WindowCatalog& catalog,
+    // The activator returns the observed foreground window.
+    using ActivateWindow = std::function<std::uintptr_t(std::uintptr_t)>;
+
+    AccountSwitchController(ActivateWindow activateWindow, WindowCatalog& catalog,
         const QuickSwitchConfig& config, QuickSwitchService& service, QWidget* host);
     ~AccountSwitchController() override;
     void stop();
@@ -39,9 +47,8 @@ signals:
 private:
     friend class MainWindowTest;
     void recordForegroundVisit();
-    bool eligibleTrigger(quintptr hwnd) const;
     QList<WindowInfo> triggerCandidates(const QList<WindowInfo>& clients) const;
-    NativeGateway& gateway_;
+    ActivateWindow activateWindow_;
     WindowCatalog& catalog_;
     const QuickSwitchConfig& config_;
     QuickSwitchService& quickSwitchService_;
@@ -51,8 +58,7 @@ private:
     QTimer* foregroundVisitTimer_{};
     QElapsedTimer clock_;
     QElapsedTimer holdClock_;
-    QHash<quintptr, qint64> lastVisited_;
-    QHash<quintptr, QStringList> accountTriggers_;
+    RadialSwitchCandidates radialCandidates_;
     bool stopped_{};
     bool quickSwitchCaptureActive_{};
     bool radialSwitchKeyHeld_{};

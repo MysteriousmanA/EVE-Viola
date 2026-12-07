@@ -1,6 +1,7 @@
 #include "ui/main_window.h"
+#include "ui/replica_restore_coordinator.h"
 #include "app/activation_coordinator.h"
-#include "ui/window_color_logic_runtime.h"
+#include "runtime/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
 
 #include <QCloseEvent>
@@ -26,7 +27,8 @@ MainWindow::~MainWindow()
     logicBindingRuntime_->stop();
     windowColorLogicRuntime_->stop();
     closing_ = true;
-    regionCaptureController_->finishScreenRegionCapture({}, false);
+    replicaRestore_->stop();
+    regionCaptureController_->cancelScreenRegionCapture();
     accountSwitchController_->stop();
     if (quickSwitchService_ != nullptr) {
         quickSwitchService_->stop();
@@ -38,7 +40,7 @@ MainWindow::~MainWindow()
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     saveWindowPlacement();
-    regionCaptureController_->finishScreenRegionCapture({}, false);
+    regionCaptureController_->cancelScreenRegionCapture();
     if (config_.keepInTray && trayIcon_ != nullptr && trayIcon_->isVisible()
         && !quitRequested_) {
         hide();
@@ -49,6 +51,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         logicBindingRuntime_->stop();
         windowColorLogicRuntime_->stop();
         closing_ = true;
+        replicaRestore_->stop();
         setEnabled(false);
         persistConfiguration();
         accountSwitchController_->stop();

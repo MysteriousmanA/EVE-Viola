@@ -1,5 +1,5 @@
 #include "ui/main_window.h"
-#include "ui/window_color_logic_runtime.h"
+#include "runtime/window_color_logic_runtime.h"
 
 #include <QStatusBar>
 #include "ui/page_partition_page.h"

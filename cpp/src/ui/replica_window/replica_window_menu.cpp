@@ -10,7 +10,7 @@ QMenu* ReplicaWindow::buildContextMenu()
     auto* menu = new QMenu;
     auto* sourceMenu = menu->addMenu(QStringLiteral("选择完整窗口"));
     try {
-        const auto windows = gateway_.listEveWindows();
+        const auto windows = services_.sources.listSources();
         if (windows.isEmpty()) {
             auto* empty = sourceMenu->addAction(QStringLiteral("未找到 EVE 窗口"));
             empty->setEnabled(false);
@@ -29,7 +29,7 @@ QMenu* ReplicaWindow::buildContextMenu()
 
     auto* captureAction = menu->addAction(QStringLiteral("截取区域"));
     captureAction->setEnabled(
-        thumbnail_.has_value() && !capturingRegion_);
+        thumbnail_.has_value() && !isCapturingRegion());
     connect(captureAction, &QAction::triggered, this, &ReplicaWindow::beginRegionCapture);
 
     auto* presetsMenu = menu->addMenu(QStringLiteral("应用区域预设"));

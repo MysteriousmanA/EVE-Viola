@@ -21,7 +21,7 @@ void ReplicaWindow::paintEvent(QPaintEvent* event)
     QPainter painter(this);
 
     QRegion backdrop(rect());
-    if (thumbnail_.has_value() || capturingRegion_) {
+    if (thumbnail_.has_value() || isCapturingRegion()) {
         backdrop -= QRegion(displayRect());
     }
     painter.save();
@@ -29,14 +29,12 @@ void ReplicaWindow::paintEvent(QPaintEvent* event)
     painter.fillRect(rect(), QColor(0x05, 0x09, 0x0C));
     painter.restore();
 
-    if (capturingRegion_ && !frozenFrame_.isNull()) {
+    if (isCapturingRegion()) {
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(displayRect(), frozenFrame_, thumbnailDestinationRect());
+        painter.drawImage(displayRect(), regionCapture_.frame(), thumbnailDestinationRect());
 
-        QRect selection = selectedRegion_.value_or(
-            QRect(captureOrigin_, captureCurrent_));
+        const QRect selection = regionCapture_.selectionPreview();
         if (!selection.isEmpty()) {
-            selection = selection.normalized();
             painter.fillRect(selection, QColor(0, 170, 255, 40));
 
             QPen pen(QColor(0, 170, 255), 1, Qt::SolidLine);
@@ -69,11 +67,11 @@ void ReplicaWindow::setVisible(bool visible)
 {
     visible = visible && !sourceClosing_ && !closedNotified_
         && desktopPetMode_ == DesktopPetMode::Resident && !presentationSuppressed_;
-    if (!visible && frameCapturePending_) { cancelRegionCapture(); }
+    if (!visible && regionCapture_.waitingForFrame()) { cancelRegionCapture(); }
     QWidget::setVisible(visible);
     if (!visible) {
         popupRevealed_ = false;
-        popupRevealedFeedbackId_ = 0;
+        localPopupCompleted_ = {};
     }
 }
 

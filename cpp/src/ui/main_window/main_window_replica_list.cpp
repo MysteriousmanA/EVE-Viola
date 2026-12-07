@@ -12,7 +12,11 @@ void MainWindow::reorderReplicaRow(ReplicaId sourceId, ReplicaId targetId, bool 
 
 QWidget* MainWindow::buildReplicaListPage()
 {
-    replicaListPage_ = new ReplicaListPage(*statisticsCoordinator_);
+    replicaListPage_ = new ReplicaListPage([statistics = statisticsCoordinator_](std::uintptr_t hwnd) {
+        return statistics->estimateSourceWorkload(hwnd);
+    });
+    connect(statisticsCoordinator_, &StatisticsCoordinator::workloadChanged,
+        replicaListPage_, &ReplicaListPage::refreshSourceWorkload);
     connect(replicaListPage_, &ReplicaListPage::persistRequested, this, &MainWindow::schedulePersistReplicas);
     connect(replicaListPage_, &ReplicaListPage::sizeLockChanged, this, [this](bool locked) {
         config_.lockReplicaSize = locked;

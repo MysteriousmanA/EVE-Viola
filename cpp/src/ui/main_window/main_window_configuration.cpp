@@ -1,8 +1,6 @@
 #include "ui/main_window.h"
+#include "ui/replica_restore_coordinator.h"
 #include "app/activation_coordinator.h"
-#include "features/color_rule/color_rule_config.h"
-#include "features/color_rule/logic_binding_plan.h"
-#include "features/region_preset/preset_service.h"
 
 #include <QMessageBox>
 #include <QStatusBar>
@@ -12,30 +10,6 @@
 #include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/page_partition_page.h"
 #include "ui/replica_window.h"
-
-bool MainWindow::loadConfiguration(QString& loadError)
-{
-    const bool loaded = configStore_.load(config_, &loadError);
-    configurationWritable_ = loaded;
-    if (loaded) { migrateWindowColorLogic(config_); }
-    // Older caches can have saved presets without a selected startup slot.
-    // Prefer preset 1 in that case instead of restoring the last session's geometry.
-    if (loaded && config_.defaultPresetSlot == 0 && config_.presets[0].hasConfig) {
-        config_.defaultPresetSlot = 1;
-    }
-    bool presetLoaded = false;
-    if (loaded && config_.defaultPresetSlot >= 1 && config_.defaultPresetSlot <= kPresetCount) {
-        const auto& preset = config_.presets[config_.defaultPresetSlot - 1];
-        presetLoaded = preset.hasConfig;
-        if (presetLoaded) { config_.replicas = preset.replicas; }
-    }
-    if (loaded) { migrateLogicBindings(config_); migrateLogicRegionReferences(config_); }
-    // Reconcile migrated bindings against the same saved window snapshot.
-    if (presetLoaded) {
-        static_cast<void>(PresetService::load(config_, config_.defaultPresetSlot - 1));
-    }
-    return loaded;
-}
 
 void MainWindow::initializePersistenceTimer()
 {
@@ -103,7 +77,7 @@ void MainWindow::collectReplicaConfigs()
 
 void MainWindow::schedulePersistReplicas()
 {
-    if (closing_ || restoringReplicas_) {
+    if (closing_ || replicaRestore_->inProgress()) {
         return;
     }
     persistTimer_->start();

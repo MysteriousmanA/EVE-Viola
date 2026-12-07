@@ -1,8 +1,8 @@
 #include "ui/common/editor_dialogs.h"
 #include "ui/main_window.h"
+#include "ui/replica_restore_coordinator.h"
 
 #include <algorithm>
-#include <utility>
 #include <QAbstractItemView>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include "features/replica/replica_sync_plan.h"
 #include "platform/window_catalog.h"
 #include "ui/replica_window.h"
 
@@ -34,17 +35,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
         return;
     }
 
-    QList<WindowInfo> targetWindows;
-    for (const auto& candidate : availableWindows) {
-        const bool alreadyAdded = std::any_of(
-            targetWindows.cbegin(), targetWindows.cend(),
-            [&candidate](const WindowInfo& existing) {
-                return existing.hwnd == candidate.hwnd;
-            });
-        if (candidate.hwnd != sourceHwnd && !alreadyAdded) {
-            targetWindows.append(candidate);
-        }
-    }
+    const auto targetWindows = replicaSyncTargets(sourceHwnd, availableWindows);
     if (targetWindows.isEmpty()) {
         QMessageBox::information(
             this,
@@ -175,31 +166,24 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
         return;
     }
 
-    QList<ReplicaConfig> replicasToCreate;
-    QList<ReplicaWindow*> targetReplicas;
-    for (const ReplicaId replicaId : replicaController_.ids()) {
-        ReplicaWindow* replica = windows_.value(replicaId);
-        if (replica == nullptr || !replica->source().has_value()) {
-            continue;
-        }
-        if (replica->source()->hwnd == sourceHwnd) {
-            auto config = replicaConfigFor(replicaId, replicaController_.desiredConfig(replicaId));
-            config.sourceTitle = currentTarget->title;
-            config.capturedRegion = replica->capturedRegion().value_or(QRect{});
-            replicasToCreate.append(std::move(config));
-        } else if (replica->source()->hwnd == target.hwnd) {
-            targetReplicas.append(replica);
+    QList<ReplicaSyncEntry> entries;
+    for (const auto* replica : replicaWindows()) {
+        if (const auto& source = replica->source()) {
+            const auto replicaId = replica->replicaId();
+            entries.append({replicaId, source->hwnd, replicaController_.desiredConfig(replicaId),
+                replica->capturedRegion()});
         }
     }
-    if (replicasToCreate.isEmpty()) {
+    const auto plan = planReplicaSync(entries, sourceHwnd, *currentTarget);
+    if (plan.replicasToCreate.isEmpty()) {
         return;
     }
 
-    for (ReplicaWindow* replica : targetReplicas) {
-        replica->close();
+    for (const ReplicaId replicaId : plan.replicasToClose) {
+        if (auto* replica = windows_.value(replicaId)) { replica->close(); }
     }
-    for (const auto& config : replicasToCreate) {
-        restoreReplica(config, availableWindows, &*currentTarget, true);
+    for (const auto& config : plan.replicasToCreate) {
+        replicaRestore_->restoreReplica(config, availableWindows, &*currentTarget, true);
     }
     refreshReplicaFilters();
     refreshReplicaGroups();

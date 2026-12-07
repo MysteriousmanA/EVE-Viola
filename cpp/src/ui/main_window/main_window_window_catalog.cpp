@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/replica_restore_coordinator.h"
 
 #include <QJsonObject>
 #include "runtime/runtime_logger.h"
@@ -8,7 +9,7 @@ void MainWindow::connectWindowCatalogSignals()
 {
     connect(windowCatalog_, &WindowCatalog::refreshed, this, [this] {
         updatePagePartitionEvePresence();
-        restorePendingGameWindows();
+        replicaRestore_->restorePending();
         refreshLogicBindings();
     });
     connect(windowCatalog_, &WindowCatalog::refreshFailed, this, [](const QString& message) {

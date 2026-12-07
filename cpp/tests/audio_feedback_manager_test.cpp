@@ -2,9 +2,8 @@
 
 #include <QtTest>
 #include <QCoreApplication>
-#include <QTemporaryDir>
 
-#include "ui/audio_feedback_manager.h"
+#include "runtime/audio_feedback_manager.h"
 
 namespace {
 
@@ -156,15 +155,22 @@ private slots:
         QCOMPARE(channels[0]->lastPath, QStringLiteral("alert.wav"));
     }
 
-    void missingFileFailsBeforeReservingAChannel()
+    void backendRejectionReleasesTheChannelImmediately()
     {
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        const QString path = directory.filePath(QStringLiteral("missing.wav"));
-        AudioFeedbackManager manager;
+        QList<FakeAudioChannel*> channels;
+        AudioFeedbackManager manager([&channels](QObject* parent) {
+            auto* channel = new FakeAudioChannel(parent);
+            channels.append(channel);
+            return channel;
+        });
 
-        QCOMPARE(manager.request(1, 1, path), AudioRequestDisposition::FailedImmediately);
-        QCOMPARE(manager.request(2, 2, path), AudioRequestDisposition::FailedImmediately);
+        channels[0]->acceptsPlayback = false;
+        QCOMPARE(manager.request(1, 1, QStringLiteral("rejected.wav")),
+                 AudioRequestDisposition::FailedImmediately);
+        channels[0]->acceptsPlayback = true;
+        QCOMPARE(manager.request(2, 2, QStringLiteral("accepted.wav")), AudioRequestDisposition::Joined);
+        QCOMPARE(channels[0]->lastPath, QStringLiteral("accepted.wav"));
+        QCOMPARE(channels[1]->playCount, 0);
     }
 
     void failedPlaybackReleasesTheChannel()

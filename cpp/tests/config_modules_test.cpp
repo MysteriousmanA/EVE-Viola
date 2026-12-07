@@ -9,8 +9,12 @@
 #include "config/serialization/color_rules_json.h"
 #include "config/serialization/region_presets_json.h"
 #include "config/serialization/page_partition_json.h"
+#include "config/startup_config.h"
+#include "features/color_rule/logic_binding_plan.h"
 #include "features/quick_switch/quick_switch_keys.h"
+#include "features/quick_switch/radial_switch_candidates.h"
 #include "features/color_rule/trigger_condition.h"
+#include "features/replica/replica_sampling_plan.h"
 
 using namespace ConfigSerialization;
 
@@ -18,6 +22,116 @@ class ConfigModulesTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void replicaSamplingCombinesTargetsAndSuspendsWithoutSharedRules()
+    {
+        const QRect region(5, 10, 20, 30);
+        const PixelColorTarget display{QStringLiteral("#123456"), 0};
+        const PixelColorTarget shared{display.color, 12};
+        const PixelColorTarget local{QStringLiteral("#abcdef"), 5};
+        const QList<PixelColorTarget> displayColors{display};
+        const QList<PixelColorTarget> sharedColors{display, shared};
+        ColorRule assigned;
+        assigned.number = 3;
+        assigned.triggerCondition1 = {local.color, QStringLiteral(">=2"), local.tolerance};
+        assigned.triggerCondition2 = {QStringLiteral("invalid-color"), QStringLiteral(">=2")};
+        ColorRule unassigned = assigned;
+        unassigned.number = 4;
+        unassigned.triggerCondition1.pixel = QStringLiteral("#ffffff");
+        const QList<ColorRule> rules{assigned, unassigned};
+        constexpr int interval = 3000;
+        constexpr std::uintptr_t hwnd = 123;
+
+        QVERIFY(!planReplicaSampling(std::nullopt, region, interval, false, displayColors, {}, rules, {3, 0}));
+        QVERIFY(!planReplicaSampling(hwnd, region, kStatisticsIntervalDisabledMs, false, displayColors, {}, rules, {3, 0}));
+        QVERIFY(!planReplicaSampling(hwnd, region, interval, true, displayColors, {}, rules, {3, 0}));
+        const auto localPlan = planReplicaSampling(hwnd, region, interval, false, displayColors, {}, rules, {3, 0});
+        QVERIFY(localPlan);
+        QCOMPARE(localPlan->targets, (QList<PixelColorTarget>{display, local}));
+        const auto sharedPlan = planReplicaSampling(hwnd, region, interval, true, displayColors, sharedColors, rules, {3, 0});
+        QVERIFY(sharedPlan);
+        QCOMPARE(sharedPlan->targets, (QList<PixelColorTarget>{display, shared, local}));
+        QCOMPARE(sharedPlan->intervalMs, interval);
+        QCOMPARE(sharedPlan->source, hwnd);
+        QVERIFY(sharedPlan->region == region);
+    }
+
+    void startupMigratesLogicBeforeReconcilingPresetBindings_data()
+    {
+        QTest::addColumn<bool>("hasSavedBindings");
+        QTest::newRow("legacy-preset-infers-binding") << false;
+        QTest::newRow("empty-binding-snapshot-disables-binding") << true;
+    }
+
+    void startupMigratesLogicBeforeReconcilingPresetBindings()
+    {
+        QFETCH(bool, hasSavedBindings);
+        AppConfig config;
+        ReplicaConfig cached;
+        cached.sourceTitle = QStringLiteral("EVE - Cached");
+        config.replicas = {cached};
+
+        const QString regionName = QStringLiteral("overview");
+        const QRect region(5, 10, 100, 200);
+        config.regionPresets.append({regionName, region, 1500});
+        ColorRule rule;
+        rule.number = 1;
+        rule.triggerCondition1 = {QStringLiteral("红色"), QStringLiteral(">=20")};
+        config.colorRules = {rule};
+
+        ReplicaConfig saved;
+        saved.sourceTitle = QStringLiteral("EVE - Preset");
+        saved.capturedRegion = region;
+        saved.colorLogicEnabled = true;
+        saved.colorLogicSlotRule[0] = rule.number;
+        auto& preset = config.presets[0];
+        preset.hasConfig = true;
+        preset.replicas = {saved};
+        if (hasSavedBindings) {
+            preset.logicBindings.emplace();
+        }
+
+        prepareStartupConfig(config);
+
+        QCOMPARE(config.defaultPresetSlot, 1);
+        QCOMPARE(config.replicas.size(), 1);
+        QCOMPARE(config.replicas.first().id, saved.id);
+        QCOMPARE(config.replicas.first().colorLogicSlotRule[0], 0);
+        const QString regionId = logicRegionPresetId(regionName);
+        QCOMPARE(config.colorRules.first().targetReplicaId, regionId);
+        QCOMPARE(config.colorRules.first().windowConditions.size(), 1);
+        QCOMPARE(config.colorRules.first().windowConditions.first().replicaId, regionId);
+        QCOMPARE(config.logicBindings.size(), 1);
+        const auto& binding = config.logicBindings.first();
+        QCOMPARE(binding.sourceTitle, saved.sourceTitle);
+        QCOMPARE(binding.ruleNumber, rule.number);
+        QCOMPARE(binding.enabled, !hasSavedBindings);
+        if (!hasSavedBindings) {
+            QCOMPARE(binding.windowIds.value(regionId), saved.id);
+        }
+    }
+
+    void radialCandidatesExpireVisitsAtTheConfiguredBoundary()
+    {
+        const WindowInfo current{1, QStringLiteral("current")};
+        const WindowInfo recent{2, QStringLiteral("recent")};
+        const WindowInfo eligible{3, QStringLiteral("eligible")};
+        const WindowInfo inactive{4, QStringLiteral("inactive")};
+        const QList<WindowInfo> clients{eligible, current, inactive, recent};
+        const QStringList trigger{QStringLiteral("#1")};
+        RadialSwitchCandidates candidates;
+        candidates.setTriggerLabels({{1, trigger}, {2, trigger}, {3, trigger}, {4, {}}});
+        candidates.recordVisit(2, 1000);
+
+        QCOMPARE(candidates.select(clients, 1, 10, 10999), QList<WindowInfo>{eligible});
+        const QList<WindowInfo> afterCooldown{eligible, recent};
+        QCOMPARE(candidates.select(clients, 1, 10, 11000), afterCooldown);
+
+        candidates.recordVisit(2, 11000);
+        QCOMPARE(candidates.select(clients, 1, 10, 11001), QList<WindowInfo>{eligible});
+        candidates.forgetUnavailable({1, 3, 4});
+        QCOMPARE(candidates.select(clients, 1, 10, 11001), afterCooldown);
+    }
+
     void radialRecentSecondsDefaultRoundTripAndBounds()
     {
         AppConfig config;

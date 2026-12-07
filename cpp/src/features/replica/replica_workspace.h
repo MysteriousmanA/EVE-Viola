@@ -12,6 +12,7 @@
 using ReplicaWorkspaceKeyProvider = std::function<QString(ReplicaId)>;
 using ReplicaWorkspaceConfigCollector =
     std::function<ReplicaConfig(ReplicaId, ReplicaConfig)>;
+using DormantReplicaMatcher = std::function<bool(const ReplicaConfig&)>;
 
 class ReplicaWorkspace final {
 public:
@@ -28,7 +29,7 @@ public:
 
     void appendDormant(const ReplicaConfig& config);
     [[nodiscard]] const QList<ReplicaConfig>& dormantConfigs() const noexcept;
-    [[nodiscard]] bool removeDormantAt(int index) noexcept;
+    [[nodiscard]] QList<ReplicaConfig> takeDormantMatching(const DormantReplicaMatcher& matches);
     void clearDormant() noexcept;
 
     [[nodiscard]] bool reorder(
