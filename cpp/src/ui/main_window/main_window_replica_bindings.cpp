@@ -187,11 +187,6 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &MainWindow::schedulePersistReplicas);
     connect(
         window,
-        &ReplicaWindow::regionCaptureChanged,
-        this,
-        &MainWindow::updateFlashAggregate);
-    connect(
-        window,
         &ReplicaWindow::visibilityChanged,
         this,
         &MainWindow::schedulePersistReplicas);

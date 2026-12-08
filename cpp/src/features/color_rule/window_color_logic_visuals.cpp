@@ -7,6 +7,7 @@ QHash<QString, WindowColorLogicVisualState> windowColorLogicVisuals(
     const std::function<bool(int)>& isRuleActive)
 {
     QHash<QString, WindowColorLogicVisualState> visuals;
+    QList<QString> fallbackFlashTargets;
     for (const auto& rule : rules) {
         if (!isRuleActive(rule.number)) { continue; }
         const bool flash = triggeredRules.contains(rule.number);
@@ -15,13 +16,18 @@ QHash<QString, WindowColorLogicVisualState> windowColorLogicVisuals(
             if (!setting.borderColor.isValid()) { continue; }
             hasBorderTargets = true;
             auto& state = visuals[setting.replicaId];
-            // The first active border wins. Later rules can still request flashing.
-            if (!state.borderColor.isValid()) { state.borderColor = setting.borderColor; }
+            // Flashing borders take precedence. Rule order breaks ties.
+            if (!state.borderColor.isValid() || (flash && !state.flashing)) {
+                state.borderColor = setting.borderColor;
+            }
             state.flashing = state.flashing || flash;
         }
         if (flash && !hasBorderTargets) {
-            visuals[rule.targetReplicaId].flashing = true;
+            fallbackFlashTargets.append(rule.targetReplicaId);
         }
+    }
+    for (const auto& id : fallbackFlashTargets) {
+        visuals[id].flashing = true;
     }
     return visuals;
 }

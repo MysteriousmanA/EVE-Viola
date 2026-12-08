@@ -52,8 +52,8 @@ void ReplicaWindow::paintEvent(QPaintEvent* event)
     QColor border = borderColor_;
     if (flashActive_) {
         border = flashOn_ ? flashColor_ : QColor(0, 0, 0);
-    } else if (globalDimmed_) {
-        border = QColor(0, 0, 0);
+    } else if (anyReplicaFlashing_) {
+        border = Qt::white;
     }
     painter.fillRect(0, 0, width(), kBorderWidth, border);
     painter.fillRect(0, height() - kBorderWidth, width(), kBorderWidth, border);
@@ -128,11 +128,11 @@ void ReplicaWindow::setFlashActive(bool active)
     update();
 }
 
-void ReplicaWindow::setGlobalFlashState(bool dimmed)
+void ReplicaWindow::setGlobalFlashState(bool anyFlashing)
 {
-    if (globalDimmed_ == dimmed) {
+    if (anyReplicaFlashing_ == anyFlashing) {
         return;
     }
-    globalDimmed_ = dimmed;
+    anyReplicaFlashing_ = anyFlashing;
     update();
 }

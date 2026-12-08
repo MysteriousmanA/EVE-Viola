@@ -1477,23 +1477,41 @@ private slots:
         };
         auto* sampleA = findSampling(windowsA); auto* sampleB = findSampling(windowsB);
         QVERIFY(sampleA); QVERIFY(sampleB);
-        for (auto* window : windowsA + windowsB) { QVERIFY(!window->isFlashActive()); }
+        const auto paintedBorder = [](ReplicaWindow* window) {
+            return window->grab().toImage().pixelColor(1, 1);
+        };
+        const auto configuredBorder = [&](ReplicaWindow* window) {
+            const auto region = window->capturedRegion();
+            if (region == firstBorder) { return QColor(46, 204, 64); }
+            if (region == secondBorder) { return QColor(80, 160, 255); }
+            return QColor(Qt::white);
+        };
+        for (auto* window : windowsA + windowsB) {
+            QVERIFY(!window->isFlashActive());
+            QCOMPARE(paintedBorder(window), configuredBorder(window));
+        }
         emit sampleA->colorStatisticsChanged({10, 2, 0});
         for (auto* window : windowsA) {
             QCOMPARE(window->isFlashActive(), window != sampleA);
-            if (window != sampleA) {
-                QCOMPARE(window->borderColor(), window->capturedRegion() == std::optional<QRect>(firstBorder)
-                    ? QColor(46, 204, 64) : QColor(80, 160, 255));
-            }
+            QCOMPARE(paintedBorder(window), configuredBorder(window));
         }
-        for (auto* window : windowsB) { QVERIFY(!window->isFlashActive()); }
+        for (auto* window : windowsB) {
+            QVERIFY(!window->isFlashActive());
+            QCOMPARE(paintedBorder(window), QColor(Qt::white));
+        }
         emit sampleB->colorStatisticsChanged({10, 2, 0});
         for (auto* window : windowsB) { QCOMPARE(window->isFlashActive(), window != sampleB); }
         emit sampleA->colorStatisticsChanged({10, 0, 0});
-        for (auto* window : windowsA) { QVERIFY(!window->isFlashActive()); }
+        for (auto* window : windowsA) {
+            QVERIFY(!window->isFlashActive());
+            QCOMPARE(paintedBorder(window), QColor(Qt::white));
+        }
         for (auto* window : windowsB) { QCOMPARE(window->isFlashActive(), window != sampleB); }
         emit sampleB->pixelStatisticsUnavailable();
-        for (auto* window : windowsB) { QVERIFY(!window->isFlashActive()); }
+        for (auto* window : windowsA + windowsB) {
+            QVERIFY(!window->isFlashActive());
+            QCOMPARE(paintedBorder(window), configuredBorder(window));
+        }
         manager.close();
     }
 
@@ -1698,7 +1716,7 @@ private slots:
         QVERIFY(!runtime.timer_.isActive());
         emit sample.colorStatisticsChanged({10, 2, 0});
         QVERIFY(runtime.timer_.isActive());
-        QCOMPARE(sample.borderColor(), QColor(Qt::green)); // First border wins even when the second flashes.
+        QCOMPARE(sample.borderColor(), QColor(Qt::blue));
         QVERIFY(sample.isFlashActive());
         QCOMPARE(runtime.pending_.size(), 1);
 
@@ -1707,6 +1725,7 @@ private slots:
         runtime.refresh();
         QTRY_VERIFY_WITH_TIMEOUT(runtime.pending_.isEmpty(), 1500);
         QVERIFY(!sample.isFlashActive());
+        QCOMPARE(sample.borderColor(), QColor(Qt::green));
         auto& history = runtime.accountTriggerHistory_;
         QVERIFY(history.labels().contains(123));
         QVERIFY(runtime.timer_.isActive());
@@ -3319,7 +3338,7 @@ private slots:
         manager.close();
     }
 
-    void borderFlashDimmsNonTriggeredReplicas()
+    void borderFlashKeepsNonTriggeredReplicasWhite()
     {
         const auto restoreSources = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
             mockWindowCount = count;
@@ -3361,7 +3380,9 @@ private slots:
         second->selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
 
         QTRY_VERIFY_WITH_TIMEOUT(first->isFlashActive(), 2000);
-        QCOMPARE(second->grab().toImage().pixelColor(1, 1), QColor(0, 0, 0));
+        QCOMPARE(second->grab().toImage().pixelColor(1, 1), QColor(Qt::white));
+        QTRY_COMPARE_WITH_TIMEOUT(first->grab().toImage().pixelColor(1, 1), QColor(Qt::black), 1000);
+        QCOMPARE(second->grab().toImage().pixelColor(1, 1), QColor(Qt::white));
 
         mockCaptureColors = {qRgb(0, 0, 0), qRgb(0, 0, 0)};
         QTRY_VERIFY_WITH_TIMEOUT(!first->isFlashActive(), 2000);
@@ -4045,7 +4066,7 @@ private slots:
         QVERIFY(scroll->verticalScrollBar()->value() > 0);
     }
 
-    void popupRevealsHiddenWindowWhileOthersDim()
+    void popupRevealsHiddenWindowWhileOthersKeepWhiteBorders()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -4084,14 +4105,14 @@ private slots:
         QVERIFY(!triggered->isVisible());
 
         QTRY_VERIFY_WITH_TIMEOUT(triggered->isVisible(), 2000);
-        QCOMPARE(other->grab().toImage().pixelColor(1, 1), QColor(0, 0, 0));
+        QCOMPARE(other->grab().toImage().pixelColor(1, 1), QColor(Qt::white));
 
         mockCaptureWidth = 0;
         mockCaptureHeight = 0;
         mockCaptureColors.clear();
     }
 
-    void flashDimmingScopesToSameRegionPresetGroup()
+    void flashTurnsBordersWhiteAcrossRegionPresets()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -4138,19 +4159,29 @@ private slots:
 
         auto* interval = a1Row->findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
         QVERIFY(interval != nullptr);
-        bindGlobalRule(manager, a1, config.colorRules.first());
         interval->setCurrentIndex(interval->findData(1500));
+        auto* runtime = manager.findChild<WindowColorLogicRuntime*>();
+        const auto triggerId = runtime->idForTarget(a1->colorLogicTarget());
+        auto triggerRule = config.colorRules.first();
+        triggerRule.targetReplicaId = triggerId;
+        triggerRule.windowConditions = {triggerRule.triggerCondition1};
+        triggerRule.windowConditions.first().replicaId = triggerId;
+        ColorRule steadyRule;
+        steadyRule.number = 2;
+        steadyRule.windowSwitches = {{runtime->idForTarget(b->colorLogicTarget()), QColor(Qt::blue), 0}};
+        runtime->configure({triggerRule, steadyRule});
+        QCOMPARE(b->grab().toImage().pixelColor(1, 1), QColor(Qt::blue));
 
         QTRY_VERIFY_WITH_TIMEOUT(a1->isFlashActive(), 2000);
-        QCOMPARE(a2->grab().toImage().pixelColor(1, 1), QColor(0, 0, 0));
-        QCOMPARE(b->grab().toImage().pixelColor(1, 1), QColor(255, 255, 255));
+        QCOMPARE(a2->grab().toImage().pixelColor(1, 1), QColor(Qt::white));
+        QCOMPARE(b->grab().toImage().pixelColor(1, 1), QColor(Qt::white));
 
         mockCaptureWidth = 0;
         mockCaptureHeight = 0;
         mockCaptureColors.clear();
     }
 
-    void flashDimmingGroupsIdenticalCustomRegions()
+    void flashKeepsBordersWhiteForIdenticalCustomRegions()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -4195,7 +4226,7 @@ private slots:
         interval->setCurrentIndex(interval->findData(1500));
 
         QTRY_VERIFY_WITH_TIMEOUT(first->isFlashActive(), 2000);
-        QCOMPARE(second->grab().toImage().pixelColor(1, 1), QColor(0, 0, 0));
+        QCOMPARE(second->grab().toImage().pixelColor(1, 1), QColor(Qt::white));
         QCOMPARE(other->grab().toImage().pixelColor(1, 1), QColor(255, 255, 255));
 
         mockCaptureWidth = 0;

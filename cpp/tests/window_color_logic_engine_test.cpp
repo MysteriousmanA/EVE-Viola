@@ -18,7 +18,7 @@ class WindowColorLogicEngineTest final : public QObject {
         return r;
     }
 private slots:
-    void visualStateKeepsFirstActiveBorderAndCombinesFlashes()
+    void visualStatePrefersTheFirstFlashingBorder()
     {
         const auto shared = QStringLiteral("shared");
         const auto steady = QStringLiteral("steady");
@@ -46,7 +46,7 @@ private slots:
             {1, 3, 4}, [](int number) { return number != 1; });
 
         QCOMPARE(visuals.size(), 4);
-        QCOMPARE(visuals.value(shared).borderColor, QColor(Qt::green));
+        QCOMPARE(visuals.value(shared).borderColor, QColor(Qt::blue));
         QVERIFY(visuals.value(shared).flashing);
         QCOMPARE(visuals.value(steady).borderColor, QColor(Qt::yellow));
         QVERIFY(!visuals.value(steady).flashing);
@@ -56,6 +56,10 @@ private slots:
         QVERIFY(visuals.value(fallback).flashing);
         QVERIFY(!visuals.contains(switchOnly));
         QVERIFY(!visuals.contains(explicitRuleTarget));
+
+        const auto bothTriggered = windowColorLogicVisuals({first, second},
+            {2, 3}, [](int) { return true; });
+        QCOMPARE(bothTriggered.value(shared).borderColor, QColor(Qt::green));
     }
 
     void accountTriggerLabelsStayOrderedAndExpireIndependently()

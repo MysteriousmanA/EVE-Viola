@@ -119,7 +119,7 @@ public slots:
     void setColorLogicEnabled(bool enabled);
     void setActiveColorLogicSlot(int slotIndex);
     void setColorLogicSlotColor(int slotIndex, const QColor& color);
-    void setGlobalFlashState(bool dimmed);
+    void setGlobalFlashState(bool anyFlashing);
     void setRaiseOnClickEnabled(bool enabled);
     void setAutomaticActivationEnabled(bool enabled);
     void setAutomaticActivationCooldownMs(int milliseconds);
@@ -255,7 +255,7 @@ private:
     QTimer* sourceCheckTimer_{};
     bool flashActive_{false};
     bool flashOn_{false};
-    bool globalDimmed_{false};
+    bool anyReplicaFlashing_{false};
     bool raiseOnClickEnabled_{true};
     bool wheelZoomLocked_{false};
     bool automaticActivationEnabled_{true};
