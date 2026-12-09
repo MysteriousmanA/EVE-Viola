@@ -45,6 +45,15 @@ bool renameRegionPreset(AppConfig& config, int index, const QString& name)
         }
     }
     config.regionPresets[index].name = trimmed;
+    const auto renameReplicas = [&](QList<ReplicaConfig>& replicas) {
+        for (auto& replica : replicas) {
+            if (logicRegionPresetId(replica.regionPresetName) == oldId) {
+                replica.regionPresetName = trimmed;
+            }
+        }
+    };
+    renameReplicas(config.replicas);
+    for (auto& slot : config.presets) { renameReplicas(slot.replicas); }
     return true;
 }
 

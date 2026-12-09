@@ -8,7 +8,10 @@
 
 void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
 {
+    connect(window, &ReplicaWindow::regionPresetApplied, row, &ReplicaRow::setCurrentRegionPresetName);
+    connect(window, &ReplicaWindow::displaySourceSizeChanged, row, &ReplicaRow::setDisplaySourceSize);
     connect(row, &ReplicaRow::regionPresetNameChanged, this, &MainWindow::refreshColorLogicWindows);
+    connect(row, &ReplicaRow::regionPresetNameChanged, this, &MainWindow::schedulePersistReplicas);
     connect(
         row,
         &ReplicaRow::replicaVisibilityChanged,

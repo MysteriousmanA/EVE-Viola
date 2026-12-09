@@ -140,12 +140,10 @@ private:
     void connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row);
     void showSyncReplicasDialog(ReplicaId id);
     void saveRegionPresetFromReplica(ReplicaId id);
-    void saveRegionPreset(
-        const QRect& region,
-        int statisticsIntervalMs,
-        bool confirmReplacementOnDuplicate);
     void refreshConfigurationPages();
     void refreshRegionPresets();
+    void updatePresetRegions(const RegionPreset& preset, const QRect& previousMonitor);
+    void refreshReplicaPresetSettings(bool updateColors);
     void refreshColorRules();
     void refreshColorLogicWindows();
     QList<ReplicaConfig> colorLogicTemplates() const;

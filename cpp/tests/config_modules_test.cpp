@@ -291,7 +291,8 @@ private slots:
     void regionAndPartitionSchemasRoundTripIndependently()
     {
         const QList<RegionPreset> presets{
-            {QStringLiteral("region"), QRect(-5, 10, 100, 200), 1500}};
+            {QStringLiteral("region"), QRect(-5, 10, 100, 200), 1500},
+            {QStringLiteral("expanded"), QRect(50, 40, 80, 20), 2000, {}, QMargins(8, 12, 18, 2)}};
         const auto json = regionPresetsSectionToJson(presets);
         QCOMPARE(parseRegionPresets(json.value(QStringLiteral("regionPresets")).toArray()),
                  presets);

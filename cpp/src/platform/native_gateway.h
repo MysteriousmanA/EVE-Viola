@@ -42,6 +42,7 @@ struct NativeFunctions {
     decltype(&eve_viola_capture_frame) captureFrame{};
     decltype(&eve_viola_release_frame) releaseFrame{};
     decltype(&eve_viola_resume_thumbnail_source) resumeThumbnailSource{};
+    QSize (*clientSize)(std::uintptr_t){};
 
     static NativeFunctions linked() noexcept;
     [[nodiscard]] bool isComplete() const noexcept;

@@ -80,6 +80,9 @@ public:
     void selectSource(const WindowInfo& source);
     void selectSourceFull(const WindowInfo& source);
     void setCapturedRegion(const QRect& region);
+    void setDisplayMargins(const QMargins& margins);
+    [[nodiscard]] QMargins displayMargins() const noexcept { return displayMargins_; }
+    [[nodiscard]] QRect displaySourceRegion() const noexcept;
 
     [[nodiscard]] bool isCapturingRegion() const noexcept;
     [[nodiscard]] const std::optional<QRect>& selectedRegion() const noexcept;
@@ -135,6 +138,8 @@ signals:
     void regionCaptureChanged(const QString& description);
     void closed(ReplicaId replicaId);
     void regionCaptured(const QRect& sourceRegion);
+    void regionPresetApplied(const QString& name);
+    void displaySourceSizeChanged(const QSize& size);
     void pixelStatisticsChanged(qint64 redCount, qint64 whiteCount);
     void colorStatisticsChanged(const PixelStatistics& statistics);
     void pixelStatisticsUnavailable();
@@ -192,6 +197,7 @@ private:
     void finishRegionCapture(bool confirmed);
     void resumeFromCapture();
     void applyContentAspectRatio();
+    void configureThumbnail(const ThumbnailHandle& thumbnail) const;
     void updateMinimumSize();
     void enforceAspectRatio();
     [[nodiscard]] QString regionDescription() const noexcept;
@@ -233,7 +239,9 @@ private:
     ReplicaThumbnailRecovery thumbnailRecovery_;
 
     ReplicaRegionCapture regionCapture_;
+    // Keep the requested coordinates across resizes. Only the visible intersection is rendered.
     std::optional<QRect> capturedRegion_;
+    QMargins displayMargins_;
     QList<RegionPreset> regionPresets_;
     int statisticsIntervalMs_{kDefaultStatisticsIntervalMs};
     qint64 lastRedCount_{};

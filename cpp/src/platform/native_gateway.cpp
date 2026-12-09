@@ -9,6 +9,9 @@
 #include <QScopeGuard>
 #include <QJsonObject>
 #include <QtConcurrent/QtConcurrentRun>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
@@ -89,6 +92,13 @@ NativeFunctions NativeFunctions::linked() noexcept
         eve_viola_capture_frame,
         eve_viola_release_frame,
         eve_viola_resume_thumbnail_source,
+#ifdef Q_OS_WIN
+        [](std::uintptr_t hwnd) -> QSize {
+            RECT client{};
+            if (!GetClientRect(reinterpret_cast<HWND>(hwnd), &client)) { return {}; }
+            return QSize(client.right - client.left, client.bottom - client.top);
+        },
+#endif
     };
 }
 
@@ -178,7 +188,12 @@ QSize ThumbnailHandle::sourceSize() const
     checkStatus(
         operations_.sourceSize(handle_, &width, &height),
         QStringLiteral("读取源窗口尺寸"));
-    return QSize(width, height);
+    // DWM reports the whole window, but the thumbnail and pixel capture use only the client.
+    const QSize frame(width, height);
+    if (operations_.clientSize) {
+        return frame.boundedTo(operations_.clientSize(operations_.sourceHwnd));
+    }
+    return frame;
 }
 
 void ThumbnailHandle::update(
@@ -279,6 +294,7 @@ ThumbnailHandle NativeGateway::createThumbnail(
         QStringLiteral("注册 DWM 小窗"));
     return ThumbnailHandle({
         functions_.thumbnailSourceSize, functions_.updateThumbnail, functions_.destroyThumbnail,
+        functions_.clientSize, sourceHwnd,
     }, handle);
 }
 

@@ -69,6 +69,7 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::workspaceRestored,
         this, &MainWindow::refreshSummary);
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::bindingsApplied, this, [this] {
+        refreshReplicaPresetSettings(false);
         refreshReplicaFilters();
         refreshReplicaGroups();
     });

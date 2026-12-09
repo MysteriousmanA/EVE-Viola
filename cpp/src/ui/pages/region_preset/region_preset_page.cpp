@@ -26,31 +26,55 @@
 #include "ui/common/page_widgets.h"
 using namespace PageWidgets;
 
-namespace {
 class RegionPresetTable final : public QTableWidget
 {
   public:
     using QTableWidget::QTableWidget;
 
+    void fitActions()
+    {
+        minimumActionWidth_ = 190;
+        for (int row = 0; row < rowCount(); ++row) {
+            if (auto *actions = cellWidget(row, 6)) {
+                actions->ensurePolished();
+                minimumActionWidth_ = qMax(minimumActionWidth_, actions->sizeHint().width() + 2);
+            }
+        }
+        resizeColumns();
+    }
+
   protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QTableWidget::showEvent(event);
+        // The application font and stylesheet may be applied after setPresets().
+        fitActions();
+    }
+
     void resizeEvent(QResizeEvent *event) override
     {
         QTableWidget::resizeEvent(event);
-        // Reserve room for the interval selector and delete button even on narrow pages.
+        resizeColumns();
+    }
+
+  private:
+    void resizeColumns()
+    {
         const int width = qMax(680, viewport()->width());
-        const int nameWidth = width * 28 / 100;
         const int intervalWidth = qMax(112, width * 12 / 100);
-        const int actionWidth = width * 12 / 100;
-        const int numberWidth = (width - nameWidth - intervalWidth - actionWidth) / 4;
-        setColumnWidth(0, width - 4 * numberWidth - intervalWidth - actionWidth);
+        const int actionWidth = minimumActionWidth_ + (width - 680) / 10;
+        const int remaining = width - intervalWidth - actionWidth;
+        const int numberWidth = qMax(46, remaining / 6);
+        setColumnWidth(0, qMax(96, remaining - 4 * numberWidth));
         for (int column = 1; column <= 4; ++column) {
             setColumnWidth(column, numberWidth);
         }
         setColumnWidth(5, intervalWidth);
         setColumnWidth(6, actionWidth);
     }
+
+    int minimumActionWidth_{190};
 };
-} // namespace
 
 RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
 {
@@ -59,19 +83,7 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     layout->setSpacing(10);
     layout->addWidget(makeHeading(QStringLiteral("区域预设")));
     layout->addWidget(makeDescription(QStringLiteral(
-        "框选游戏画面中的区域后，可在小窗右键菜单或图色规则中使用。双击表格中的预设可改名。")));
-
-    auto *saveButton = new QPushButton(QStringLiteral("保存配置"));
-    saveButton->setObjectName(QStringLiteral("saveRegionPresetConfiguration"));
-    auto *captureButton = new QPushButton(QStringLiteral("框选区域"));
-    captureButton->setObjectName(QStringLiteral("captureRegionPreset"));
-    captureButton->setProperty("accent", true);
-    captureButton->setToolTip(QStringLiteral("在当前最上方的 EVE 游戏画面中框选并保存区域预设"));
-    auto *actions = new QHBoxLayout;
-    actions->addWidget(captureButton);
-    actions->addStretch(1);
-    actions->addWidget(saveButton);
-    layout->addLayout(actions);
+        "表格列出监测范围。点击“调整区域”，可在定格小窗中调整橙色监测框和蓝色显示框。双击预设可改名。")));
 
     table_ = new RegionPresetTable(0, 7);
     table_->setObjectName(QStringLiteral("regionPresetTable"));
@@ -82,12 +94,11 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     table_->verticalHeader()->setDefaultSectionSize(47);
     table_->horizontalHeader()->setStretchLastSection(false);
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    emptyState_ = makeDescription(QStringLiteral("还没有区域预设。打开 EVE 客户端后，点击“框选区域”。"));
+    emptyState_ = makeDescription(QStringLiteral(
+        "还没有区域预设。框选区域后，在“小窗列表”中点击“保存为新区域预设”。"));
     layout->addWidget(emptyState_);
     layout->addWidget(table_, 1);
 
-    connect(saveButton, &QPushButton::clicked, this, &RegionPresetPage::saveRequested);
-    connect(captureButton, &QPushButton::clicked, this, &RegionPresetPage::captureRequested);
     connect(table_, &QTableWidget::cellDoubleClicked, this,
             [this](int row, int) { emit renameRequested(row); });
 }
@@ -119,10 +130,25 @@ void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
         interval->setCurrentIndex(interval->findData(preset.statisticsIntervalMs));
         table_->setCellWidget(row, 5, interval);
 
+        auto *actions = new QWidget;
+        auto *buttons = new QHBoxLayout(actions);
+        buttons->setContentsMargins(3, 2, 3, 2);
+        buttons->setSpacing(4);
+        const auto &m = preset.displayMargins;
+        auto *adjust = new QPushButton(QStringLiteral("调整区域"));
+        adjust->setObjectName(QStringLiteral("expandRegionPreset"));
+        adjust->setToolTip(QStringLiteral(
+            "切换要调整的框，拖动边或角改变大小。调整监测框时，拖动框内可移动它，超出显示框时显示框会自动扩大。\n"
+            "滚轮缩放，拖动框外平移画面。Enter 保存，Esc 取消。\n"
+            "当前扩充（像素）  左 %1  上 %2  右 %3  下 %4")
+                               .arg(m.left()).arg(m.top()).arg(m.right()).arg(m.bottom()));
+        buttons->addWidget(adjust, 1);
+        connect(adjust, &QPushButton::clicked, this, [this, preset] { emit previewRequested(preset); });
         auto *deleteButton = new QPushButton(QStringLiteral("删除"));
         deleteButton->setObjectName(QStringLiteral("deleteRegionPresetRow"));
         deleteButton->setToolTip(QStringLiteral("删除区域预设“%1”").arg(preset.name));
-        table_->setCellWidget(row, 6, deleteButton);
+        buttons->addWidget(deleteButton);
+        table_->setCellWidget(row, 6, actions);
         connect(deleteButton, &QPushButton::clicked, this,
                 [this, row] { emit deleteRequested(row); });
         connect(interval, &QComboBox::currentIndexChanged, this, [this, row](int) {
@@ -132,4 +158,5 @@ void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
             }
         });
     }
+    table_->fitActions();
 }

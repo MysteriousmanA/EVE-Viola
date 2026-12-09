@@ -27,7 +27,7 @@ RegionPresetController::RegionPresetController(AppConfig &config, QWidget *host)
 {
 }
 void RegionPresetController::saveRegionPreset(const QRect &region, int statisticsIntervalMs,
-                                              bool confirmReplacementOnDuplicate)
+                                              QMargins displayMargins)
 {
     QString defaultName = nextRegionPresetName(config_.regionPresets);
     QString name;
@@ -53,25 +53,15 @@ void RegionPresetController::saveRegionPreset(const QRect &region, int statistic
                          [&name](const RegionPreset &preset) {
                              return preset.name.compare(name, Qt::CaseInsensitive) == 0;
                          });
-        if (existingPreset != config_.regionPresets.end() && confirmReplacementOnDuplicate) {
-            const auto answer = QMessageBox::question(
-                host_, QStringLiteral("匹配到重名预设"),
-                QStringLiteral("匹配到重名预设，是否要替换区域？注意：替换后，原配置会丢失"),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-            if (answer != QMessageBox::Yes) {
-                return;
-            }
-        }
         break;
     }
     const RegionPreset replacement{
         existingPreset == config_.regionPresets.end() ? name : existingPreset->name,
         region,
-        existingPreset != config_.regionPresets.end() && confirmReplacementOnDuplicate
-            ? existingPreset->statisticsIntervalMs
-            : statisticsIntervalMs,
+        statisticsIntervalMs,
         existingPreset == config_.regionPresets.end() ? QList<PixelColorTarget>{}
                                                      : existingPreset->colorTolerances,
+        displayMargins,
     };
     const bool replacing = existingPreset != config_.regionPresets.end();
     if (replacing) {
@@ -88,6 +78,26 @@ void RegionPresetController::saveRegionPreset(const QRect &region, int statistic
     emit statusMessage(
         replacing ? QStringLiteral("区域预设已更新") : QStringLiteral("已新增区域预设"), 3000);
 }
+void RegionPresetController::updateRegions(const RegionPreset &original, const QRect &monitor,
+                                          const QMargins &margins)
+{
+    if (monitor.isEmpty()) { return; }
+    for (auto &preset : config_.regionPresets) {
+        if (preset.name != original.name || preset.region != original.region
+            || preset.displayMargins != original.displayMargins) { continue; }
+        if (preset.region == monitor && preset.displayMargins == margins) { return; }
+        const auto previousMonitor = preset.region;
+        preset.region = monitor;
+        preset.displayMargins = margins;
+        const auto updated = preset;
+        emit regionsChanged(updated, previousMonitor);
+        emit persistRequested();
+        emit statusMessage(QStringLiteral("区域预设已更新"), 3000);
+        return;
+    }
+    emit statusMessage(QStringLiteral("预设已变化，请重新调整区域"), 5000);
+}
+
 void RegionPresetController::renameRegionPresetAt(int row)
 {
     if (row < 0 || row >= config_.regionPresets.size()) {
@@ -101,11 +111,13 @@ void RegionPresetController::renameRegionPresetAt(int row)
     if (!accepted || name.isEmpty()) {
         return;
     }
+    const auto previousName = config_.regionPresets[row].name;
     if (!renameRegionPreset(config_, row, name)) {
         QMessageBox::warning(host_, QStringLiteral("无法重命名"),
                              QStringLiteral("预设名称已存在。"));
         return;
     }
+    emit presetRenamed(previousName, name);
     emit presetsChanged();
     emit persistRequested();
 }

@@ -29,7 +29,11 @@ void ReplicaWindow::paintEvent(QPaintEvent* event)
     painter.fillRect(rect(), QColor(0x05, 0x09, 0x0C));
     painter.restore();
 
-    if (isCapturingRegion()) {
+    if (thumbnail_ && displaySourceRegion().isEmpty()) {
+        painter.setPen(QColor(0x91, 0xA7, 0xB3));
+        painter.drawText(contentRect(), Qt::AlignCenter | Qt::TextWordWrap,
+                         QStringLiteral("区域在游戏画面外"));
+    } else if (isCapturingRegion()) {
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         painter.drawImage(displayRect(), regionCapture_.frame(), thumbnailDestinationRect());
 

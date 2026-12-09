@@ -63,9 +63,6 @@ void ReplicaWindow::renewThumbnail()
         services_.sources.resumeThumbnailSource(source_->hwnd);
         try {
             const QSize size = thumbnail_->sourceSize();
-            if (!size.isValid() || size.isEmpty()) {
-                throw NativeException(QStringLiteral("读取源窗口尺寸"), -4);
-            }
             if (sourceSize_ != size) {
                 sourceSize_ = size;
                 applyContentAspectRatio();
@@ -79,19 +76,15 @@ void ReplicaWindow::renewThumbnail()
         auto replacement = services_.sources.createThumbnail(
             static_cast<std::uintptr_t>(winId()), source_->hwnd);
         const QSize size = replacement.sourceSize();
-        if (!size.isValid() || size.isEmpty()) {
-            throw NativeException(QStringLiteral("读取源窗口尺寸"), -4);
-        }
-        const QRect source = capturedRegion_.value_or(QRect(QPoint{}, size));
-        // Fully configure the new relationship before releasing the old one,
-        // so a failed renewal keeps the existing picture and source settings.
-        replacement.update(source, thumbnailDestinationRect(), 255, true);
-        thumbnail_ = std::move(replacement);
-        thumbnailRecovery_.renewalSucceeded();
         if (sourceSize_ != size) {
             sourceSize_ = size;
             applyContentAspectRatio();
         }
+        // Fully configure the new relationship before releasing the old one,
+        // so a failed renewal keeps the existing picture and source settings.
+        configureThumbnail(replacement);
+        thumbnail_ = std::move(replacement);
+        thumbnailRecovery_.renewalSucceeded();
         update();
     } catch (const NativeException& error) {
         RuntimeLogger::writeEvent(QStringLiteral("thumbnail_renewal_failed"), QJsonObject{
@@ -115,10 +108,7 @@ QSize ReplicaWindow::sourceFrameSize() const
 {
     if (thumbnail_.has_value()) {
         try {
-            const QSize currentSize = thumbnail_->sourceSize();
-            if (currentSize.isValid() && !currentSize.isEmpty()) {
-                return currentSize;
-            }
+            return thumbnail_->sourceSize();
         } catch (const NativeException&) {
         }
     }
@@ -146,10 +136,10 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
     thumbnail_.reset();
     source_.reset();
     thumbnailRecovery_.reset();
-    const auto previousRegion = preserveRegion
-        ? capturedRegion_
-        : std::optional<QRect>{};
-    capturedRegion_.reset();
+    if (!preserveRegion) {
+        capturedRegion_.reset();
+        displayMargins_ = {};
+    }
     try {
         auto thumbnail = services_.sources.createThumbnail(
             static_cast<std::uintptr_t>(winId()),
@@ -159,20 +149,8 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
         sourceSize_ = sourceSize;
         source_ = source;
         emptyLabel_->hide();
-        bool regionDiscarded = false;
-        if (previousRegion.has_value()) {
-            const QRect bounds(0, 0, sourceSize_.width(), sourceSize_.height());
-            const QRect applied = previousRegion->normalized().intersected(bounds);
-            if (!applied.isEmpty()) {
-                capturedRegion_ = applied;
-            } else {
-                regionDiscarded = true;
-            }
-        }
         emit sourceTitleChanged(source.title);
-        emit regionCaptureChanged(regionDiscarded
-            ? QStringLiteral("未发现区域，已重置")
-            : regionDescription());
+        emit regionCaptureChanged(regionDescription());
         applyContentAspectRatio();
         updateThumbnail();
         if (sourceClosing_ || closedNotified_) { return; }
@@ -200,20 +178,28 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
     }
 }
 
+void ReplicaWindow::configureThumbnail(const ThumbnailHandle& thumbnail) const
+{
+    const QRect source = displaySourceRegion();
+    const QRect destination = thumbnailDestinationRect();
+    if (source.isEmpty() || destination.isEmpty()) {
+        // DWM treats an omitted source rectangle as the whole window. Hide the
+        // relationship with a valid destination until the requested area returns.
+        const QRect pixel(0, 0, 1, 1);
+        thumbnail.update(pixel, pixel, 255, false);
+        return;
+    }
+    // The frozen selection frame is painted underneath the live DWM surface.
+    thumbnail.update(source, destination, 255, !isCapturingRegion());
+}
+
 void ReplicaWindow::updateThumbnail()
 {
     if (!thumbnail_.has_value()) {
         return;
     }
-    const QRect source = capturedRegion_.value_or(
-        QRect(0, 0, sourceSize_.width(), sourceSize_.height()));
-    const QRect destination = thumbnailDestinationRect();
     try {
-        // DWM thumbnails are composed above the QWidget backing store. Once a
-        // capture starts, showing the live thumbnail again would cover the
-        // frozen QImage and make the selection appear to resume playing.
-        const bool visible = !isCapturingRegion();
-        thumbnail_->update(source, destination, 255, visible);
+        configureThumbnail(*thumbnail_);
     } catch (const NativeException& error) {
         const auto presence = source_ ? sourcePresence(source_->hwnd) : SourcePresence::Missing;
         if (thumbnailRecovery_.recoverFromUpdateFailure(presence)) {

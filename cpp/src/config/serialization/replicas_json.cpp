@@ -31,6 +31,7 @@ QJsonObject replicaToJson(const ReplicaConfig& replica)
         {QStringLiteral("id"), replica.id},
         {QStringLiteral("sourceTitle"), replica.sourceTitle},
         {QStringLiteral("capturedRegion"), region},
+        {QStringLiteral("regionPresetName"), replica.regionPresetName},
         {QStringLiteral("statisticsIntervalMs"), replica.statisticsIntervalMs},
         {QStringLiteral("statisticsColors"), statisticsColors},
         {QStringLiteral("colorLogicSlotRules"), slotRules},
@@ -71,6 +72,7 @@ QList<ReplicaConfig> parseReplicas(const QJsonArray& array)
         }
         ids.insert(replica.id);
         replica.sourceTitle = object.value(QStringLiteral("sourceTitle")).toString();
+        replica.regionPresetName = object.value(QStringLiteral("regionPresetName")).toString();
         if (region.isValid() && !region.isEmpty()) {
             replica.capturedRegion = region;
         }

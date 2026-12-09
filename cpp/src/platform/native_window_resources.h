@@ -53,6 +53,8 @@ private:
         decltype(&eve_viola_thumbnail_source_size) sourceSize{};
         decltype(&eve_viola_thumbnail_update) update{};
         decltype(&eve_viola_thumbnail_destroy) destroy{};
+        QSize (*clientSize)(std::uintptr_t){};
+        std::uintptr_t sourceHwnd{};
     };
 
     ThumbnailHandle(Operations operations, std::uintptr_t handle) noexcept;

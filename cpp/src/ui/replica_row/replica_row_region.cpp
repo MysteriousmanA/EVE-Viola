@@ -122,6 +122,14 @@ void ReplicaRow::setRegionPresets(const QList<RegionPreset>& presets)
     syncRegionPresetCombo(preferredName);
 }
 
+void ReplicaRow::updateRegionPreset(const RegionPreset& updated)
+{
+    // Keep an explicit custom selection even when its coordinates match a preset.
+    for (auto& preset : regionPresets_) {
+        if (preset.name == updated.name) { preset = updated; break; }
+    }
+}
+
 void ReplicaRow::setCurrentRegion(const QRect& region)
 {
     currentRegion_ = region;

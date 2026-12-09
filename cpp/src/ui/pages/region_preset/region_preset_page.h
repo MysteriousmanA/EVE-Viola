@@ -1,17 +1,11 @@
 #pragma once
 
-#include <array>
-
 #include <QWidget>
 
 #include "config/config_types.h"
 
-class QPushButton;
-class QComboBox;
-class QCheckBox;
-class QHBoxLayout;
 class QLabel;
-class QTableWidget;
+class RegionPresetTable;
 
 class RegionPresetPage final : public QWidget
 {
@@ -22,13 +16,12 @@ class RegionPresetPage final : public QWidget
     void setPresets(const QList<RegionPreset> &presets);
 
   signals:
-    void captureRequested();
-    void saveRequested();
+    void previewRequested(const RegionPreset& preset);
     void renameRequested(int row);
     void deleteRequested(int row);
     void statisticsIntervalChanged(int row, int milliseconds);
 
   private:
     QLabel *emptyState_{};
-    QTableWidget *table_{};
+    RegionPresetTable *table_{};
 };

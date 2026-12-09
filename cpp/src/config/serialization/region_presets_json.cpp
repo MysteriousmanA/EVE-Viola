@@ -28,7 +28,7 @@ QList<PixelColorTarget> parseColorTolerances(const QJsonArray& array)
 
 QJsonObject regionPresetToJson(const RegionPreset& preset)
 {
-    return {
+    QJsonObject object{
         {QStringLiteral("name"), preset.name},
         {QStringLiteral("x"), preset.region.x()},
         {QStringLiteral("y"), preset.region.y()},
@@ -37,6 +37,13 @@ QJsonObject regionPresetToJson(const RegionPreset& preset)
         {QStringLiteral("statisticsIntervalMs"), preset.statisticsIntervalMs},
         {QStringLiteral("colorTolerances"), colorTolerancesToJson(preset.colorTolerances)},
     };
+    const auto& m = preset.displayMargins;
+    if (!m.isNull()) {
+        object.insert(QStringLiteral("displayMargins"), QJsonObject{
+            {QStringLiteral("left"), m.left()}, {QStringLiteral("top"), m.top()},
+            {QStringLiteral("right"), m.right()}, {QStringLiteral("bottom"), m.bottom()}});
+    }
+    return object;
 }
 
 QList<RegionPreset> parseRegionPresets(const QJsonArray& array)
@@ -49,6 +56,7 @@ QList<RegionPreset> parseRegionPresets(const QJsonArray& array)
         if (!isValidStatisticsIntervalMs(statisticsIntervalMs)) {
             statisticsIntervalMs = kDefaultStatisticsIntervalMs;
         }
+        const auto margins = object.value(QStringLiteral("displayMargins")).toObject();
         const RegionPreset preset{
             object.value(QStringLiteral("name")).toString().trimmed(),
             QRect(object.value(QStringLiteral("x")).toInt(),
@@ -57,6 +65,10 @@ QList<RegionPreset> parseRegionPresets(const QJsonArray& array)
                   object.value(QStringLiteral("height")).toInt()),
             statisticsIntervalMs,
             parseColorTolerances(object.value(QStringLiteral("colorTolerances")).toArray()),
+            QMargins(qMax(0, margins.value(QStringLiteral("left")).toInt()),
+                     qMax(0, margins.value(QStringLiteral("top")).toInt()),
+                     qMax(0, margins.value(QStringLiteral("right")).toInt()),
+                     qMax(0, margins.value(QStringLiteral("bottom")).toInt())),
         };
         if (!preset.name.isEmpty() && preset.region.width() > 0 && preset.region.height() > 0) {
             result.append(preset);

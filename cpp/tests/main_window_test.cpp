@@ -1079,6 +1079,7 @@ private slots:
         config.restoreWindowsWithGame = restoreWithGame;
         const auto presetId = logicRegionPresetId(QStringLiteral("护盾"));
         config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 2, 1)}};
+        config.regionPresets.first().displayMargins = QMargins(0, 0, 3, 3);
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, presetId}};
         config.colorRules = {rule};
@@ -1107,6 +1108,7 @@ private slots:
             QVERIFY(window->source());
             QCOMPARE(window->source()->hwnd, std::uintptr_t(hwnd));
             QCOMPARE(window->capturedRegion(), std::optional<QRect>(replica.capturedRegion));
+            QCOMPARE(window->displaySourceRegion(), QRect(0, 0, 4, 4));
             QCOMPARE(window->size(), replica.size);
             QCOMPARE(window->pos(), replica.position);
             manager.close();
@@ -2547,58 +2549,132 @@ private slots:
         QCOMPARE(triggered.size(), 1);
     }
 
-    void screenRegionPresetCaptureSurvivesPreviousOverlayDeletion()
+    void frozenPreviewEditsBothRegionsAfterZoomAndPan()
     {
-        RuntimePolicy policy;
         QWidget host;
-        constexpr std::uintptr_t sourceHwnd = 123;
-        WindowCaptureGeometry geometry{
-            QRect(0, 0, 200, 160), QRectF(10, 10, 100, 60),
-            QRect(20, 20, 200, 120), QStringLiteral("display")};
-        QList<std::uintptr_t> measuredSources;
-        QList<QRect> savedRegions;
+        RuntimePolicy policy;
+        WindowCaptureGeometry geometry{QRect(0, 0, 800, 480), QRectF(0, 0, 800, 480),
+                                       QRect(0, 0, 800, 480), QStringLiteral("display")};
+        int captures = 0;
+        QImage source(800, 480, QImage::Format_RGB32);
+        source.fill(QColor(38, 73, 102));
+        StatisticsCoordinator frames([] { return qint64{0}; }, StatisticsCapture{},
+            [](std::function<void()> work) { work(); },
+            [&](std::uintptr_t hwnd) {
+                ++captures;
+                return hwnd == 123 ? source : QImage{};
+            }, nullptr);
+        frames.start();
+        QString message;
         RegionCaptureController controller(
-            {
-                [=] { return std::optional{sourceHwnd}; },
-                [&](std::uintptr_t hwnd) {
-                    measuredSources.append(hwnd);
-                    return QSize(200, 120);
-                },
-                [&](std::uintptr_t) { return std::optional{geometry}; },
-            },
-            policy, &host,
-            [](ReplicaId) { return nullptr; }, [] { return QList<ReplicaWindow*>{}; },
-            [](const QString&, int) {},
-            [&](const QRect& region, int interval, bool replace) {
-                QVERIFY(!policy.regionCapture);
-                QCOMPARE(interval, kDefaultStatisticsIntervalMs);
-                QVERIFY(replace);
-                savedRegions.append(region);
-            }, [] {});
+            {[] { return std::optional<std::uintptr_t>{123}; },
+             [&](std::uintptr_t) { return std::optional{geometry}; }},
+            policy, &host, {}, [&](const QString& text, int) { message = text; }, [] {});
+        AppConfig config;
+        const QRect monitor(200, 120, 204, 80);
+        config.regionPresets = {{QStringLiteral("速度"), monitor}};
+        RegionPresetController presets(config, &host);
+        connect(&controller, &RegionCaptureController::regionsAccepted,
+                &presets, &RegionPresetController::updateRegions);
+        QSignalSpy saved(&presets, &RegionPresetController::persistRequested);
+        const auto open = [&]() {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            controller.beginDisplayPreview(config.regionPresets.first(), frames);
+            return host.findChild<QDialog*>(QStringLiteral("displayRegionPreview"));
+        };
+        auto* dialog = open();
+        QVERIFY(dialog);
+        auto* canvas = dialog->findChild<QWidget*>(QStringLiteral("displayRegionCanvas"));
+        QVERIFY(canvas);
+        canvas->setFixedSize(600, 350);
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        QVERIFY(buttons);
+        QTRY_VERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
+        source.fill(Qt::red);
+        QImage painted(canvas->size(), QImage::Format_RGB32);
+        canvas->render(&painted);
+        QCOMPARE(painted.pixelColor(300, 175), QColor(38, 73, 102));
+        bool blue = false, orange = false;
+        for (int y = 110; y < 150; ++y) {
+            for (int x = 88; x < 100; ++x) {
+                const auto color = painted.pixelColor(x, y);
+                blue |= color.blue() > 200 && color.red() < 80;
+                orange |= color.red() > 200 && color.blue() < 100;
+            }
+        }
+        QVERIFY(blue && orange);
 
-        controller.beginRegionPresetCapture();
-        QPointer<ScreenRegionCaptureOverlay> previous = host.findChild<ScreenRegionCaptureOverlay*>();
-        QVERIFY(previous);
-        QVERIFY(policy.regionCapture);
-        QTest::keyClick(previous.data(), Qt::Key_Escape);
-        QVERIFY(!policy.regionCapture);
-        QVERIFY(savedRegions.isEmpty());
-        QVERIFY(previous);
+        // The initial display spans 408 logical pixels. One wheel step scales it to 510.
+        const QPoint center(300, 175);
+        QWheelEvent zoom(center, canvas->mapToGlobal(center), {}, QPoint(0, 120),
+                         Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas, &zoom);
+        const auto drag = [canvas](QPoint from, QPoint to) {
+            QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+            QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+        };
+        drag(center, center + QPoint(25, 10));
+        drag({67, 185}, {17, 185});
+        drag({583, 288}, {593, 313});
+        auto* editMonitor = dialog->findChild<QRadioButton*>(QStringLiteral("editMonitorRegion"));
+        QVERIFY(editMonitor);
+        editMonitor->click();
+        // Shrink from the top left, then move beyond the top and right of the display.
+        drag({70, 85}, {95, 110});
+        drag(center, center + QPoint(25, -50));
+        geometry.nativeClientBounds.translate(40, 20);
+        QSignalSpy confirmed(dialog, &QDialog::accepted);
+        QTest::keyClick(dialog, Qt::Key_Return);
+        QCOMPARE(confirmed.size(), 1);
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(config.regionPresets.first().region, QRect(220, 110, 194, 70));
+        QCOMPARE(config.regionPresets.first().displayMargins, QMargins(40, 0, 0, 30));
+        QCOMPARE(captures, 1);
 
-        controller.beginRegionPresetCapture();
-        QCoreApplication::sendPostedEvents(previous.data(), QEvent::DeferredDelete);
-        QVERIFY(!previous);
-        auto* overlay = host.findChild<ScreenRegionCaptureOverlay*>();
-        QVERIFY(overlay && overlay->isVisible());
-        QVERIFY(policy.regionCapture);
+        dialog = open();
+        QVERIFY(dialog);
+        auto* secondCanvas = dialog->findChild<QWidget*>(QStringLiteral("displayRegionCanvas"));
+        QVERIFY(secondCanvas);
+        secondCanvas->setFixedSize(600, 350);
+        auto* secondMonitor = dialog->findChild<QRadioButton*>(QStringLiteral("editMonitorRegion"));
+        QVERIFY(secondMonitor);
+        QTRY_VERIFY(secondMonitor->isEnabled());
+        secondMonitor->click();
+        QTest::mousePress(secondCanvas, Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseRelease(secondCanvas, Qt::LeftButton, Qt::NoModifier, center + QPoint(20, 10));
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(config.regionPresets.first().region, QRect(220, 110, 194, 70));
+        dialog = open();
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->isEnabled());
+        geometry.nativeClientBounds.setWidth(799);
+        QTest::keyClick(dialog, Qt::Key_Return);
+        QVERIFY(message.contains(QStringLiteral("画面已变化")));
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(config.regionPresets.first().displayMargins, QMargins(40, 0, 0, 30));
 
-        geometry.nativeClientBounds.translate(12, 0);
-        QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(20, 25));
-        QTest::mouseRelease(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(29, 34));
-        QTest::keyClick(overlay, Qt::Key_Return);
-        QCOMPARE(savedRegions, QList<QRect>({QRect(20, 30, 20, 20)}));
-        QCOMPARE(measuredSources, QList<std::uintptr_t>({sourceHwnd, sourceHwnd}));
-        QVERIFY(!policy.regionCapture);
+        // The bottom edges of both boxes are clipped on this client. Editing the left
+        // edge must preserve the full stored height and the hidden bottom margin.
+        geometry.nativeClientBounds.setWidth(800);
+        auto& clipped = config.regionPresets.first();
+        clipped.region = QRect(200, 400, 204, 160);
+        clipped.displayMargins = QMargins(0, 0, 0, 40);
+        dialog = open();
+        QVERIFY(dialog);
+        auto* clippedCanvas = dialog->findChild<QWidget*>(QStringLiteral("displayRegionCanvas"));
+        QVERIFY(clippedCanvas);
+        clippedCanvas->setFixedSize(600, 350);
+        auto* mode = dialog->findChild<QRadioButton*>(QStringLiteral("editMonitorRegion"));
+        QVERIFY(mode);
+        QTRY_VERIFY(mode->isEnabled());
+        mode->click();
+        QTest::mousePress(clippedCanvas, Qt::LeftButton, Qt::NoModifier, QPoint(96, 175));
+        QTest::mouseRelease(clippedCanvas, Qt::LeftButton, Qt::NoModifier, QPoint(116, 175));
+        QTest::keyClick(dialog, Qt::Key_Return);
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(clipped.region, QRect(210, 400, 194, 160));
+        QCOMPARE(clipped.displayMargins, QMargins(10, 0, 0, 40));
     }
 
     void screenRegionCaptureRejectsMovedReplicaSource()
@@ -2617,13 +2693,20 @@ private slots:
             QRect(20, 20, 200, 120), QStringLiteral("display")};
         QString message;
         RegionCaptureController controller(
-            {{}, {}, [&](std::uintptr_t) { return std::optional{geometry}; }},
+            {{}, [&](std::uintptr_t) { return std::optional{geometry}; }},
             policy, &host,
-            [replica](ReplicaId) { return replica; }, [] { return QList<ReplicaWindow*>{}; },
-            [&](const QString& text, int) { message = text; }, {}, [] {});
+            [replica](ReplicaId) { return replica; },
+            [&](const QString& text, int) { message = text; }, [] {});
         QSignalSpy captured(replica, &ReplicaWindow::regionCaptured);
 
         controller.beginScreenRegionCapture(replica->replicaId());
+        QPointer<ScreenRegionCaptureOverlay> previous = host.findChild<ScreenRegionCaptureOverlay*>();
+        QVERIFY(previous && policy.regionCapture);
+        QTest::keyClick(previous.data(), Qt::Key_Escape);
+        QVERIFY(!policy.regionCapture);
+        controller.beginScreenRegionCapture(replica->replicaId());
+        QCoreApplication::sendPostedEvents(previous.data(), QEvent::DeferredDelete);
+        QVERIFY(!previous);
         auto* overlay = host.findChild<ScreenRegionCaptureOverlay*>();
         QVERIFY(overlay && overlay->isVisible());
         QVERIFY(policy.regionCapture);
@@ -3244,11 +3327,49 @@ private slots:
         QCOMPARE(startTime->dateTime().time().second(), 0);
     }
 
+    void regionPresetAdjustmentRequestsPreviewDirectly()
+    {
+        RegionPresetPage page;
+        const RegionPreset original{QStringLiteral("原范围"), QRect(30, 40, 90, 50)};
+        const RegionPreset expanded{QStringLiteral("已扩充"), QRect(12, 23, 60, 40),
+                                    1500, {}, QMargins(1, 2, 3, 4)};
+        page.setPresets({original, expanded});
+        page.show();
+        auto* table = page.findChild<QTableWidget*>(QStringLiteral("regionPresetTable"));
+        QVERIFY(table);
+        auto* first = table->cellWidget(0, 6);
+        auto* second = table->cellWidget(1, 6);
+        QVERIFY(first && second);
+        auto* adjust = first->findChild<QPushButton*>(QStringLiteral("expandRegionPreset"));
+        auto* readjust = second->findChild<QPushButton*>(QStringLiteral("expandRegionPreset"));
+        QVERIFY(adjust && readjust);
+        QCOMPARE(adjust->text(), QStringLiteral("调整区域"));
+        QCOMPARE(readjust->text(), adjust->text());
+        for (auto* actions : {first, second}) {
+            QCOMPARE(actions->findChildren<QPushButton*>().size(), 2);
+            auto* remove = actions->findChild<QPushButton*>(QStringLiteral("deleteRegionPresetRow"));
+            QVERIFY(remove);
+            QCOMPARE(remove->text(), QStringLiteral("删除"));
+        }
+
+        QSignalSpy preview(&page, &RegionPresetPage::previewRequested);
+        adjust->click();
+        QVERIFY(!QApplication::activeModalWidget());
+        QCOMPARE(preview.size(), 1);
+        QCOMPARE(preview.first().first().value<RegionPreset>(), original);
+
+        readjust->click();
+        QVERIFY(!QApplication::activeModalWidget());
+        QCOMPARE(preview.size(), 2);
+        QCOMPARE(preview.last().first().value<RegionPreset>(), expanded);
+    }
+
     void regionPresetColumnsShareAvailableWidth()
     {
         RegionPresetPage page;
         page.setStyleSheet(kAppStyle);
-        page.setPresets({{QStringLiteral("扫描窗口"), QRect(1234, 2345, 300, 180)}});
+        page.setPresets({{QStringLiteral("扫描窗口"), QRect(1234, 2345, 300, 180),
+                          1500, {}, QMargins(1, 2, 3, 4)}});
         page.resize(760, 480);
         page.show();
         auto* table = page.findChild<QTableWidget*>(QStringLiteral("regionPresetTable"));
@@ -3258,6 +3379,17 @@ private slots:
         const int narrowNumber = table->columnWidth(1);
         const int narrowInterval = table->columnWidth(5);
         const int narrowAction = table->columnWidth(6);
+        auto* actions = table->cellWidget(0, 6);
+        QVERIFY(actions);
+        const auto buttons = actions->findChildren<QPushButton*>();
+        QCOMPARE(buttons.size(), 2);
+        for (auto* button : buttons) {
+            QVERIFY(actions->rect().contains(button->geometry()));
+            QVERIFY2(button->width() >= button->minimumSizeHint().width(),
+                     qPrintable(QStringLiteral("%1 width %2, minimum %3, cell %4")
+                         .arg(button->text()).arg(button->width())
+                         .arg(button->minimumSizeHint().width()).arg(actions->width())));
+        }
         QCOMPARE(table->item(0, 0)->textAlignment(), int(Qt::AlignCenter));
         QVERIFY(narrowInterval >= 112);
         page.resize(1184, 480);
@@ -3309,7 +3441,7 @@ private slots:
         QCOMPARE(interval->itemData(1).toInt(), 1500);
         QCOMPARE(interval->findData(500), -1);
         QCOMPARE(interval->findData(1000), -1);
-        auto* rowDelete = qobject_cast<QPushButton*>(presets->cellWidget(0, 6));
+        auto* rowDelete = presets->cellWidget(0, 6)->findChild<QPushButton*>(QStringLiteral("deleteRegionPresetRow"));
         QVERIFY(rowDelete != nullptr);
         QCOMPARE(rowDelete->text(), QStringLiteral("删除"));
 
@@ -3337,10 +3469,8 @@ private slots:
         QVERIFY(manager.findChild<QPushButton*>(QStringLiteral("deleteColorRule")) != nullptr);
         QVERIFY(manager.findChild<QPushButton*>(QStringLiteral("renameRegionPreset")) == nullptr);
         QVERIFY(manager.findChild<QPushButton*>(QStringLiteral("deleteRegionPreset")) == nullptr);
-        auto* saveConfiguration = manager.findChild<QPushButton*>(
-            QStringLiteral("saveRegionPresetConfiguration"));
-        QVERIFY(saveConfiguration != nullptr);
-        QCOMPARE(saveConfiguration->text(), QStringLiteral("保存配置"));
+        QVERIFY(!manager.findChild<QPushButton*>(QStringLiteral("captureRegionPreset")));
+        QVERIFY(!manager.findChild<QPushButton*>(QStringLiteral("saveRegionPresetConfiguration")));
     }
 
     void replicaRowSourceComboListsWindowsAndExposesState()
@@ -3856,6 +3986,76 @@ private slots:
         QCOMPARE(*window->capturedRegion(), QRect(120, 80, 640, 480));
         QCOMPARE(window->statisticsIntervalMs(), 1500);
         QCOMPARE(combo->currentIndex(), 1);
+    }
+
+    void regionEditsUpdateOnlySelectedPresetAndSurviveRestart()
+    {
+        const auto restoreSources = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        setMockWindow(0, 123, L"EVE - Alpha");
+        mockWindowCount = 1;
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        const QRect monitor(100, 80, 200, 100);
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("原图"), monitor}, {QStringLiteral("扩展"), monitor}};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        NativeGateway gateway(functions());
+        const QMargins margins(30, 50, 70, 50);
+        const QRect revised(110, 90, 180, 80);
+        {
+            MainWindow manager(gateway, directory.path());
+            auto* window = manager.createReplica();
+            window->selectSource({123, QStringLiteral("EVE - Alpha")});
+            window->applyRegionPreset(config.regionPresets.last());
+            window->setStatisticsInterval(3500);
+            QSignalSpy invalidated(window, &ReplicaWindow::pixelStatisticsUnavailable);
+            auto* capture = manager.findChild<RegionCaptureController*>();
+            QVERIFY(capture);
+            emit capture->regionsAccepted(config.regionPresets.last(), monitor, margins);
+            QCOMPARE(window->displaySourceRegion(), QRect(70, 30, 300, 200));
+            QCOMPARE(window->capturedRegion(), std::optional<QRect>(monitor));
+            QCOMPARE(window->statisticsIntervalMs(), 3500);
+            QCOMPARE(invalidated.count(), 0);
+            window->resizeToScalePercentage(100);
+            QCOMPARE(window->size(), QSize(300, 200));
+            AppConfig saved;
+            QVERIFY2(store.load(saved, &error), qPrintable(error));
+            QCOMPARE(saved.regionPresets.first().displayMargins, QMargins{});
+            QCOMPARE(saved.regionPresets.last().displayMargins, margins);
+            QCOMPARE(saved.replicas.first().regionPresetName, config.regionPresets.last().name);
+            const auto before = saved.regionPresets.last();
+            emit capture->regionsAccepted(before, revised, {});
+            QCOMPARE(window->capturedRegion(), std::optional<QRect>(revised));
+            QCOMPARE(window->displaySourceRegion(), revised);
+            QCOMPARE(window->statisticsIntervalMs(), 3500);
+            QVERIFY(invalidated.count() > 0);
+            // A late confirmation using the previous coordinates must not overwrite the edit.
+            emit capture->regionsAccepted(before, monitor, margins);
+            QVERIFY2(store.load(saved, &error), qPrintable(error));
+            QCOMPARE(saved.regionPresets.first().region, monitor);
+            QCOMPARE(saved.regionPresets.last().region, revised);
+            QCOMPARE(saved.replicas.first().capturedRegion, revised);
+            QCOMPARE(saved.replicas.first().regionPresetName, before.name);
+            manager.close();
+        }
+        {
+            MainWindow manager(gateway, directory.path());
+            QCOMPARE(manager.replicaWindows().size(), 1);
+            auto* window = manager.replicaWindows().first();
+            QCOMPARE(window->displaySourceRegion(), revised);
+            auto* table = manager.findChild<QTableWidget*>(QStringLiteral("regionPresetTable"));
+            QVERIFY(table);
+            QCOMPARE(table->item(1, 1)->text().toInt(), revised.x());
+            QCOMPARE(window->capturedRegion(), std::optional<QRect>(revised));
+            AppConfig saved;
+            QVERIFY2(store.load(saved, &error), qPrintable(error));
+            QCOMPARE(saved.regionPresets.last().displayMargins, QMargins{});
+            QCOMPARE(saved.regionPresets.last().region, revised);
+        }
     }
 
     void cachedReplicasRestoreOnStartup()
@@ -5020,13 +5220,11 @@ private slots:
         auto* replica = manager.replicaWindows().first();
         QVERIFY(replica->source().has_value());
         QCOMPARE(replica->source()->hwnd, std::uintptr_t{777});
-        QVERIFY(!replica->capturedRegion().has_value());
+        QCOMPARE(replica->capturedRegion(), std::optional<QRect>(QRect(1200, 80, 640, 480)));
+        QVERIFY(replica->displaySourceRegion().isEmpty());
         mockSourceWidth = 1920;
         mockSourceHeight = 1080;
-        QTRY_COMPARE_WITH_TIMEOUT(
-            replica->capturedRegion(),
-            std::optional<QRect>(QRect(1200, 80, 640, 480)),
-            2500);
+        QTRY_COMPARE_WITH_TIMEOUT(replica->displaySourceRegion(), QRect(1200, 80, 640, 480), 5000);
         QCOMPARE(replica->pos(), QPoint(321, 234));
         QCOMPARE(replica->width(), 700);
 

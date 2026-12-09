@@ -8,12 +8,15 @@ class RegionPresetController final : public QObject
   public:
     RegionPresetController(AppConfig &config, QWidget *host);
     void saveRegionPreset(const QRect &region, int statisticsIntervalMs,
-                          bool confirmReplacementOnDuplicate);
+                          QMargins displayMargins);
+    void updateRegions(const RegionPreset &original, const QRect &monitor, const QMargins &margins);
     void renameRegionPresetAt(int row);
     void deleteRegionPresetAt(int row);
     void updateRegionPresetInterval(int row, int milliseconds);
   signals:
     void presetsChanged();
+    void regionsChanged(const RegionPreset &preset, const QRect &previousMonitor);
+    void presetRenamed(const QString &previousName, const QString &name);
     void persistRequested();
     void replicaPersistRequested();
     void presetReplaced(const QString &previousName, const RegionPreset &preset);

@@ -112,20 +112,30 @@ void MainWindow::refreshColorRules()
     refreshColorLogicWindows();
 }
 
-void MainWindow::refreshColorLogicWindows()
+void MainWindow::refreshReplicaPresetSettings(bool updateColors)
 {
-    if (!colorRulePage_) { return; }
-    const auto presetNames = logicRegionPresetNames(config_.regionPresets);
-    colorRulePage_->setReplicas(colorLogicTemplates(), presetNames);
-    colorRulePage_->setRules(config_.colorRules);
-    const auto boundPresets = boundPresetNamesByWindow(config_.logicBindings, presetNames);
+    const auto boundPresets = boundPresetNamesByWindow(
+        config_.logicBindings, logicRegionPresetNames(config_.regionPresets));
+    QHash<QString, QMargins> margins;
+    for (const auto& preset : std::as_const(config_.regionPresets)) {
+        margins.insert(preset.name, preset.displayMargins);
+    }
     for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
         if (!it.value()) { continue; }
         const auto saved = replicaController_.desiredConfig(it.key());
         auto* row = rows_.value(it.key());
         const auto name = boundPresets.value(saved.id, row ? row->currentRegionPresetName() : QString{});
-        it.value()->setStatisticsColors(regionColorTolerances(config_, name));
+        it.value()->setDisplayMargins(margins.value(name));
+        if (updateColors) { it.value()->setStatisticsColors(regionColorTolerances(config_, name)); }
     }
+}
+
+void MainWindow::refreshColorLogicWindows()
+{
+    if (!colorRulePage_) { return; }
+    colorRulePage_->setReplicas(colorLogicTemplates(), logicRegionPresetNames(config_.regionPresets));
+    colorRulePage_->setRules(config_.colorRules);
+    refreshReplicaPresetSettings(true);
     refreshLogicBindings();
     const auto ruleReferences = colorLogicReferencesByWindow(config_.colorRules);
     for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {

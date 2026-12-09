@@ -354,6 +354,10 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/account_switch_controller.h
     src/ui/region_capture_controller.cpp
     src/ui/region_capture_controller.h
+    src/ui/display_region_selection.cpp
+    src/ui/display_region_selection.h
+    src/ui/display_region_preview.cpp
+    src/ui/display_region_preview.h
     src/ui/logic_binding_runtime.h
     src/ui/logic_binding_runtime.cpp
     src/ui/pages/logic_list/logic_list_page.h

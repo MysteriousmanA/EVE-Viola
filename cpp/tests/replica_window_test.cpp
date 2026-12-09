@@ -1074,6 +1074,40 @@ private slots:
         QCOMPARE(actions[4]->text(), QStringLiteral("关闭小窗"));
     }
 
+    void displayExpansionDoesNotCountSurroundingPixels()
+    {
+        setRecord(state_);
+        state_.width = state_.captureWidth = 4;
+        state_.height = state_.captureHeight = 2;
+        state_.captureColors.assign(8, qRgb(255, 0, 0));
+        state_.captureColors[2] = qRgb(255, 255, 255);
+        ReplicaWindow window(1, windowServices(), *activation_, *audioFeedbackManager_);
+        window.setStatisticsInterval(0);
+        window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
+        QSignalSpy statistics(&window, &ReplicaWindow::pixelStatisticsChanged);
+        const QRect monitor(1, 0, 2, 1);
+        window.applyRegionPreset({QStringLiteral("速度"), monitor, 1500, {}, QMargins(8, 2, 3, 1)});
+        QCOMPARE(window.displaySourceRegion(), QRect(0, 0, 4, 2));
+        QCOMPARE(state_.lastSource.left, 0);
+        QCOMPARE(state_.lastSource.top, 0);
+        QCOMPARE(state_.lastSource.right, 4);
+        QCOMPARE(state_.lastSource.bottom, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!statistics.isEmpty(), 3500);
+        QCOMPARE(statistics.last()[0].toLongLong(), 1);
+        QCOMPARE(statistics.last()[1].toLongLong(), 1);
+
+        QSignalSpy invalidated(&window, &ReplicaWindow::pixelStatisticsUnavailable);
+        window.setDisplayMargins(QMargins(1, 0, 0, 1));
+        QCOMPARE(window.displaySourceRegion(), QRect(0, 0, 3, 2));
+        window.setDisplayMargins({});
+        QCOMPARE(window.displaySourceRegion(), monitor);
+        QCOMPARE(window.capturedRegion(), std::optional<QRect>(monitor));
+        QCOMPARE(state_.lastSource.left, 1);
+        QCOMPARE(state_.lastSource.right, 3);
+        QCOMPARE(window.statisticsIntervalMs(), 1500);
+        QCOMPARE(invalidated.count(), 0);
+    }
+
     void contextMenuAppliesConfiguredRegionPreset()
     {
         setRecord(state_);
@@ -1328,10 +1362,13 @@ private slots:
         window.selectSource(WindowInfo{456, QStringLiteral("EVE Online - Beta")});
 
         QVERIFY(window.capturedRegion().has_value());
-        QCOMPARE(*window.capturedRegion(), QRect(100, 100, 200, 100));
+        QCOMPARE(*window.capturedRegion(), QRect(100, 100, 800, 600));
+        QCOMPARE(window.displaySourceRegion(), QRect(100, 100, 200, 100));
+        QCOMPARE(state_.lastSource.right, 300);
+        QCOMPARE(state_.lastSource.bottom, 200);
     }
 
-    void switchingSourceDiscardsUnusableRegionWithMessage()
+    void switchingSourceHidesUnusableRegionUntilItFitsAgain()
     {
         setRecord(state_);
         QString regionDescription;
@@ -1350,11 +1387,17 @@ private slots:
         state_.height = 200;
         window.selectSource(WindowInfo{456, QStringLiteral("EVE Online - Beta")});
 
-        QVERIFY(!window.capturedRegion().has_value());
-        QCOMPARE(regionDescription, QStringLiteral("未发现区域，已重置"));
+        QCOMPARE(regionDescription, QStringLiteral("300×400 @ (1500,500)"));
+        QVERIFY(window.displaySourceRegion().isEmpty());
+        QCOMPARE(state_.lastVisible, 0);
+        state_.width = 1920;
+        state_.height = 1080;
+        window.renewThumbnail();
+        QCOMPARE(window.displaySourceRegion(), QRect(1500, 500, 300, 400));
+        QCOMPARE(state_.lastVisible, 1);
     }
 
-    void applyingNonFittingPresetReportsResetMessage()
+    void applyingNonFittingPresetHidesPreviousPicture()
     {
         setRecord(state_);
         state_.width = 300;
@@ -1367,8 +1410,9 @@ private slots:
         window.selectSource(WindowInfo{123, QStringLiteral("EVE Online - Alpha")});
         window.applyRegionPreset({QStringLiteral("大区域"), QRect(500, 500, 400, 300), 0});
 
-        QVERIFY(!window.capturedRegion().has_value());
-        QCOMPARE(regionDescription, QStringLiteral("未发现区域，已重置"));
+        QCOMPARE(regionDescription, QStringLiteral("400×300 @ (500,500)"));
+        QVERIFY(window.displaySourceRegion().isEmpty());
+        QCOMPARE(state_.lastVisible, 0);
     }
 
     void selectingFullWindowClearsCapturedRegion()
@@ -1413,7 +1457,7 @@ private slots:
         QCOMPARE(state_.lastSource.right, 760);
     }
 
-    void manualRegionInputBeyondBoundsResetsRegion()
+    void manualRegionInputBeyondBoundsNeverFallsBackToFullWindow()
     {
         setRecord(state_);
         state_.width = 300;
@@ -1427,8 +1471,56 @@ private slots:
 
         window.setCapturedRegion(QRect(500, 500, 400, 300));
 
-        QVERIFY(!window.capturedRegion().has_value());
-        QCOMPARE(regionDescription, QStringLiteral("未发现区域，已重置"));
+        QCOMPARE(regionDescription, QStringLiteral("400×300 @ (500,500)"));
+        QVERIFY(window.displaySourceRegion().isEmpty());
+        QCOMPARE(state_.lastVisible, 0);
+        window.setCapturedRegion(QRect(-10, -20, 100, 100));
+        QCOMPARE(window.displaySourceRegion(), QRect(0, 0, 90, 80));
+        QCOMPARE(state_.lastVisible, 1);
+        QCOMPARE(state_.lastSource.left, 0);
+        QCOMPARE(state_.lastSource.top, 0);
+    }
+
+    void clientResizeClipsPlainAndExpandedViewsWithoutChangingSavedCoordinates()
+    {
+        setRecord(state_);
+        state_.width = 2560;
+        state_.height = 1521;
+        ReplicaWindow window(62, windowServices(), *activation_, *audioFeedbackManager_);
+        window.show();
+        window.selectSource({123, QStringLiteral("EVE - Alpha")});
+        const QRect requested(2451, 1011, 30, 564);
+        window.setCapturedRegion(requested);
+        QCOMPARE(window.displaySourceRegion(), QRect(2451, 1011, 30, 510));
+        QCOMPARE(state_.lastSource.bottom, 1521);
+        window.setDisplayMargins(QMargins(100, 10, 100, 50));
+        QCOMPARE(window.displaySourceRegion(), QRect(2351, 1001, 209, 520));
+        QCOMPARE(state_.lastSource.right, 2560);
+        QCOMPARE(state_.lastSource.bottom, 1521);
+        state_.width = 2400;
+        window.thumbnailRecovery_.requestRenewal();
+        window.renewThumbnail();
+        QVERIFY(window.displaySourceRegion().isEmpty());
+        QCOMPARE(state_.lastVisible, 0);
+        state_.width = 2800;
+        state_.height = 1700;
+        window.renewThumbnail();
+        QCOMPARE(window.capturedRegion(), std::optional<QRect>(requested));
+        QCOMPARE(window.displaySourceRegion(), QRect(2351, 1001, 230, 624));
+        QCOMPARE(state_.lastVisible, 1);
+        window.setDisplayMargins({});
+        state_.height = 1400;
+        window.renewThumbnail();
+        QCOMPARE(window.displaySourceRegion(), QRect(2451, 1011, 30, 389));
+        QCOMPARE(state_.lastSource.bottom, 1400);
+        state_.height = 0;
+        window.renewThumbnail();
+        QVERIFY(window.displaySourceRegion().isEmpty());
+        QCOMPARE(state_.lastVisible, 0);
+        state_.height = 1521;
+        window.renewThumbnail();
+        QCOMPARE(window.displaySourceRegion(), QRect(2451, 1011, 30, 510));
+        QCOMPARE(state_.lastVisible, 1);
     }
 
     void colorLogicTriggerFlashesBorderAndStopsWhenConditionDrops()

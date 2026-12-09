@@ -46,9 +46,28 @@ QString ReplicaWindow::regionDescription() const noexcept
         .arg(region.top());
 }
 
+QRect ReplicaWindow::displaySourceRegion() const noexcept
+{
+    if (source_ && sourceSize_.isEmpty()) { return {}; }
+    if (!capturedRegion_) { return QRect(QPoint{}, sourceSize_); }
+    return expandedDisplayRegion(*capturedRegion_, displayMargins_, source_ ? sourceSize_ : QSize{});
+}
+
+void ReplicaWindow::setDisplayMargins(const QMargins& margins)
+{
+    if (displayMargins_ == margins) { return; }
+    displayMargins_ = margins;
+    if (!capturedRegion_) { return; }
+    // A visual edit must not invalidate samples, restart timers or reset rule state.
+    sourceSize_ = sourceFrameSize();
+    applyContentAspectRatio();
+    updateThumbnail();
+}
+
 void ReplicaWindow::beginRegionCapture()
 {
-    if (!thumbnail_ || !source_ || isCapturingRegion() || regionCapture_.waitingForFrame()) {
+    if (!thumbnail_ || !source_ || displaySourceRegion().isEmpty()
+        || isCapturingRegion() || regionCapture_.waitingForFrame()) {
         return;
     }
     colorLogicEngine_.resetNotificationObservation();
@@ -70,9 +89,7 @@ void ReplicaWindow::acceptFrozenFrame(const QImage& frame)
     }
 
     regionCapture_.startSelection(frame);
-    const QRect source = capturedRegion_.value_or(
-        QRect(0, 0, sourceSize_.width(), sourceSize_.height()));
-    thumbnail_->update(source, thumbnailDestinationRect(), 255, false);
+    updateThumbnail();
     update();
 }
 
@@ -94,25 +111,25 @@ void ReplicaWindow::applyRegionPreset(const RegionPreset& preset)
     if (!source_.has_value()) {
         if (!preset.region.isValid() || preset.region.isEmpty()) { return; }
         capturedRegion_ = preset.region;
+        displayMargins_ = preset.displayMargins;
         emit regionCaptured(preset.region);
+        emit regionPresetApplied(preset.name);
+        emit displaySourceSizeChanged(displaySourceRegion().size());
         emit regionCaptureChanged(regionDescription());
         setStatisticsInterval(preset.statisticsIntervalMs);
         emit settingsChanged();
         return;
     }
-    if (!thumbnail_.has_value()) { return; }
-    const QRect bounds(0, 0, sourceSize_.width(), sourceSize_.height());
-    const QRect applied = preset.region.normalized().intersected(bounds);
-    if (applied.isEmpty()) {
-        emit regionCaptureChanged(QStringLiteral("未发现区域，已重置"));
-        return;
-    }
+    if (!thumbnail_ || preset.region.isEmpty()) { return; }
+    sourceSize_ = sourceFrameSize();
     colorLogicEngine_.resetNotificationObservation();
-    capturedRegion_ = applied;
+    capturedRegion_ = preset.region;
+    displayMargins_ = preset.displayMargins;
     regionCapture_.clearSelection();
     applyContentAspectRatio();
     updateThumbnail();
-    emit regionCaptured(applied);
+    emit regionCaptured(preset.region);
+    emit regionPresetApplied(preset.name);
     emit regionCaptureChanged(regionDescription());
     emit pixelStatisticsUnavailable();
     setStatisticsInterval(preset.statisticsIntervalMs);
@@ -124,7 +141,9 @@ void ReplicaWindow::setCapturedRegion(const QRect& region)
     if (regionCapture_.waitingForFrame()) { cancelRegionCapture(); }
     if (!source_.has_value() && region.isValid() && !region.isEmpty()) {
         capturedRegion_ = region;
+        displayMargins_ = {};
         emit regionCaptured(region);
+        emit displaySourceSizeChanged(region.size());
         emit regionCaptureChanged(regionDescription());
         emit settingsChanged();
         return;
@@ -133,25 +152,17 @@ void ReplicaWindow::setCapturedRegion(const QRect& region)
         return;
     }
     try {
-        const QSize currentSourceSize = thumbnail_->sourceSize();
-        if (currentSourceSize.isValid() && !currentSourceSize.isEmpty()) {
-            sourceSize_ = currentSourceSize;
-        }
+        sourceSize_ = thumbnail_->sourceSize();
     } catch (const NativeException&) {
         return;
     }
-    const QRect bounds(0, 0, sourceSize_.width(), sourceSize_.height());
-    const QRect applied = region.normalized().intersected(bounds);
-    if (applied.isEmpty()) {
-        emit regionCaptureChanged(QStringLiteral("未发现区域，已重置"));
-        return;
-    }
     colorLogicEngine_.resetNotificationObservation();
-    capturedRegion_ = applied;
+    capturedRegion_ = region;
+    displayMargins_ = {};
     regionCapture_.clearSelection();
     applyContentAspectRatio();
     updateThumbnail();
-    emit regionCaptured(applied);
+    emit regionCaptured(region);
     emit regionCaptureChanged(regionDescription());
     emit pixelStatisticsUnavailable();
     syncStatisticsRegistration();
@@ -170,6 +181,7 @@ void ReplicaWindow::finishRegionCapture(bool confirmed)
         if (sourceRegion.has_value()) {
             colorLogicEngine_.resetNotificationObservation();
             capturedRegion_ = sourceRegion;
+            displayMargins_ = {};
             applyContentAspectRatio();
             emit regionCaptured(*sourceRegion);
             emit regionCaptureChanged(regionDescription());
@@ -198,8 +210,7 @@ std::optional<QRect> ReplicaWindow::mapToSource(
     if (sourceSize_.width() <= 0 || sourceSize_.height() <= 0) {
         return std::nullopt;
     }
-    const QRect displaySource = capturedRegion_.value_or(
-        QRect(0, 0, sourceSize_.width(), sourceSize_.height()));
+    const QRect displaySource = displaySourceRegion();
     const auto fitted = displayRect();
     if (fitted.width() <= 0 || fitted.height() <= 0) {
         return std::nullopt;
@@ -216,5 +227,7 @@ std::optional<QRect> ReplicaWindow::mapToSource(
         + qRound((windowRegion.right() - fitted.left()) * scaleX);
     const auto bottom = displaySource.top()
         + qRound((windowRegion.bottom() - fitted.top()) * scaleY);
-    return QRect(left, top, right - left + 1, bottom - top + 1);
+    const auto clipped = QRect(left, top, right - left + 1, bottom - top + 1).intersected(displaySource);
+    if (clipped.isEmpty()) { return std::nullopt; }
+    return clipped;
 }

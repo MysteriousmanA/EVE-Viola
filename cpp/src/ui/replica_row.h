@@ -50,10 +50,12 @@ public slots:
     void setSourceOptions(const QList<WindowInfo>& windows);
     void setCaptureRegion(const QString& description);
     void setRegionPresets(const QList<RegionPreset>& presets);
+    void updateRegionPreset(const RegionPreset& updated);
     void setCurrentRegion(const QRect& region);
     void setCurrentRegionPresetName(const QString& name);
     void setWindowPosition(const QPoint& pos);
     void setWindowSize(const QSize& size);
+    void setDisplaySourceSize(const QSize& size);
     void setPixelStatistics(qint64 redCount, qint64 whiteCount);
     void setColorStatistics(const PixelStatistics& statistics);
     void setStatisticsColors(const QList<PixelColorTarget>& colors);
@@ -128,6 +130,7 @@ private:
     QDoubleSpinBox* scaleEdit_{};
     bool scaleEditHasUserInput_{false};
     QSize currentWindowSize_{};
+    QSize displaySourceSize_;
     QPoint dragStartPosition_{};
     QComboBox* regionPresetCombo_{};
     QList<RegionPreset> regionPresets_;

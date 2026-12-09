@@ -317,6 +317,18 @@ private slots:
         QCOMPARE(state_.destroyedHandle, std::uintptr_t{707});
     }
 
+    void thumbnailSizeExcludesWindowChromeAndRespectsDwmBounds()
+    {
+        auto functions = fakeFunctions();
+        functions.clientSize = [](std::uintptr_t hwnd) {
+            return hwnd == 22 ? QSize(2000, 1051) : QSize{};
+        };
+        NativeGateway gateway(functions);
+        auto thumbnail = gateway.createThumbnail(11, 22);
+        QCOMPARE(thumbnail.sourceSize(), QSize(1920, 1051));
+        QVERIFY(gateway.createThumbnail(11, 23).sourceSize().isEmpty());
+    }
+
     void readsSizeUpdatesAndCleansUpAfterFailure()
     {
         NativeGateway gateway(fakeFunctions());

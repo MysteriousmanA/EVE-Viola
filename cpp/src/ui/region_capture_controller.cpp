@@ -5,22 +5,20 @@
 
 #include <QWidget>
 
-#include "config/app_config.h"
+#include "ui/display_region_preview.h"
 #include "runtime/runtime_policy.h"
 #include "ui/replica_window.h"
 #include "ui/screen_region_capture_overlay.h"
 
 RegionCaptureController::RegionCaptureController(SourceAccess sourceAccess,
-    RuntimePolicy& policy, QWidget* host, Lookup lookup, Replicas replicas,
-    Message message, SavePreset savePreset, std::function<void()> applyPolicy)
+    RuntimePolicy& policy, QWidget* host, Lookup lookup,
+    Message message, std::function<void()> applyPolicy)
     : QObject(host)
     , sourceAccess_(std::move(sourceAccess))
     , policy_(policy)
     , host_(host)
     , lookup_(std::move(lookup))
-    , replicas_(std::move(replicas))
     , showMessage_(std::move(message))
-    , savePreset_(std::move(savePreset))
     , applyPolicy_(std::move(applyPolicy))
 {
 }
@@ -32,15 +30,14 @@ RegionCaptureController::~RegionCaptureController()
 
 void RegionCaptureController::replicaClosed(ReplicaId id)
 {
-    if (session_ && !session_->createPreset
-        && (!session_->target || session_->target->replicaId() == id)) {
+    if (session_ && (!session_->target || session_->target->replicaId() == id)) {
         cancelScreenRegionCapture();
     }
 }
 
 void RegionCaptureController::beginScreenRegionCapture(ReplicaId id)
 {
-    if (session_) {
+    if (session_ || preview_) {
         return;
     }
     ReplicaWindow* target = lookup_(id);
@@ -51,64 +48,14 @@ void RegionCaptureController::beginScreenRegionCapture(ReplicaId id)
 
     const std::uintptr_t sourceHwnd = target->source()->hwnd;
     const QSize sourceSize = target->sourceFrameSize();
-    startScreenRegionCapture(target, sourceHwnd, sourceSize, false);
-}
-
-void RegionCaptureController::beginRegionPresetCapture()
-{
-    if (session_) {
-        return;
-    }
-
-    try {
-        const auto sourceHwnd = sourceAccess_.selectForPreset();
-        if (!sourceHwnd) {
-            showMessage_(QStringLiteral("没有找到可框选的 EVE 游戏窗口"), 5000);
-            return;
-        }
-
-        QSize sourceSize;
-        for (ReplicaWindow* window : replicas_()) {
-            if (window != nullptr && window->source().has_value()
-                && window->source()->hwnd == *sourceHwnd) {
-                sourceSize = window->sourceFrameSize();
-                break;
-            }
-        }
-        if (sourceSize.isEmpty()) {
-            sourceSize = sourceAccess_.frameSize(*sourceHwnd);
-        }
-        startScreenRegionCapture(nullptr, *sourceHwnd, sourceSize, true);
-    } catch (const std::runtime_error& error) {
-        showMessage_(
-            QStringLiteral("无法读取游戏画面尺寸：%1")
-                .arg(QString::fromUtf8(error.what())),
-            5000);
-    }
-}
-
-void RegionCaptureController::cancelScreenRegionCapture()
-{
-    finishScreenRegionCapture({}, false);
-}
-
-void RegionCaptureController::startScreenRegionCapture(
-    ReplicaWindow* target,
-    std::uintptr_t sourceHwnd,
-    const QSize& sourceSize,
-    bool createRegionPreset)
-{
-    if (session_) {
-        return;
-    }
     const auto geometry = sourceAccess_.locate(sourceHwnd);
-    if (!geometry || sourceSize.isEmpty()) {
+    if (!geometry || geometry->clientGeometry.isEmpty() || sourceSize.isEmpty()) {
         showMessage_(
             QStringLiteral("无法定位游戏画面，请确认游戏窗口仍然打开并已最大化"), 5000);
         return;
     }
 
-    session_ = CaptureSession{target, sourceHwnd, sourceSize, *geometry, createRegionPreset};
+    session_ = CaptureSession{target, sourceHwnd, sourceSize, *geometry};
     policy_.regionCapture = true;
     applyPolicy_();
 
@@ -128,13 +75,51 @@ void RegionCaptureController::startScreenRegionCapture(
     overlay->setFocus(Qt::OtherFocusReason);
 }
 
-bool RegionCaptureController::sourceStillValid(const CaptureSession& session) const
+void RegionCaptureController::beginDisplayPreview(const RegionPreset& preset, StatisticsCoordinator& frames)
 {
-    if (session.createPreset) {
-        // Presets use the region measured at capture start as long as the source remains locatable.
-        return sourceAccess_.locate(session.sourceHwnd).has_value();
+    if (session_ || preview_) { return; }
+    std::optional<std::uintptr_t> source;
+    try {
+        source = sourceAccess_.selectForPreset();
+    } catch (const std::runtime_error& error) {
+        showMessage_(QStringLiteral("无法读取游戏窗口：%1").arg(QString::fromUtf8(error.what())), 5000);
+        return;
+    }
+    const auto geometry = source ? sourceAccess_.locate(*source) : std::nullopt;
+    if (!geometry || geometry->nativeClientBounds.isEmpty()) {
+        showMessage_(QStringLiteral("没有找到可预览的 EVE 游戏窗口"), 5000);
+        return;
+    }
+    const QSize size = geometry->nativeClientBounds.size();
+    if (!preset.region.intersects(QRect(QPoint{}, size))) {
+        showMessage_(QStringLiteral("监测区域完全位于游戏画面外，请调整客户端尺寸或重新框选"), 5000);
+        return;
     }
 
+    auto* dialog = new DisplayRegionPreview(frames, *source, size, preset, host_);
+    preview_ = dialog;
+    connect(dialog, &QDialog::finished, this, [this, dialog, preset, size, hwnd = *source](int result) {
+        preview_ = nullptr;
+        if (result != QDialog::Accepted) { return; }
+        // The frozen image uses client pixels, so moving the game window is harmless.
+        const auto current = sourceAccess_.locate(hwnd);
+        if (!current || current->nativeClientBounds.size() != size) {
+            showMessage_(QStringLiteral("游戏画面已变化，未保存区域修改"), 5000);
+            return;
+        }
+        applyRegions(preset, size, dialog->monitorRegion(), dialog->displayRegion());
+    });
+    dialog->open();
+}
+
+void RegionCaptureController::cancelScreenRegionCapture()
+{
+    if (preview_) { preview_->reject(); }
+    finishScreenRegionCapture({}, false);
+}
+
+bool RegionCaptureController::sourceStillValid(const CaptureSession& session) const
+{
     const auto& target = session.target;
     if (!target || !target->source() || target->source()->hwnd != session.sourceHwnd
         || target->sourceFrameSize() != session.sourceSize) {
@@ -143,6 +128,7 @@ bool RegionCaptureController::sourceStillValid(const CaptureSession& session) co
     const auto geometry = sourceAccess_.locate(session.sourceHwnd);
     return geometry
         && geometry->screenName == session.geometry.screenName
+        && geometry->clientGeometry == session.geometry.clientGeometry
         && geometry->nativeClientBounds == session.geometry.nativeClientBounds;
 }
 
@@ -164,25 +150,36 @@ void RegionCaptureController::finishScreenRegionCapture(const QRect& sourceRegio
         }
     }
 
-    if (canApply && !sourceRegion.isEmpty() && session.createPreset) {
-        restoreScreenRegionCaptureState();
-        savePreset_(sourceRegion, kDefaultStatisticsIntervalMs, true);
-        return;
-    }
     if (canApply && session.target && !sourceRegion.isEmpty()) {
         session.target->setCapturedRegion(sourceRegion);
         showMessage_(QStringLiteral("截取区域已更新"), 3000);
-    } else if (accepted && session.createPreset) {
-        showMessage_(QStringLiteral("游戏窗口已关闭，未保存区域预设"), 5000);
     } else if (accepted) {
         showMessage_(QStringLiteral("游戏窗口位置或尺寸已变化，已取消本次框选"), 5000);
     }
 
-    restoreScreenRegionCaptureState();
-}
-
-void RegionCaptureController::restoreScreenRegionCaptureState()
-{
     policy_.regionCapture = false;
     applyPolicy_();
+}
+
+void RegionCaptureController::applyRegions(const RegionPreset& preset, QSize sourceSize,
+                                           QRect monitor, const QRect& display)
+{
+    const QRect bounds(QPoint{}, sourceSize);
+    if (monitor.isEmpty() || !bounds.contains(display) || !display.contains(monitor)) { return; }
+
+    // Restore each untouched edge in the original coordinate space. A smaller client can
+    // clip either rectangle, and editing another edge must not discard the hidden pixels.
+    const auto restoreEdges = [&bounds](QRect edited, const QRect& original) {
+        const QRect visible = original.intersected(bounds);
+        if (edited.left() == visible.left()) { edited.setLeft(original.left()); }
+        if (edited.top() == visible.top()) { edited.setTop(original.top()); }
+        if (edited.right() == visible.right()) { edited.setRight(original.right()); }
+        if (edited.bottom() == visible.bottom()) { edited.setBottom(original.bottom()); }
+        return edited;
+    };
+    monitor = restoreEdges(monitor, preset.region);
+    const QRect originalDisplay = expandedDisplayRegion(preset.region, preset.displayMargins, {});
+    const QRect outer = restoreEdges(display, originalDisplay).united(monitor);
+    emit regionsAccepted(preset, monitor, QMargins(monitor.left() - outer.left(),
+        monitor.top() - outer.top(), outer.right() - monitor.right(), outer.bottom() - monitor.bottom()));
 }

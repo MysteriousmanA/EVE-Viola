@@ -62,14 +62,12 @@ void ReplicaWindow::moveTo(const QPoint& pos)
 
 void ReplicaWindow::applyContentAspectRatio()
 {
-    QSize content;
-    if (capturedRegion_.has_value()) {
-        content = capturedRegion_->size();
-    } else {
-        content = sourceSize_;
-    }
+    const QSize content = displaySourceRegion().size();
+    update();
+    emit displaySourceSizeChanged(capturedRegion_ ? content : QSize{});
     if (content.width() <= 0 || content.height() <= 0) {
         contentAspectRatio_ = 0.0;
+        updateMinimumSize();
         return;
     }
     contentAspectRatio_ =
@@ -128,9 +126,7 @@ QRect ReplicaWindow::contentRect() const noexcept
 
 QRect ReplicaWindow::displayRect() const
 {
-    const QSize displaySource = capturedRegion_.has_value()
-        ? capturedRegion_->size()
-        : sourceSize_;
+    const QSize displaySource = displaySourceRegion().size();
     QRect fitted = aspectFit(displaySource, contentRect().size());
     fitted.translate(contentRect().topLeft());
     return fitted;
@@ -138,9 +134,7 @@ QRect ReplicaWindow::displayRect() const
 
 QRect ReplicaWindow::thumbnailDestinationRect() const
 {
-    const QSize displaySource = capturedRegion_.has_value()
-        ? capturedRegion_->size()
-        : sourceSize_;
+    const QSize displaySource = displaySourceRegion().size();
     const qreal ratio = devicePixelRatioF();
     const QRect contentDevice(
         qRound(kBorderWidth * ratio),
@@ -165,8 +159,10 @@ void ReplicaWindow::resizeToScalePercentage(double percentage)
         return;
     }
 
-    const double sourceWidth = capturedRegion_->width();
-    const double sourceHeight = capturedRegion_->height();
+    const auto display = displaySourceRegion();
+    if (display.isEmpty()) { return; }
+    const double sourceWidth = display.width();
+    const double sourceHeight = display.height();
     const double requestedScale = percentage / 100.0;
     const double minimumScale = std::max(
         static_cast<double>(minimumWidth()) / sourceWidth,

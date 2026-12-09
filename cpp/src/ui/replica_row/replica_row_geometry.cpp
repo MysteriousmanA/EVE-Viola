@@ -104,9 +104,16 @@ void ReplicaRow::setWindowSize(const QSize& size)
     refreshWindowScale();
 }
 
+void ReplicaRow::setDisplaySourceSize(const QSize& size)
+{
+    displaySourceSize_ = size;
+    refreshWindowScale();
+}
+
 void ReplicaRow::refreshWindowScale(bool force)
 {
-    if (!currentRegion_.isValid() || currentRegion_.isEmpty()
+    const QSize source = displaySourceSize_.isEmpty() ? currentRegion_.size() : displaySourceSize_;
+    if (currentRegion_.isEmpty() || source.isEmpty()
         || !currentWindowSize_.isValid() || currentWindowSize_.isEmpty()) {
         scaleEditHasUserInput_ = false;
         const QSignalBlocker blocker(scaleEdit_);
@@ -124,8 +131,8 @@ void ReplicaRow::refreshWindowScale(bool force)
     const QSignalBlocker blocker(scaleEdit_);
     scaleEdit_->setSpecialValueText(QString{});
     const double widthScale = static_cast<double>(currentWindowSize_.width())
-        / currentRegion_.width();
+        / source.width();
     const double heightScale = static_cast<double>(currentWindowSize_.height())
-        / currentRegion_.height();
+        / source.height();
     scaleEdit_->setValue(std::min(widthScale, heightScale) * 100.0);
 }

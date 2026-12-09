@@ -1,12 +1,14 @@
 #pragma once
 
 #include <array>
+#include <limits>
 #include <optional>
 #include <utility>
 
 #include <QColor>
 #include <QHash>
 #include <QList>
+#include <QMargins>
 #include <QPoint>
 #include <QRect>
 #include <QSet>
@@ -47,8 +49,26 @@ struct RegionPreset {
     // Empty inherits the application's common color matching settings.
     QList<PixelColorTarget> colorTolerances;
 
+    // Source pixels outside the monitored rectangle, for display only.
+    QMargins displayMargins;
+
     bool operator==(const RegionPreset&) const = default;
 };
+
+inline QRect expandedDisplayRegion(const QRect& monitor, const QMargins& margins, const QSize& source)
+{
+    if (monitor.isEmpty()) { return {}; }
+    // A saved replica can be restored before its game client is available.
+    constexpr int limit = std::numeric_limits<int>::max();
+    const QSize extent = source.isEmpty() ? QSize(limit, limit) : source;
+    const QRect inner = monitor.intersected(QRect(QPoint{}, extent));
+    if (inner.isEmpty()) { return {}; }
+    return inner.marginsAdded({
+        qBound(0, margins.left(), inner.left()),
+        qBound(0, margins.top(), inner.top()),
+        qBound(0, margins.right(), extent.width() - 1 - inner.right()),
+        qBound(0, margins.bottom(), extent.height() - 1 - inner.bottom())});
+}
 
 inline constexpr int kPagePartitionLineWidthMinimum = 1;
 inline constexpr int kPagePartitionLineWidthMaximum = 20;
@@ -177,6 +197,7 @@ struct ReplicaConfig {
     QColor slotColor2{QColor(41, 121, 255)};
     QList<PixelColorTarget> statisticsColors{defaultPixelColorTargets()};
     QString id{QUuid::createUuid().toString(QUuid::WithoutBraces)};
+    QString regionPresetName;
 
     bool operator==(const ReplicaConfig& other) const
     {
@@ -189,7 +210,7 @@ struct ReplicaConfig {
                visible == other.visible &&
                collapsed == other.collapsed && position == other.position && size == other.size &&
                slotColor1 == other.slotColor1 && slotColor2 == other.slotColor2 &&
-               statisticsColors == other.statisticsColors;
+               statisticsColors == other.statisticsColors && regionPresetName == other.regionPresetName;
     }
 };
 
