@@ -9,7 +9,7 @@ void MainWindow::initializeRegionCaptureController()
 {
     regionCaptureController_ = new RegionCaptureController(
         {
-            [this] { return selectWindowCaptureSource(windowCatalog_->windows(true)); },
+            [this] { return windowCatalog_->windows(true); },
             locateWindowCaptureGeometry,
         },
         runtimePolicy_, this,

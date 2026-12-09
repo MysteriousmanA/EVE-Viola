@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 
 #include <QHash>
@@ -73,6 +74,10 @@ public:
     void processDue();
     [[nodiscard]] quint64 requestFrame(ReplicaId id, std::uintptr_t hwnd);
     void cancelFrame(ReplicaId id);
+    // The preset editor has no replica. Reserve one recipient and one waiting request.
+    static constexpr ReplicaId previewRecipient = std::numeric_limits<ReplicaId>::max();
+    [[nodiscard]] quint64 requestPreviewFrame(std::uintptr_t hwnd);
+    void cancelPreviewFrame(quint64 request);
     [[nodiscard]] bool isIdle() const noexcept;
 
     [[nodiscard]] StatisticsDiagnostics diagnostics() const noexcept;
@@ -113,6 +118,8 @@ private:
     void scheduleRephase();
     void rephaseRegistrations();
     [[nodiscard]] bool sourceBusy(std::uintptr_t hwnd) const;
+    void dispatchPendingPreview();
+    void dispatchFrame(ReplicaId id, std::uintptr_t hwnd, quint64 request);
     [[nodiscard]] qint64 alignedPeriod(int intervalMs) const;
     [[nodiscard]] qint64 alignedDue(std::uintptr_t hwnd, int intervalMs, qint64 earliestMs) const;
     void dispatchBatch(std::uintptr_t hwnd, const QList<ReplicaId>& ids, qint64 nowMs);
@@ -131,6 +138,8 @@ private:
     std::function<QImage(std::uintptr_t)> frameCapture_;
     QHash<ReplicaId, quint64> frameRequests_;
     QHash<ReplicaId, std::uintptr_t> inFlightFrames_;
+    std::uintptr_t pendingPreviewSource_{};
+    bool previewInFlight_{};
     int activeFrameCaptures_{};
     quint64 nextFrameRequest_{1};
     QHash<ReplicaId, Registration> registrations_;
@@ -140,6 +149,7 @@ private:
     // Retained across registration edits and stop/start to prevent capture bursts.
     QHash<std::uintptr_t, qint64> sourceReadyAtMs_;
     QThreadPool threadPool_;
+    QThreadPool previewPool_;
     QTimer* timer_{};
     StatisticsDiagnostics diagnostics_;
     quint64 nextVersion_{1};

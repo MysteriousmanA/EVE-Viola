@@ -65,6 +65,7 @@
 #include "ui/desktop_pet/floating_pet_window.h"
 #include "ui/page_partition_page.h"
 #include "ui/region_capture_controller.h"
+#include "ui/display_region_preview.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
 #include "ui/screen_region_capture_overlay.h"
@@ -2549,6 +2550,162 @@ private slots:
         QCOMPARE(triggered.size(), 1);
     }
 
+    void frozenPreviewCanReopenWhileBackgroundSampleIsStillBusy()
+    {
+        QWidget host;
+        qint64 now = 0;
+        QList<std::function<void()>> tasks;
+        int freezes = 0;
+        StatisticsCoordinator frames([&] { return now; },
+            [](std::uintptr_t, const auto& regions) {
+                return QList<std::optional<PixelStatistics>>(regions.size(), PixelStatistics{});
+            }, [&](auto task) { tasks.append(std::move(task)); },
+            [&](std::uintptr_t) {
+                ++freezes;
+                QImage image(800, 480, QImage::Format_RGB32);
+                image.fill(Qt::blue);
+                return image;
+            }, nullptr);
+        frames.upsert(1, 123, std::nullopt, 1500);
+        frames.processDue();
+        QCOMPARE(tasks.size(), 1);
+        const RegionPreset preset{QStringLiteral("预览"), QRect(20, 30, 100, 80)};
+        const auto open = [&] {
+            auto* dialog = new DisplayRegionPreview(frames, {{123, QStringLiteral("EVE - Alpha")}}, preset, &host);
+            dialog->open();
+            return dialog;
+        };
+        auto* first = open();
+        QTest::keyClick(first, Qt::Key_Escape);
+        auto* current = open();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        auto* confirm = current->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        QVERIFY(!confirm->isEnabled());
+        QCOMPARE(tasks.size(), 2);
+        now = 3500;
+        tasks.takeLast()(); // The cancelled preview returns while statistics are still blocked.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(!confirm->isEnabled());
+        QCOMPARE(tasks.size(), 2);
+        tasks.takeLast()();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(confirm->isEnabled());
+        QCOMPARE(current->monitorRegion(), preset.region);
+        QCOMPARE(freezes, 2);
+        QCOMPARE(frames.diagnostics().activeBatches, 1);
+        current->reject();
+        tasks.takeFirst()();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(frames.isIdle());
+    }
+
+    void previewAccountSwitchKeepsEditsAndValidatesTheSelectedClient()
+    {
+        QWidget host;
+        RuntimePolicy policy;
+        const QList<WindowInfo> sources{{123, QStringLiteral("EVE - Alpha")},
+            {125, QStringLiteral("EVE - Beta")}, {127, QStringLiteral("EVE - Small")},
+            {129, QStringLiteral("EVE - Offline")}};
+        const auto sizeFor = [](std::uintptr_t hwnd) -> QSize {
+            if (hwnd == 123) { return {800, 480}; }
+            if (hwnd == 125) { return {330, 180}; }
+            if (hwnd == 127) { return {100, 80}; }
+            return {};
+        };
+        StatisticsCoordinator frames([] { return qint64{0}; }, StatisticsCapture{},
+            [](auto task) { task(); }, [&](std::uintptr_t hwnd) {
+                QImage frame(sizeFor(hwnd), QImage::Format_RGB32);
+                if (!frame.isNull()) { frame.fill(hwnd == 123 ? Qt::red : Qt::green); }
+                return frame;
+            }, nullptr);
+        std::uintptr_t validated = 0;
+        RegionCaptureController controller(
+            {[&] { return sources; }, [&](std::uintptr_t hwnd) {
+                validated = hwnd;
+                WindowCaptureGeometry geometry;
+                geometry.nativeClientBounds = QRect(QPoint{}, sizeFor(hwnd));
+                return std::optional{geometry};
+            }}, policy, &host, {}, [](const QString&, int) {}, [] {});
+        QSignalSpy saved(&controller, &RegionCaptureController::regionsAccepted);
+        const RegionPreset preset{QStringLiteral("示例"), QRect(200, 120, 204, 80)};
+        controller.beginDisplayPreview(preset, frames);
+        auto* dialog = host.findChild<QDialog*>(QStringLiteral("displayRegionPreview"));
+        QVERIFY(dialog);
+        auto* accounts = dialog->findChild<QComboBox*>(QStringLiteral("previewAccount"));
+        auto* canvas = dialog->findChild<QWidget*>(QStringLiteral("displayRegionCanvas"));
+        auto* mode = dialog->findChild<QRadioButton*>(QStringLiteral("editMonitorRegion"));
+        auto* confirm = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        QVERIFY(accounts && canvas && mode && confirm);
+        QCOMPARE(accounts->count(), 4);
+        QCOMPARE(accounts->itemText(0), QStringLiteral("Alpha"));
+        QCOMPARE(accounts->itemText(1), QStringLiteral("Beta"));
+        canvas->setFixedSize(600, 350);
+        accounts->setCurrentIndex(0);
+        QTRY_VERIFY(confirm->isEnabled());
+        QVERIFY(accounts->geometry().left() > mode->geometry().right());
+        mode->click();
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, QPoint(300, 175));
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, QPoint(320, 185));
+        for (int index : {2, 3}) {
+            accounts->setCurrentIndex(index);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            QVERIFY(!confirm->isEnabled());
+            QVERIFY(accounts->isEnabled());
+        }
+        for (int index : {1, 0, 1}) {
+            accounts->setCurrentIndex(index);
+            QVERIFY(!confirm->isEnabled());
+            QTRY_VERIFY(confirm->isEnabled());
+            QVERIFY(mode->isChecked());
+            QImage painted(canvas->size(), QImage::Format_RGB32);
+            canvas->render(&painted);
+            QCOMPARE(painted.pixelColor(300, 175), QColor(index ? Qt::green : Qt::red));
+        }
+        QCOMPARE(saved.count(), 0);
+        confirm->click();
+        QCOMPARE(validated, std::uintptr_t{125});
+        QCOMPARE(saved.count(), 1);
+        QCOMPARE(saved.first()[0].value<RegionPreset>(), preset);
+        QCOMPARE(saved.first()[1].toRect(), QRect(210, 125, 204, 80));
+        QCOMPARE(saved.first()[2].value<QMargins>(), QMargins(10, 5, 0, 0));
+    }
+
+    void rapidPreviewSwitchIgnoresOldFramesAndSkipsSupersededAccounts()
+    {
+        QWidget host;
+        QList<std::function<void()>> tasks;
+        QList<std::uintptr_t> captured;
+        StatisticsCoordinator frames([] { return qint64{0}; }, StatisticsCapture{},
+            [&](auto task) { tasks.append(std::move(task)); }, [&](std::uintptr_t hwnd) {
+                captured.append(hwnd);
+                QImage image(400, 300, QImage::Format_RGB32);
+                image.fill(Qt::black);
+                return image;
+            }, nullptr);
+        const QList<WindowInfo> sources{{123, QStringLiteral("EVE - Alpha")},
+            {125, QStringLiteral("EVE - Beta")}, {127, QStringLiteral("EVE - Beta")}};
+        auto* dialog = new DisplayRegionPreview(frames, sources,
+            RegionPreset{QStringLiteral("测试"), QRect(10, 10, 40, 20)}, &host);
+        dialog->open();
+        auto* accounts = dialog->findChild<QComboBox*>(QStringLiteral("previewAccount"));
+        QVERIFY(accounts);
+        QVERIFY(accounts->itemText(1) != accounts->itemText(2));
+        auto* confirm = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        accounts->setCurrentIndex(1);
+        accounts->setCurrentIndex(2);
+        QCOMPARE(tasks.size(), 1);
+        tasks.takeFirst()();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(!confirm->isEnabled());
+        QCOMPARE(tasks.size(), 1);
+        tasks.takeFirst()();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(confirm->isEnabled());
+        QCOMPARE(dialog->sourceWindow(), std::uintptr_t{127});
+        QCOMPARE(captured, QList<std::uintptr_t>({123, 127}));
+        dialog->reject();
+    }
+
     void frozenPreviewEditsBothRegionsAfterZoomAndPan()
     {
         QWidget host;
@@ -2567,7 +2724,7 @@ private slots:
         frames.start();
         QString message;
         RegionCaptureController controller(
-            {[] { return std::optional<std::uintptr_t>{123}; },
+            {[] { return QList<WindowInfo>{{123, QStringLiteral("EVE - Alpha")}}; },
              [&](std::uintptr_t) { return std::optional{geometry}; }},
             policy, &host, {}, [&](const QString& text, int) { message = text; }, [] {});
         AppConfig config;

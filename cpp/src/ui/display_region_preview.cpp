@@ -1,9 +1,11 @@
 #include "ui/display_region_preview.h"
 
 #include <cmath>
-#include <limits>
+#include <utility>
 
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -11,21 +13,18 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QResizeEvent>
-#include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include "features/replica/statistics_coordinator.h"
+#include "platform/window_capture_source.h"
 #include "ui/display_region_selection.h"
-
-namespace {
-// The editor shares the capture scheduler but has no live replica. Replica IDs grow from 1.
-constexpr ReplicaId previewRecipient = std::numeric_limits<ReplicaId>::max();
-}
 
 class DisplayRegionCanvas final : public QWidget {
 public:
-    explicit DisplayRegionCanvas(QLabel* status) : status_(status)
+    DisplayRegionCanvas(QLabel* status, const RegionPreset& preset)
+        : status_(status), monitor_(preset.region),
+          display_(expandedDisplayRegion(preset.region, preset.displayMargins, {}))
     {
         setObjectName(QStringLiteral("displayRegionCanvas"));
         setMinimumSize(320, 200);
@@ -33,17 +32,36 @@ public:
         setCursor(Qt::OpenHandCursor);
     }
 
-    void setFrame(const QImage& frame, const RegionPreset& preset)
+    void clearFrame()
     {
-        frame_ = frame;
-        const QRect monitor = preset.region.intersected(frame.rect());
-        selection_ = DisplayRegionSelection(frame.size(), monitor,
-            expandedDisplayRegion(monitor, preset.displayMargins, frame.size()));
-        fitDisplay();
+        if (!frame_.isNull()) {
+            const QRect outer = displayRegion();
+            monitor_ = monitorRegion();
+            display_ = outer;
+            previousSize_ = frame_.size();
+        }
+        frame_ = {};
+        selection_ = {};
+        panning_ = false;
+        setCursor(Qt::OpenHandCursor);
+        update();
     }
 
-    QRect displayRegion() const { return selection_.display(); }
-    QRect monitorRegion() const { return selection_.monitor(); }
+    bool setFrame(const QImage& frame, bool editInner)
+    {
+        const QRect visible = monitor_.intersected(frame.rect());
+        if (visible.isEmpty()) { return false; }
+        frame_ = frame;
+        selection_ = DisplayRegionSelection(frame.size(), visible, display_.intersected(frame.rect()));
+        selection_.editMonitor(editInner);
+        if (previousSize_ == frame.size()) { refresh(); }
+        else { fitDisplay(); }
+        return true;
+    }
+
+    QSize sourceFrameSize() const { return frame_.size(); }
+    QRect monitorRegion() const { return restoreEdges(selection_.monitor(), monitor_); }
+    QRect displayRegion() const { return restoreEdges(selection_.display(), display_).united(monitorRegion()); }
 
     void editMonitor(bool enabled)
     {
@@ -127,12 +145,24 @@ protected:
     }
 
 private:
+    // Only the visible portions are editable. Keep hidden edges across account switches and saves.
+    QRect restoreEdges(QRect edited, const QRect& original) const
+    {
+        if (frame_.isNull()) { return original; }
+        const QRect visible = original.intersected(frame_.rect());
+        if (edited.left() == visible.left()) { edited.setLeft(original.left()); }
+        if (edited.top() == visible.top()) { edited.setTop(original.top()); }
+        if (edited.right() == visible.right()) { edited.setRight(original.right()); }
+        if (edited.bottom() == visible.bottom()) { edited.setBottom(original.bottom()); }
+        return edited;
+    }
+
     QRectF view() const { return {origin_, QSizeF(frame_.size()) * scale_}; }
 
     void refresh()
     {
-        const auto display = displayRegion();
-        const auto monitor = monitorRegion();
+        const auto display = selection_.display();
+        const auto monitor = selection_.monitor();
         status_->setText(QStringLiteral("监控 %1 × %2    显示 %3 × %4    缩放 %5%")
             .arg(monitor.width()).arg(monitor.height())
             .arg(display.width()).arg(display.height()).arg(qRound(scale_ * 100)));
@@ -140,6 +170,9 @@ private:
     }
 
     QLabel* status_;
+    QRect monitor_;
+    QRect display_;
+    QSize previousSize_;
     QImage frame_;
     DisplayRegionSelection selection_;
     QPointF origin_;
@@ -148,9 +181,9 @@ private:
     bool panning_{};
 };
 
-DisplayRegionPreview::DisplayRegionPreview(StatisticsCoordinator& frames, std::uintptr_t source,
-                                         QSize sourceSize, const RegionPreset& preset, QWidget* parent)
-    : QDialog(parent)
+DisplayRegionPreview::DisplayRegionPreview(StatisticsCoordinator& frames, const QList<WindowInfo>& sources,
+                                         const RegionPreset& preset, QWidget* parent)
+    : QDialog(parent), frames_(&frames)
 {
     setObjectName(QStringLiteral("displayRegionPreview"));
     setWindowTitle(QStringLiteral("调整区域 · %1").arg(preset.name));
@@ -163,18 +196,40 @@ DisplayRegionPreview::DisplayRegionPreview(StatisticsCoordinator& frames, std::u
     display->setObjectName(QStringLiteral("editDisplayRegion"));
     monitor->setObjectName(QStringLiteral("editMonitorRegion"));
     display->setChecked(true);
-    display->setEnabled(false);
-    monitor->setEnabled(false);
     modes->addWidget(display);
     modes->addWidget(monitor);
     modes->addStretch();
+    auto* accounts = new QComboBox;
+    accounts->setObjectName(QStringLiteral("previewAccount"));
+    accounts->setAccessibleName(QStringLiteral("选择账号示例"));
+    accounts->setToolTip(QStringLiteral("切换参照画面，保留当前框选范围，不改变账号绑定。"));
+    accounts->setMinimumWidth(150);
+    accounts->setMaximumWidth(230);
+    const auto preferred = selectWindowCaptureSource(sources);
+    QHash<QString, int> counts;
+    for (const auto& window : sources) {
+        QString name = window.title.trimmed();
+        if (name.startsWith(QStringLiteral("EVE - "), Qt::CaseInsensitive)) { name = name.mid(6).trimmed(); }
+        if (name.isEmpty()) { name = QStringLiteral("EVE"); }
+        const int occurrence = ++counts[name];
+        if (occurrence > 1) { name += QStringLiteral("（%1）").arg(occurrence); }
+        accounts->addItem(name, QVariant::fromValue<qulonglong>(window.hwnd));
+        const int index = accounts->count() - 1;
+        accounts->setItemData(index, window.title, Qt::ToolTipRole);
+        if (window.hwnd == preferred) { accounts->setCurrentIndex(index); }
+    }
+    auto* accountLabel = new QLabel(accounts->accessibleName());
+    accountLabel->setBuddy(accounts);
+    modes->addWidget(accountLabel);
+    modes->addWidget(accounts);
     layout->addLayout(modes);
     auto* hint = new QLabel(QStringLiteral("拖动所选框的边或角调整大小。编辑监控区域时，拖动框内可移动监控框，外框会按需扩大。滚轮缩放，拖动框外平移。"));
     hint->setWordWrap(true);
     layout->addWidget(hint);
-    auto* status = new QLabel(QStringLiteral("正在获取定格画面…"));
+    auto* status = new QLabel;
+    status->setWordWrap(true);
     status->setTextFormat(Qt::PlainText);
-    canvas_ = new DisplayRegionCanvas(status);
+    canvas_ = new DisplayRegionCanvas(status, preset);
     connect(monitor, &QRadioButton::toggled, canvas_, &DisplayRegionCanvas::editMonitor);
     layout->addWidget(canvas_, 1);
     auto* actions = new QHBoxLayout;
@@ -182,14 +237,12 @@ DisplayRegionPreview::DisplayRegionPreview(StatisticsCoordinator& frames, std::u
     actions->addWidget(status, 1);
     auto* fit = new QPushButton(QStringLiteral("居中适配"));
     fit->setAutoDefault(false);
-    fit->setEnabled(false);
     actions->addWidget(fit);
     connect(fit, &QPushButton::clicked, canvas_, &DisplayRegionCanvas::fitDisplay);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto* confirm = buttons->button(QDialogButtonBox::Ok);
     confirm->setText(QStringLiteral("确定"));
     confirm->setDefault(true);
-    confirm->setEnabled(false);
     auto* cancel = buttons->button(QDialogButtonBox::Cancel);
     cancel->setText(QStringLiteral("取消"));
     // While the frame loads, Cancel is the only enabled button. Keep Enter for confirmation.
@@ -198,50 +251,62 @@ DisplayRegionPreview::DisplayRegionPreview(StatisticsCoordinator& frames, std::u
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    const auto enableEditing = [display, monitor, fit, confirm](bool enabled) {
+        display->setEnabled(enabled);
+        monitor->setEnabled(enabled);
+        fit->setEnabled(enabled);
+        confirm->setEnabled(enabled);
+    };
     connect(&frames, &StatisticsCoordinator::frameReady, this,
-        [this, sourceSize, preset, status, fit, confirm, display, monitor](ReplicaId id, quint64 token, const QImage& frame) {
-            if (id != previewRecipient || token != request_) { return; }
+        [this, status, confirm, monitor, enableEditing](ReplicaId id, quint64 token, const QImage& frame) {
+            if (id != StatisticsCoordinator::previewRecipient || token != request_) { return; }
             request_ = 0;
-            if (frame.size() != sourceSize) {
-                status->setText(QStringLiteral("游戏画面尺寸已变化，请重新打开。"));
+            if (!canvas_->setFrame(frame, monitor->isChecked())) {
+                status->setText(QStringLiteral("监测区域完全位于该账号画面外，请切换账号或调整游戏窗口尺寸。"));
                 return;
             }
-            canvas_->setFrame(frame, preset);
-            display->setEnabled(true);
-            monitor->setEnabled(true);
-            fit->setEnabled(true);
-            confirm->setEnabled(true);
+            enableEditing(true);
             confirm->setDefault(true);
             confirm->setFocus(Qt::OtherFocusReason);
         });
     connect(&frames, &StatisticsCoordinator::frameUnavailable, this,
         [this, status](ReplicaId id, quint64 token, const QString& error) {
-            if (id != previewRecipient || token != request_) { return; }
+            if (id != StatisticsCoordinator::previewRecipient || token != request_) { return; }
             request_ = 0;
-            status->setText(QStringLiteral("无法获取定格画面，请重新打开。"));
+            status->setText(error.isEmpty() ? QStringLiteral("无法获取该账号画面，请切换账号或重新打开。")
+                                            : QStringLiteral("无法获取该账号画面：%1").arg(error));
             status->setToolTip(error);
         });
 
-    // A statistics batch may already own this source. Retry admission only until one frame is queued.
-    auto* retry = new QTimer(this);
-    retry->setInterval(50);
-    connect(retry, &QTimer::timeout, this, [this, &frames, source, retry, status, attempts = 0]() mutable {
-        request_ = frames.requestFrame(previewRecipient, source);
-        if (request_) {
-            retry->stop();
-        } else if (++attempts >= 40) {
-            retry->stop();
-            status->setText(QStringLiteral("截图服务繁忙，请稍后重新打开。"));
-        }
-    });
-    connect(this, &QDialog::finished, &frames, [this, &frames, retry] {
-        retry->stop();
-        if (request_) {
-            frames.cancelFrame(previewRecipient);
-            request_ = 0;
-        }
-    });
-    retry->start();
+    const auto loadAccount = [this, accounts, status, enableEditing] {
+        cancelRequest();
+        canvas_->clearFrame();
+        enableEditing(false);
+        status->setToolTip({});
+        source_ = static_cast<std::uintptr_t>(accounts->currentData().toULongLong());
+        request_ = frames_ ? frames_->requestPreviewFrame(source_) : 0;
+        status->setText(request_ ? QStringLiteral("正在获取该账号的定格画面…")
+                                 : QStringLiteral("无法提交预览请求，请检查截图服务或已打开的预览窗口。"));
+    };
+    connect(accounts, &QComboBox::currentIndexChanged, this, loadAccount);
+    connect(this, &QDialog::finished, this, &DisplayRegionPreview::cancelRequest);
+    loadAccount();
+}
+
+DisplayRegionPreview::~DisplayRegionPreview()
+{
+    cancelRequest();
+}
+
+void DisplayRegionPreview::cancelRequest()
+{
+    const auto token = std::exchange(request_, 0);
+    if (frames_ && token) { frames_->cancelPreviewFrame(token); }
+}
+
+QSize DisplayRegionPreview::sourceFrameSize() const
+{
+    return canvas_->sourceFrameSize();
 }
 
 QRect DisplayRegionPreview::displayRegion() const

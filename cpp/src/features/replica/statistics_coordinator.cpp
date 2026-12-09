@@ -45,6 +45,9 @@ StatisticsCoordinator::StatisticsCoordinator(
     clock_ = [elapsed] { return elapsed->elapsed(); };
     ownsExecutor_ = true;
     threadPool_.setMaxThreadCount(kMaximumCaptureConcurrency);
+    // PrintWindow previews must still work while both sampling workers wait inside WGC.
+    previewPool_.setMaxThreadCount(1);
+    previewPool_.setExpiryTimeout(1000);
     executor_ = [this](std::function<void()> task) {
         static_cast<void>(QtConcurrent::run(
             &threadPool_,
@@ -91,7 +94,10 @@ StatisticsCoordinator::~StatisticsCoordinator()
     stop();
     // MainWindow waits asynchronously for idle before destruction. Keep this
     // final ownership barrier for callers that destroy the service directly.
-    if (ownsExecutor_) { threadPool_.waitForDone(); }
+    if (ownsExecutor_) {
+        previewPool_.waitForDone();
+        threadPool_.waitForDone();
+    }
 }
 
 StatisticsCoordinator::StatisticsCoordinator(
@@ -204,17 +210,51 @@ void StatisticsCoordinator::stop()
     sourcePhasesMs_.clear();
     phasesCommitted_ = false;
     rephasePending_ = false;
+    const auto preview = frameRequests_.value(previewRecipient);
+    pendingPreviewSource_ = 0;
     frameRequests_.clear();
+    if (preview) { emit frameUnavailable(previewRecipient, preview, QStringLiteral("截图服务已停止")); }
     for (const auto id : activeIds) { emit samplingChanged(id, false); }
     if (!activeIds.isEmpty()) { emit workloadChanged(0); }
 }
 
 bool StatisticsCoordinator::isIdle() const noexcept
 {
-    return diagnostics_.activeBatches == 0 && activeFrameCaptures_ == 0;
+    return diagnostics_.activeBatches == 0 && activeFrameCaptures_ == 0 && !previewInFlight_;
 }
 
-void StatisticsCoordinator::cancelFrame(ReplicaId id) { frameRequests_.remove(id); }
+void StatisticsCoordinator::cancelFrame(ReplicaId id)
+{
+    if (id == previewRecipient) { pendingPreviewSource_ = 0; }
+    frameRequests_.remove(id);
+}
+
+quint64 StatisticsCoordinator::requestPreviewFrame(std::uintptr_t hwnd)
+{
+    if (!running_ || !frameCapture_ || !hwnd || frameRequests_.contains(previewRecipient)) {
+        return 0;
+    }
+    const auto request = nextFrameRequest_++;
+    frameRequests_.insert(previewRecipient, request);
+    pendingPreviewSource_ = hwnd;
+    dispatchPendingPreview();
+    return request;
+}
+
+void StatisticsCoordinator::cancelPreviewFrame(quint64 request)
+{
+    if (request && frameRequests_.value(previewRecipient) == request) {
+        cancelFrame(previewRecipient);
+    }
+}
+
+void StatisticsCoordinator::dispatchPendingPreview()
+{
+    if (!pendingPreviewSource_ || previewInFlight_) { return; }
+    previewInFlight_ = true;
+    const auto hwnd = std::exchange(pendingPreviewSource_, 0);
+    dispatchFrame(previewRecipient, hwnd, frameRequests_.value(previewRecipient));
+}
 
 bool StatisticsCoordinator::sourceBusy(std::uintptr_t hwnd) const
 {
@@ -224,7 +264,7 @@ bool StatisticsCoordinator::sourceBusy(std::uintptr_t hwnd) const
 
 quint64 StatisticsCoordinator::requestFrame(ReplicaId id, std::uintptr_t hwnd)
 {
-    if (!running_ || !frameCapture_ || id == 0 || hwnd == 0
+    if (!running_ || !frameCapture_ || id == 0 || id == previewRecipient || hwnd == 0
         || activeFrameCaptures_ >= kMaximumCaptureConcurrency
         || inFlightFrames_.contains(id) || sourceBusy(hwnd)) { return 0; }
     const auto request = nextFrameRequest_++;
@@ -232,9 +272,15 @@ quint64 StatisticsCoordinator::requestFrame(ReplicaId id, std::uintptr_t hwnd)
     inFlightFrames_.insert(id, hwnd);
     ++activeFrameCaptures_;
     armTimer();
+    dispatchFrame(id, hwnd, request);
+    return request;
+}
+
+void StatisticsCoordinator::dispatchFrame(ReplicaId id, std::uintptr_t hwnd, quint64 request)
+{
     const auto capture = frameCapture_;
     const QPointer<StatisticsCoordinator> guard(this);
-    executor_([capture, guard, id, hwnd, request] {
+    auto task = [capture, guard, id, hwnd, request] {
         QImage image;
         QString error;
         try { image = capture(hwnd); }
@@ -243,18 +289,27 @@ quint64 StatisticsCoordinator::requestFrame(ReplicaId id, std::uintptr_t hwnd)
         if (!guard) { return; }
         QMetaObject::invokeMethod(guard, [guard, id, request, image = std::move(image), error] {
             if (!guard) { return; }
-            --guard->activeFrameCaptures_;
-            guard->inFlightFrames_.remove(id);
+            if (id == previewRecipient) {
+                guard->previewInFlight_ = false;
+                guard->dispatchPendingPreview();
+            } else {
+                --guard->activeFrameCaptures_;
+                guard->inFlightFrames_.remove(id);
+            }
             if (guard->running_ && guard->frameRequests_.value(id) == request) {
                 guard->frameRequests_.remove(id);
                 if (error.isEmpty() && !image.isNull()) { emit guard->frameReady(id, request, image); }
                 else { emit guard->frameUnavailable(id, request, error); }
             }
-            guard->armTimer();
+            if (id != previewRecipient) { guard->armTimer(); }
             if (guard->isIdle()) { emit guard->idle(); }
         }, Qt::QueuedConnection);
-    });
-    return request;
+    };
+    if (id == previewRecipient && ownsExecutor_) {
+        static_cast<void>(QtConcurrent::run(&previewPool_, std::move(task)));
+    } else {
+        executor_(std::move(task));
+    }
 }
 
 StatisticsDiagnostics StatisticsCoordinator::diagnostics() const noexcept

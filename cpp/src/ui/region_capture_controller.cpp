@@ -78,36 +78,35 @@ void RegionCaptureController::beginScreenRegionCapture(ReplicaId id)
 void RegionCaptureController::beginDisplayPreview(const RegionPreset& preset, StatisticsCoordinator& frames)
 {
     if (session_ || preview_) { return; }
-    std::optional<std::uintptr_t> source;
+    QList<WindowInfo> sources;
     try {
-        source = sourceAccess_.selectForPreset();
+        sources = sourceAccess_.presetSources();
     } catch (const std::runtime_error& error) {
         showMessage_(QStringLiteral("无法读取游戏窗口：%1").arg(QString::fromUtf8(error.what())), 5000);
         return;
     }
-    const auto geometry = source ? sourceAccess_.locate(*source) : std::nullopt;
-    if (!geometry || geometry->nativeClientBounds.isEmpty()) {
+    if (sources.isEmpty()) {
         showMessage_(QStringLiteral("没有找到可预览的 EVE 游戏窗口"), 5000);
         return;
     }
-    const QSize size = geometry->nativeClientBounds.size();
-    if (!preset.region.intersects(QRect(QPoint{}, size))) {
-        showMessage_(QStringLiteral("监测区域完全位于游戏画面外，请调整客户端尺寸或重新框选"), 5000);
-        return;
-    }
 
-    auto* dialog = new DisplayRegionPreview(frames, *source, size, preset, host_);
+    auto* dialog = new DisplayRegionPreview(frames, sources, preset, host_);
     preview_ = dialog;
-    connect(dialog, &QDialog::finished, this, [this, dialog, preset, size, hwnd = *source](int result) {
+    connect(dialog, &QDialog::finished, this, [this, dialog, preset](int result) {
         preview_ = nullptr;
         if (result != QDialog::Accepted) { return; }
         // The frozen image uses client pixels, so moving the game window is harmless.
-        const auto current = sourceAccess_.locate(hwnd);
-        if (!current || current->nativeClientBounds.size() != size) {
+        const auto current = sourceAccess_.locate(dialog->sourceWindow());
+        if (!current || dialog->sourceFrameSize().isEmpty()
+            || current->nativeClientBounds.size() != dialog->sourceFrameSize()) {
             showMessage_(QStringLiteral("游戏画面已变化，未保存区域修改"), 5000);
             return;
         }
-        applyRegions(preset, size, dialog->monitorRegion(), dialog->displayRegion());
+        const QRect monitor = dialog->monitorRegion();
+        const QRect outer = dialog->displayRegion();
+        if (monitor.isEmpty() || !outer.contains(monitor)) { return; }
+        emit regionsAccepted(preset, monitor, QMargins(monitor.left() - outer.left(),
+            monitor.top() - outer.top(), outer.right() - monitor.right(), outer.bottom() - monitor.bottom()));
     });
     dialog->open();
 }
@@ -159,27 +158,4 @@ void RegionCaptureController::finishScreenRegionCapture(const QRect& sourceRegio
 
     policy_.regionCapture = false;
     applyPolicy_();
-}
-
-void RegionCaptureController::applyRegions(const RegionPreset& preset, QSize sourceSize,
-                                           QRect monitor, const QRect& display)
-{
-    const QRect bounds(QPoint{}, sourceSize);
-    if (monitor.isEmpty() || !bounds.contains(display) || !display.contains(monitor)) { return; }
-
-    // Restore each untouched edge in the original coordinate space. A smaller client can
-    // clip either rectangle, and editing another edge must not discard the hidden pixels.
-    const auto restoreEdges = [&bounds](QRect edited, const QRect& original) {
-        const QRect visible = original.intersected(bounds);
-        if (edited.left() == visible.left()) { edited.setLeft(original.left()); }
-        if (edited.top() == visible.top()) { edited.setTop(original.top()); }
-        if (edited.right() == visible.right()) { edited.setRight(original.right()); }
-        if (edited.bottom() == visible.bottom()) { edited.setBottom(original.bottom()); }
-        return edited;
-    };
-    monitor = restoreEdges(monitor, preset.region);
-    const QRect originalDisplay = expandedDisplayRegion(preset.region, preset.displayMargins, {});
-    const QRect outer = restoreEdges(display, originalDisplay).united(monitor);
-    emit regionsAccepted(preset, monitor, QMargins(monitor.left() - outer.left(),
-        monitor.top() - outer.top(), outer.right() - monitor.right(), outer.bottom() - monitor.bottom()));
 }

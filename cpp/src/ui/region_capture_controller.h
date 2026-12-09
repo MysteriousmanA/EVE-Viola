@@ -12,6 +12,7 @@
 #include "config/config_types.h"
 #include "features/replica/replica_manager.h"
 #include "platform/window_capture_source.h"
+#include "platform/window_info.h"
 
 class QWidget;
 class ReplicaWindow;
@@ -24,7 +25,7 @@ class RegionCaptureController final : public QObject {
     Q_OBJECT
 public:
     struct SourceAccess {
-        std::function<std::optional<std::uintptr_t>()> selectForPreset;
+        std::function<QList<WindowInfo>()> presetSources;
         std::function<std::optional<WindowCaptureGeometry>(std::uintptr_t)> locate;
     };
 
@@ -50,7 +51,6 @@ private:
         WindowCaptureGeometry geometry;
     };
 
-    void applyRegions(const RegionPreset& preset, QSize sourceSize, QRect monitor, const QRect& display);
     void finishScreenRegionCapture(const QRect& sourceRegion, bool accepted);
     [[nodiscard]] bool sourceStillValid(const CaptureSession& session) const;
 

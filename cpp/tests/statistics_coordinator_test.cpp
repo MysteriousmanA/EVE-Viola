@@ -539,6 +539,96 @@ private slots:
         QVERIFY(coordinator.isIdle());
     }
 
+    void previewWorksWhileBothSamplingWorkersAreBlocked()
+    {
+        std::atomic<int> entered{};
+        std::atomic<bool> release{};
+        StatisticsCoordinator coordinator(
+            [&](std::uintptr_t, const QList<PixelStatisticsRequest>& requests) {
+                ++entered;
+                while (!release) { QThread::msleep(1); }
+                StatisticsCaptureBatch batch;
+                batch.results.fill(PixelStatistics{}, requests.size());
+                return batch;
+            },
+            [](std::uintptr_t) { return QImage(2, 2, QImage::Format_RGB32); });
+        const auto unblock = qScopeGuard([&] { release = true; });
+        QSignalSpy ready(&coordinator, &StatisticsCoordinator::frameReady);
+        QSignalSpy idle(&coordinator, &StatisticsCoordinator::idle);
+        coordinator.upsert(1, 101, std::nullopt, 1500);
+        coordinator.upsert(2, 102, std::nullopt, 1500);
+        QTRY_COMPARE(entered.load(), 2);
+        const auto token = coordinator.requestPreviewFrame(101);
+        QVERIFY(token);
+        QCOMPARE(coordinator.requestPreviewFrame(101), quint64{0});
+        QTRY_COMPARE(ready.count(), 1);
+        QCOMPARE(ready.first()[1].toULongLong(), token);
+        QCOMPARE(coordinator.diagnostics().activeBatches, 2);
+        QCOMPARE(idle.count(), 0);
+        coordinator.remove(1);
+        coordinator.remove(2);
+        release = true;
+        QTRY_VERIFY(coordinator.isIdle());
+        QCOMPARE(coordinator.diagnostics().completedBatches, quint64{2});
+        QCOMPARE(idle.count(), 1);
+    }
+
+    void previewKeepsOnlyTheLatestRequestAcrossRapidReopens()
+    {
+        ManualExecutor executor;
+        QList<std::uintptr_t> captured;
+        StatisticsCoordinator coordinator([] { return qint64{0}; }, StatisticsCapture{},
+            [&](auto task) { executor.submit(std::move(task)); },
+            [&](std::uintptr_t hwnd) {
+                captured.append(hwnd);
+                return QImage(2, 2, QImage::Format_RGB32);
+            }, nullptr);
+        QSignalSpy ready(&coordinator, &StatisticsCoordinator::frameReady);
+        QSignalSpy idle(&coordinator, &StatisticsCoordinator::idle);
+        const auto first = coordinator.requestPreviewFrame(101);
+        QVERIFY(first);
+        coordinator.cancelPreviewFrame(first);
+        const auto cancelled = coordinator.requestPreviewFrame(102);
+        QVERIFY(cancelled > first);
+        coordinator.cancelPreviewFrame(cancelled);
+        const auto reopened = coordinator.requestPreviewFrame(103);
+        QVERIFY(reopened > cancelled);
+        coordinator.cancelPreviewFrame(first); // Delayed destruction of the old dialog.
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        QCOMPARE(ready.count(), 0);
+        QCOMPARE(idle.count(), 0);
+        QCOMPARE(executor.pendingCount(), 1);
+        executor.runFirst();
+        QCOMPARE(ready.count(), 1);
+        QCOMPARE(ready.first()[1].toULongLong(), reopened);
+        QCOMPARE(captured, QList<std::uintptr_t>({101, 103}));
+        QCOMPARE(idle.count(), 1);
+        QVERIFY(coordinator.isIdle());
+    }
+
+    void stoppingDropsWaitingPreviewEvenAfterRestart()
+    {
+        ManualExecutor executor;
+        StatisticsCoordinator coordinator([] { return qint64{0}; }, StatisticsCapture{},
+            [&](auto task) { executor.submit(std::move(task)); },
+            [](std::uintptr_t) { return QImage(2, 2, QImage::Format_RGB32); }, nullptr);
+        QSignalSpy unavailable(&coordinator, &StatisticsCoordinator::frameUnavailable);
+        const auto first = coordinator.requestPreviewFrame(101);
+        QVERIFY(first);
+        coordinator.cancelPreviewFrame(first);
+        const auto token = coordinator.requestPreviewFrame(102);
+        QVERIFY(token);
+        coordinator.stop();
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(unavailable.first()[1].toULongLong(), token);
+        QVERIFY(!coordinator.requestPreviewFrame(101));
+        coordinator.start();
+        executor.runFirst();
+        QCOMPARE(executor.pendingCount(), 0);
+        QVERIFY(coordinator.isIdle());
+    }
+
     void changingStatisticsRegistrationDoesNotCancelAnInteractiveFrame()
     {
         FrameGate gate;
