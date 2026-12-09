@@ -238,6 +238,7 @@ struct PresetConfig {
 };
 
 struct AppConfig {
+    static constexpr bool kDefaultUseGraphicsCapture = true;
     QList<PixelColorTarget> colorTolerances{defaultPixelColorTargets()};
     QList<RegionPreset> regionPresets;
     QList<ColorRule> colorRules;
@@ -249,6 +250,7 @@ struct AppConfig {
     int defaultPresetSlot{0};
     bool restoreWindowsWithGame{false};
     bool keepInTray{false};
+    bool useGraphicsCapture{kDefaultUseGraphicsCapture};
     bool raiseReplicaOnClick{true};
     bool lockReplicaSize{false};
     QSet<QString> lockedReplicaSizeIds;

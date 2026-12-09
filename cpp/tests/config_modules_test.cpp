@@ -166,6 +166,23 @@ private slots:
         QCOMPARE(RegionPreset{}.statisticsIntervalMs, 1500);
     }
 
+    void graphicsCaptureDefaultsOnAndRespectsSavedBackend()
+    {
+        AppConfig config;
+        QVERIFY(config.useGraphicsCapture);
+        config.useGraphicsCapture = false;
+        parseApplicationOptions({}, config);
+        QVERIFY(config.useGraphicsCapture);
+        parseApplicationOptions({{QStringLiteral("useGraphicsCapture"), QJsonValue::Null}}, config);
+        QVERIFY(config.useGraphicsCapture);
+        for (bool enabled : {false, true}) {
+            config.useGraphicsCapture = enabled;
+            AppConfig restored;
+            parseApplicationOptions(applicationOptionsToJson(config), restored);
+            QCOMPARE(restored.useGraphicsCapture, enabled);
+        }
+    }
+
     void independentSerializersPreserveSectionLayout()
     {
         AppConfig config;

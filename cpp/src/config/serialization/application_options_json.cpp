@@ -12,6 +12,8 @@ void parseApplicationOptions(const QJsonObject& object, AppConfig& config)
     config.restoreWindowsWithGame =
         object.value(QStringLiteral("restoreWindowsWithGame")).toBool(false);
     config.keepInTray = object.value(QStringLiteral("keepInTray")).toBool(false);
+    config.useGraphicsCapture = object.value(QStringLiteral("useGraphicsCapture"))
+        .toBool(AppConfig::kDefaultUseGraphicsCapture);
     config.raiseReplicaOnClick = object.value(QStringLiteral("raiseReplicaOnClick")).toBool(true);
     config.lockReplicaSize = object.value(QStringLiteral("lockReplicaSize")).toBool(false);
     config.lockedReplicaSizeIds.clear();
@@ -48,6 +50,7 @@ QJsonObject applicationOptionsToJson(const AppConfig& config)
         {QStringLiteral("defaultPresetSlot"), config.defaultPresetSlot},
         {QStringLiteral("restoreWindowsWithGame"), config.restoreWindowsWithGame},
         {QStringLiteral("keepInTray"), config.keepInTray},
+        {QStringLiteral("useGraphicsCapture"), config.useGraphicsCapture},
         {QStringLiteral("raiseReplicaOnClick"), config.raiseReplicaOnClick},
         {QStringLiteral("lockReplicaSize"), config.lockReplicaSize},
         {QStringLiteral("lockedReplicaSizeIds"), QJsonArray::fromStringList(lockedIds)},

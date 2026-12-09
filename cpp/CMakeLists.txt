@@ -138,6 +138,9 @@ add_library(eve_viola_cpp_core STATIC
     src/platform/window_catalog.cpp
     src/platform/window_catalog.h
     src/platform/native_gateway.cpp
+    src/platform/graphics_capture.cpp
+    src/platform/region_readback.cpp
+    src/platform/region_readback.h
     src/platform/native_window_resources.h
     src/runtime/performance_recorder.cpp
     src/runtime/performance_recorder.h
@@ -181,7 +184,7 @@ target_link_libraries(eve_viola_cpp_core PUBLIC
     Qt6::Gui
 )
 if(WIN32)
-    target_link_libraries(eve_viola_cpp_core PRIVATE user32)
+    target_link_libraries(eve_viola_cpp_core PRIVATE user32 d3d11 dwmapi windowsapp)
 endif()
 
 add_executable(cpp_color_logic_engine_test tests/color_logic_engine_test.cpp)
@@ -270,6 +273,11 @@ set_tests_properties(cpp_runtime_logger_test PROPERTIES
 
 add_executable(eve_viola_performance_probe tools/performance_probe.cpp)
 target_link_libraries(eve_viola_performance_probe PRIVATE eve_viola_cpp_core user32)
+
+if(WIN32)
+    add_executable(eve_viola_capture_check EXCLUDE_FROM_ALL tools/capture_check.cpp)
+    target_link_libraries(eve_viola_capture_check PRIVATE eve_viola_cpp_core Qt6::Widgets Qt6::Test)
+endif()
 
 # Optional, reproducible measurements without live clients or desktop capture.
 add_executable(eve_viola_runtime_benchmark EXCLUDE_FROM_ALL tools/runtime_benchmark.cpp)

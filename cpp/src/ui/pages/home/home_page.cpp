@@ -1,6 +1,7 @@
 #include "ui/pages/home/home_page.h"
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -154,6 +155,29 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
     optionsGrid->addWidget(raiseReplicaOnClickCheckBox_, 2, 0);
     optionsGrid->addWidget(activateSourceOnColorLogicTriggerCheckBox_, 0, 1);
     optionsGrid->addWidget(activationTimingControl, 1, 1, 2, 1);
+    auto *captureRow = new QHBoxLayout;
+    auto *captureLabel = new QLabel(QStringLiteral("监测截图方式"));
+    captureBackend_ = new QComboBox;
+    captureBackend_->setObjectName(QStringLiteral("statisticsCaptureBackend"));
+    captureBackend_->addItem(QStringLiteral("WGC 局部读取（默认）"), true);
+    captureBackend_->addItem(QStringLiteral("原方式（备用）"), false);
+    captureLabel->setBuddy(captureBackend_);
+    captureBackend_->setToolTip(QStringLiteral(
+        "仅影响像素监测，小窗显示和框选保持不变。WGC 会尝试隐藏黄色边框，"
+        "未获系统许可时保留边框并继续采样。"
+        "捕获失败时自动改用原方式，30 秒后按采样间隔重试。"));
+    captureStatus_ = new QLabel;
+    captureStatus_->setObjectName(QStringLiteral("statisticsCaptureStatus"));
+    captureStatus_->setWordWrap(true);
+    captureRow->addWidget(captureLabel);
+    captureRow->addWidget(captureBackend_);
+    captureRow->addWidget(captureStatus_, 1);
+    optionsGrid->addLayout(captureRow, 3, 0, 1, 2);
+    connect(captureBackend_, &QComboBox::currentIndexChanged, this, [this] {
+        const bool useWgc = captureBackend_->currentData().toBool();
+        setCaptureStatus(useWgc ? QStringLiteral("等待下一次采样") : QString{});
+        emit graphicsCaptureChanged(useWgc);
+    });
     optionsGrid->setColumnStretch(0, 1);
     optionsGrid->setColumnStretch(1, 1);
 
@@ -252,8 +276,20 @@ void HomePage::setPresets(const AppConfig &config)
         presetRadio_[slot]->setChecked(isDefault);
     }
 }
+void HomePage::setCaptureStatus(const QString &message)
+{
+    captureStatus_->setText(message);
+}
+
 void HomePage::setConfig(const AppConfig &config)
 {
+    {
+        const QSignalBlocker blocker(captureBackend_);
+        captureBackend_->setCurrentIndex(captureBackend_->findData(config.useGraphicsCapture));
+        if (!config.useGraphicsCapture || captureStatus_->text().isEmpty()) {
+            setCaptureStatus(config.useGraphicsCapture ? QStringLiteral("等待下一次采样") : QString{});
+        }
+    }
     {
         const QSignalBlocker blocker(keepInTrayCheckBox_);
         keepInTrayCheckBox_->setChecked(config.keepInTray);

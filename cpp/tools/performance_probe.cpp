@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSet>
 #include <QTextStream>
 #include <QTimer>
 
@@ -56,6 +57,8 @@ int main(int argc, char* argv[])
     QCoreApplication application(argc, argv);
     QCommandLineParser parser;
     parser.addHelpOption();
+    parser.addOption({QStringLiteral("wgc"), QStringLiteral("Force WGC region readback with automatic fallback (default for new configurations).")});
+    parser.addOption({QStringLiteral("original-capture"), QStringLiteral("Force the original cached DIB backend.")});
     parser.addOption({QStringLiteral("list-sources"), QStringLiteral("List accessible EVE client windows without capturing.")});
     parser.addOption({QStringLiteral("legacy-capture"), QStringLiteral("Compare the original bitmap/copy capture path; use the same scheduler and regions.")});
     parser.addOption({QStringLiteral("config"), QStringLiteral("Read existing replica configuration from this directory."), QStringLiteral("directory")});
@@ -72,6 +75,11 @@ int main(int argc, char* argv[])
             functions.releaseFrame = nullptr;
         }
         NativeGateway gateway(functions);
+        if (int(parser.isSet(QStringLiteral("legacy-capture"))) + int(parser.isSet(QStringLiteral("wgc")))
+            + int(parser.isSet(QStringLiteral("original-capture"))) > 1) {
+            errors << "Select only one capture backend.\n";
+            return 2;
+        }
         const auto sources = gateway.listEveWindows();
         QJsonArray sourceInfo;
         for (const auto& source : sources) {
@@ -112,6 +120,10 @@ int main(int argc, char* argv[])
                 return 2;
             }
         }
+        const bool useWgc = parser.isSet(QStringLiteral("wgc"))
+            || (config.useGraphicsCapture && !parser.isSet(QStringLiteral("legacy-capture"))
+                && !parser.isSet(QStringLiteral("original-capture")));
+        gateway.regionReadback().setEnabled(useWgc);
         StatisticsCoordinator coordinator(
             gateway.statisticsCaptureFunction(), gateway.frameCaptureFunction());
         ReplicaId nextId = 1;
@@ -172,10 +184,21 @@ int main(int argc, char* argv[])
         }
         int unavailable = 0;
         quint64 deliveries = 0;
+        struct Counts {
+            qsizetype pixels{}, red{}, white{}, blue{};
+            bool operator==(const Counts&) const = default;
+        };
+        QHash<ReplicaId, Counts> firstCounts;
+        QSet<ReplicaId> changedCounts;
         QObject::connect(&coordinator, &StatisticsCoordinator::statisticsUnavailable,
                          &application, [&unavailable] { ++unavailable; });
-        QObject::connect(&coordinator, &StatisticsCoordinator::statisticsReady,
-                         &application, [&deliveries] { ++deliveries; });
+        QObject::connect(&coordinator, &StatisticsCoordinator::colorStatisticsReady,
+                         &application, [&](ReplicaId id, const PixelStatistics& sample) {
+            ++deliveries;
+            const Counts counts{sample.pixelCount, sample.redCount, sample.whiteCount, sample.blueCount};
+            if (!firstCounts.contains(id)) { firstCounts.insert(id, counts); }
+            else if (firstCounts.value(id) != counts) { changedCounts.insert(id); }
+        });
         QEventLoop loop;
         QString logError;
         bool logReady = false;
@@ -187,6 +210,8 @@ int main(int argc, char* argv[])
             warmupDiagnostics = coordinator.diagnostics();
             logReady = PerformanceRecorder::initialize(reportPath + QStringLiteral(".jsonl"), &logError);
             deliveries = 0;
+            firstCounts.clear();
+            changedCounts.clear();
             unavailable = 0;
             if (!logReady) {
                 loop.quit();
@@ -216,10 +241,21 @@ int main(int argc, char* argv[])
         const quint64 cpuEnd = processCpuNs();
         const auto performance = PerformanceRecorder::snapshot();
         const double elapsedMs = performance.value(QStringLiteral("interval_ms")).toDouble();
+        for (qsizetype i = 0; i < plans.size(); ++i) {
+            const auto id = plans[i].id;
+            if (!firstCounts.contains(id)) { continue; }
+            const auto counts = firstCounts.value(id);
+            auto item = registrations[i].toObject();
+            item.insert(QStringLiteral("first_counts"), QJsonArray{
+                qint64(counts.pixels), qint64(counts.red), qint64(counts.white), qint64(counts.blue)});
+            item.insert(QStringLiteral("counts_changed"), changedCounts.contains(id));
+            registrations[i] = item;
+        }
         const QJsonObject report{
             {QStringLiteral("build"), QStringLiteral("Release recommended")},
             {QStringLiteral("source_kind"), QStringLiteral("live_eve_clients")},
-            {QStringLiteral("capture_backend"), parser.isSet(QStringLiteral("legacy-capture"))
+            {QStringLiteral("capture_backend"), useWgc ? QStringLiteral("wgc_with_fallback")
+                : parser.isSet(QStringLiteral("legacy-capture"))
                  ? QStringLiteral("legacy_bitmap_copy") : QStringLiteral("cached_dib_view")},
             {QStringLiteral("duration_ms"), duration},
             {QStringLiteral("warmup_ms"), warmup},

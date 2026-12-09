@@ -20,6 +20,7 @@
 
 #include "features/replica/statistics_capture.h"
 #include "platform/native_window_resources.h"
+#include "platform/region_readback.h"
 #include "platform/window_info.h"
 
 class WindowCatalog;
@@ -43,6 +44,7 @@ struct NativeFunctions {
     decltype(&eve_viola_release_frame) releaseFrame{};
     decltype(&eve_viola_resume_thumbnail_source) resumeThumbnailSource{};
     QSize (*clientSize)(std::uintptr_t){};
+    RegionReader readRegions{}; // Optional test override for the WGC reader.
 
     static NativeFunctions linked() noexcept;
     [[nodiscard]] bool isComplete() const noexcept;
@@ -53,6 +55,7 @@ public:
     explicit NativeGateway(NativeFunctions functions = NativeFunctions::linked());
     ~NativeGateway();
     [[nodiscard]] WindowCatalog& windowCatalog();
+    RegionReadback& regionReadback() noexcept { return readback_; }
 
     [[nodiscard]] QList<WindowInfo> listEveWindows() const;
     [[nodiscard]] ThumbnailHandle createThumbnail(
@@ -75,6 +78,7 @@ public:
 
 private:
     NativeFunctions functions_;
+    mutable RegionReadback readback_;
     std::unique_ptr<WindowCatalog> windowCatalog_;
     // Serialize manual clicks across replicas without blocking the application thread.
     QThreadPool manualActivationPool_;

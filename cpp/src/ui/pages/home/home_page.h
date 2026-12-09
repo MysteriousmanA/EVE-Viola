@@ -5,6 +5,7 @@ class QLabel;
 class QButtonGroup;
 class QRadioButton;
 class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QVBoxLayout;
 class HomePage final : public QWidget
@@ -16,11 +17,13 @@ class HomePage final : public QWidget
     void setPresets(const AppConfig &config);
     QLabel *countLabel() const noexcept { return countLabel_; }
     void setReplicaCount(int count);
+    void setCaptureStatus(const QString &message);
   signals:
     void createRequested();
     void closeAllRequested();
     void activateSourceChanged(bool checked);
     void keepInTrayChanged(bool checked);
+    void graphicsCaptureChanged(bool enabled);
     void restoreWithGameChanged(bool checked);
     void raiseOnClickChanged(bool checked);
     void cooldownChanged(double seconds);
@@ -38,6 +41,8 @@ class HomePage final : public QWidget
     QRadioButton *presetRadio_[kPresetCount]{};
     QLabel *presetNameLabel_[kPresetCount]{};
     QCheckBox *keepInTrayCheckBox_{};
+    QComboBox *captureBackend_{};
+    QLabel *captureStatus_{};
     QCheckBox *restoreWindowsWithGameCheckBox_{};
     QCheckBox *raiseReplicaOnClickCheckBox_{};
     QCheckBox *activateSourceOnColorLogicTriggerCheckBox_{};

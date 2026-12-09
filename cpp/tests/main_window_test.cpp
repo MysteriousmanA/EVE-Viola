@@ -5057,6 +5057,37 @@ private slots:
         QVERIFY(manager.isVisible());
     }
 
+    void captureBackendSwitchPersistsWithoutRecreatingReplicas()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        {
+            MainWindow manager(gateway, directory.path());
+            auto* box = manager.findChild<QComboBox*>(QStringLiteral("statisticsCaptureBackend"));
+            QVERIFY(box);
+            QCOMPARE(box->currentIndex(), 0);
+            QVERIFY(box->currentText().contains(QStringLiteral("WGC")));
+            QVERIFY(gateway.regionReadback().enabled());
+            QPointer<ReplicaWindow> replica = manager.createReplica();
+            box->setCurrentIndex(1);
+            QVERIFY(!gateway.regionReadback().enabled());
+            QVERIFY(replica);
+        }
+        NativeGateway restored(functions());
+        MainWindow manager(restored, directory.path());
+        auto* box = manager.findChild<QComboBox*>(QStringLiteral("statisticsCaptureBackend"));
+        QVERIFY(box);
+        QCOMPARE(box->currentIndex(), 1);
+        QVERIFY(!restored.regionReadback().enabled());
+        box->setCurrentIndex(0);
+        QVERIFY(restored.regionReadback().enabled());
+        AppConfig persisted;
+        QString error;
+        QVERIFY2(JsonConfigStore(directory.path()).load(persisted, &error), qPrintable(error));
+        QVERIFY(persisted.useGraphicsCapture);
+    }
+
     void clickRaiseOptionIsGlobalAndPersists()
     {
         QTemporaryDir directory;

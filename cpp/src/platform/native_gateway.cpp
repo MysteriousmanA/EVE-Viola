@@ -395,12 +395,38 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequ
     if (capturedFrameSize) { *capturedFrameSize = {}; }
     if (requests.isEmpty()) { return {}; }
     const PerformanceScope timing("statistics.total", hwnd);
+    // Share a single captured frame and scan each distinct region only once.
+    QList<std::optional<QRect>> uniqueRegions;
+    QList<QList<PixelColorTarget>> regionTargets;
+    QList<qsizetype> resultRegionIndexes;
+    uniqueRegions.reserve(requests.size());
+    resultRegionIndexes.reserve(requests.size());
+    for (const auto& request : requests) {
+        const auto existing = std::find(uniqueRegions.cbegin(), uniqueRegions.cend(), request.region);
+        const qsizetype index = existing - uniqueRegions.cbegin();
+        if (existing == uniqueRegions.cend()) {
+            uniqueRegions.append(request.region);
+            regionTargets.append(QList<PixelColorTarget>{});
+        }
+        resultRegionIndexes.append(index);
+        for (const auto& target : request.targets) {
+            if (!regionTargets[index].contains(target)) { regionTargets[index].append(target); }
+        }
+    }
+    // When any request needs the whole client, all scans can share its single readback.
+    const bool full = uniqueRegions.contains(std::nullopt);
+    std::optional<RegionFrame> tiles;
+    if (readback_.enabled()) {
+        tiles = readback_.tryRead(functions_.readRegions, hwnd,
+            full ? QList<std::optional<QRect>>{std::nullopt} : uniqueRegions);
+    }
     std::int32_t width = 0;
     std::int32_t height = 0;
     std::uint8_t* pixels = nullptr;
     EveCaptureFrame frame{};
     const bool useFrame = functions_.captureFrame != nullptr && functions_.releaseFrame != nullptr;
-    const auto releasePixels = qScopeGuard([this, &pixels, &frame, useFrame, hwnd] {
+    const auto releasePixels = qScopeGuard([this, &pixels, &frame, &tiles, useFrame, hwnd] {
+        if (tiles) { return; }
         const PerformanceScope releaseTiming("capture.release", hwnd);
         if (useFrame) {
             functions_.releaseFrame(&frame);
@@ -411,7 +437,14 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequ
     std::int32_t status = 0;
     qsizetype stride = 0;
     const uchar* view = nullptr;
-    if (useFrame) {
+    if (tiles) {
+        width = tiles->clientSize.width();
+        height = tiles->clientSize.height();
+        if (full) {
+            view = tiles->tiles.first().constBits();
+            stride = tiles->tiles.first().bytesPerLine();
+        }
+    } else if (useFrame) {
         EveCaptureMetrics metrics{};
         const bool profile = PerformanceRecorder::enabled();
         status = functions_.captureFrame(hwnd, &frame, profile ? &metrics : nullptr);
@@ -426,31 +459,9 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequ
         view = pixels;
     }
     checkStatus(status, QStringLiteral("捕获窗口画面"));
-    if (view == nullptr || width <= 0 || height <= 0
-        || stride < static_cast<qsizetype>(width) * 4) {
+    if (!tiles && (view == nullptr || width <= 0 || height <= 0
+        || stride < static_cast<qsizetype>(width) * 4)) {
         throw NativeException(QStringLiteral("捕获窗口画面"), -4);
-    }
-
-    // Multiple replicas can request the same region from one captured source.
-    // Scan each exact region once, then fan its result back out to every replica.
-    QList<std::optional<QRect>> uniqueRegions;
-    QList<QList<PixelColorTarget>> regionTargets;
-    QList<qsizetype> resultRegionIndexes;
-    uniqueRegions.reserve(requests.size());
-    resultRegionIndexes.reserve(requests.size());
-    for (const auto& request : requests) {
-        const auto& region = request.region;
-        const auto existing = std::find(
-            uniqueRegions.cbegin(), uniqueRegions.cend(), region);
-        const qsizetype index = existing - uniqueRegions.cbegin();
-        if (existing == uniqueRegions.cend()) {
-            uniqueRegions.append(region);
-            regionTargets.append(QList<PixelColorTarget>{});
-        }
-        resultRegionIndexes.append(index);
-        for (const auto& target : request.targets) {
-            if (!regionTargets[index].contains(target)) { regionTargets[index].append(target); }
-        }
     }
 
     // Each worker owns a bounded cache. Plans contain no pixels, HWNDs or frame
@@ -473,13 +484,17 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequ
             cached = cachedPlans.cend() - 1;
         }
         const qint64 startNs = PerformanceRecorder::enabled() ? PerformanceRecorder::nowNs() : 0;
-        const auto statistics = calculatePlannedPixelStatistics(
-            view,
-            width,
-            height,
-            stride,
-            uniqueRegions[index],
-            cached->plan);
+        PixelStatistics statistics;
+        if (tiles && !full) {
+            const QImage& tile = tiles->tiles.at(index);
+            if (!tile.isNull()) {
+                statistics = calculatePlannedPixelStatistics(tile.constBits(), tile.width(),
+                    tile.height(), tile.bytesPerLine(), std::nullopt, cached->plan);
+            }
+        } else {
+            statistics = calculatePlannedPixelStatistics(
+                view, width, height, stride, uniqueRegions[index], cached->plan);
+        }
         if (startNs != 0) {
             PerformanceRecorder::record("statistics.scan", PerformanceRecorder::nowNs() - startNs,
                                         hwnd, static_cast<quint64>(statistics.pixelCount));

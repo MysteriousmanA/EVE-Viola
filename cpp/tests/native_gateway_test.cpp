@@ -37,6 +37,8 @@ struct FakeState {
     int pixelFreeCount{0};
     std::int32_t captureStatus{0};
     int frameCaptureCount{0};
+    int regionReads{0};
+    qsizetype tileCount{0};
     int frameReleaseCount{0};
     int frameStride{48};
 };
@@ -422,6 +424,131 @@ private slots:
 
         QCOMPARE(state_.captureCount, 1);
         QCOMPARE(state_.pixelFreeCount, 1);
+    }
+
+    void graphicsCaptureSharesRegionsClipsEdgesAndLeavesFreezeOnOriginalBackend()
+    {
+        auto functions = fakeFunctions();
+        functions.readRegions = [](std::uintptr_t, const QList<std::optional<QRect>>& regions) {
+            ++state->regionReads;
+            state->tileCount = regions.size();
+            QImage image(8, 6, QImage::Format_ARGB32);
+            image.fill(Qt::white);
+            image.setPixelColor(7, 5, Qt::red);
+            RegionFrame result;
+            result.clientSize = image.size();
+            for (const auto& region : regions) {
+                const auto area = region.value_or(image.rect()).intersected(image.rect());
+                result.tiles.append(area.isEmpty() ? QImage{} : image.copy(area));
+            }
+            return result;
+        };
+        NativeGateway gateway(functions);
+        QVERIFY(!gateway.regionReadback().enabled());
+        gateway.regionReadback().setEnabled(true);
+        const QRect edge(6, 5, 10, 10);
+        const auto batch = gateway.statisticsCaptureFunction()(123, {
+            {edge, {{QStringLiteral("#ff0000"), 0}}},
+            {QRect(0, 0, 3, 2), {}}, {edge, {{QStringLiteral("#ffffff"), 0}}},
+            {QRect(12, 0, 1, 1), {}}
+        });
+        QCOMPARE(batch.frameSize, QSize(8, 6));
+        QCOMPARE(state_.regionReads, 1);
+        QCOMPARE(state_.tileCount, 3);
+        QCOMPARE(batch.results.size(), 4);
+        QVERIFY(batch.results[0] && batch.results[1] && batch.results[2]);
+        QCOMPARE(batch.results[0]->pixelCount, 2);
+        QCOMPARE(batch.results[0]->count({QStringLiteral("#ff0000"), 0}), 1);
+        QCOMPARE(batch.results[1]->whiteCount, 6);
+        QCOMPARE(batch.results[2]->count({QStringLiteral("#ffffff"), 0}), 1);
+        QVERIFY(!batch.results[3]);
+        const auto mixed = gateway.captureWindowStatistics(123, {edge, std::nullopt});
+        QCOMPARE(state_.tileCount, 1);
+        QCOMPARE(mixed[0]->redCount, 1);
+        QCOMPARE(mixed[1]->pixelCount, 48);
+        QCOMPARE(state_.captureCount, 0);
+        QVERIFY(!gateway.frameCaptureFunction()(123).isNull());
+        QCOMPARE(state_.captureCount, 1);
+        gateway.regionReadback().setEnabled(false);
+        QCOMPARE(gateway.captureWindowStatistics(123, {edge})[0]->redCount, 0);
+        QCOMPARE(state_.captureCount, 2);
+        QCOMPARE(state_.regionReads, 2);
+    }
+
+    void borderPermissionChangesDoNotInterruptWgcOrTriggerFallback()
+    {
+        auto functions = fakeFunctions();
+        QString borderStatus;
+        functions.readRegions = [&](std::uintptr_t, const QList<std::optional<QRect>>&) {
+            QImage tile(2, 1, QImage::Format_ARGB32);
+            tile.fill(Qt::white);
+            return RegionFrame{QSize(8, 6), {tile}, {}, borderStatus};
+        };
+        NativeGateway gateway(functions);
+        gateway.regionReadback().setEnabled(true);
+        QSignalSpy status(&gateway.regionReadback(), &RegionReadback::statusChanged);
+        for (const auto& message : {QStringLiteral("等待无边框授权"), QStringLiteral("未获无边框权限"),
+                                    QStringLiteral("系统捕获边框保留"), QStringLiteral("已请求隐藏边框")}) {
+            borderStatus = message;
+            for (int i = 0; i < 2; ++i) {
+                const auto result = gateway.captureWindowStatistics(123, {QRect(0, 0, 2, 1)});
+                QVERIFY(result.first());
+                QCOMPARE(result.first()->whiteCount, 2);
+            }
+            QCOMPARE(status.size(), 1);
+            QVERIFY(status.takeFirst()[1].toString().contains(message));
+        }
+        QCOMPARE(state_.captureCount, 0);
+    }
+
+    void switchingBackDuringReadDiscardsTheOldTileAndStatus()
+    {
+        auto functions = fakeFunctions();
+        NativeGateway* active = nullptr;
+        functions.readRegions = [&](std::uintptr_t, const QList<std::optional<QRect>>&) {
+            active->regionReadback().setEnabled(false);
+            QImage tile(2, 1, QImage::Format_ARGB32);
+            tile.fill(Qt::white);
+            return RegionFrame{QSize(8, 6), {tile}, {}};
+        };
+        NativeGateway gateway(functions);
+        active = &gateway;
+        gateway.regionReadback().setEnabled(true);
+        QSignalSpy status(&gateway.regionReadback(), &RegionReadback::statusChanged);
+        const auto result = gateway.captureWindowStatistics(123, {QRect(0, 0, 2, 1)});
+        QVERIFY(result.first());
+        QCOMPARE(result.first()->redCount, 1);
+        QCOMPARE(state_.captureCount, 1);
+        QCOMPARE(status.size(), 0);
+    }
+
+    void failedOrIncompleteGraphicsCaptureFallsBackPerSourceAndRetriesAfterSwitch()
+    {
+        auto functions = fakeFunctions();
+        functions.readRegions = [](std::uintptr_t hwnd, const QList<std::optional<QRect>>&) -> RegionFrame {
+            ++state->regionReads;
+            if (hwnd == 123) { return {{}, {}, QStringLiteral("timeout")}; }
+            return {QSize(8, 6), {QImage(1, 1, QImage::Format_ARGB32)}, {}};
+        };
+        NativeGateway gateway(functions);
+        gateway.regionReadback().setEnabled(true);
+        QSignalSpy status(&gateway.regionReadback(), &RegionReadback::statusChanged);
+        for (auto hwnd : {123, 123, 456}) {
+            const auto result = gateway.captureWindowStatistics(hwnd, {QRect(0, 0, 2, 1)});
+            QVERIFY(result.first());
+            QCOMPARE(result.first()->redCount, 1);
+            QCOMPARE(result.first()->whiteCount, 1);
+        }
+        QCOMPARE(state_.regionReads, 2);
+        QCOMPARE(state_.captureCount, 3);
+        QVERIFY(!status.isEmpty());
+        QVERIFY(status.first()[1].toString().contains(QStringLiteral("timeout")));
+        gateway.regionReadback().setEnabled(false);
+        gateway.regionReadback().setEnabled(true);
+        state_.captureStatus = -4;
+        QVERIFY_THROWS_EXCEPTION(NativeException,
+            static_cast<void>(gateway.captureWindowStatistics(123, {std::nullopt})));
+        QCOMPARE(state_.regionReads, 3);
     }
 
     void scansBorrowedFramesUsingTheirStrideAndReleasesOnce()

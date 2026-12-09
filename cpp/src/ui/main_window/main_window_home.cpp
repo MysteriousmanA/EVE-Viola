@@ -24,6 +24,19 @@ QWidget* MainWindow::buildHomePage()
 {
     homePage_ = new HomePage;
     homeController_ = new HomeController(*homePage_, config_, this);
+    auto& readback = gateway_.regionReadback();
+    readback.setEnabled(config_.useGraphicsCapture);
+    connect(homePage_, &HomePage::graphicsCaptureChanged, this, [this](bool enabled) {
+        config_.useGraphicsCapture = enabled;
+        gateway_.regionReadback().setEnabled(enabled);
+        persistConfiguration();
+    });
+    connect(&readback, &RegionReadback::statusChanged, this,
+        [this](quint64 generation, const QString& message) {
+            if (generation == gateway_.regionReadback().generation()) {
+                homePage_->setCaptureStatus(message);
+            }
+        }, Qt::QueuedConnection);
     connect(homePage_, &HomePage::createRequested, this, [this] { static_cast<void>(createReplica()); });
     connect(homeController_, &HomeController::closeAllRequested, this, &MainWindow::closeAllReplicas);
     connect(homeController_, &HomeController::snapshotRequested, this, &MainWindow::collectReplicaConfigs);
