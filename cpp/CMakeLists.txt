@@ -36,10 +36,8 @@ add_library(eve_viola_domain STATIC
     src/features/quick_switch/quick_switch_config.h
     src/features/quick_switch/quick_switch_keys.h
     src/features/quick_switch/quick_switch_keys.cpp
-    src/features/quick_switch/radial_account_order.h
-    src/features/quick_switch/radial_account_order.cpp
-    src/features/quick_switch/radial_switch_candidates.cpp
-    src/features/quick_switch/radial_switch_candidates.h
+    src/features/quick_switch/account_order.h
+    src/features/quick_switch/account_order.cpp
     src/config/config_validation.h
     src/config/config_validation.cpp
     src/features/color_rule/trigger_condition.h
@@ -154,7 +152,7 @@ add_library(eve_viola_cpp_core STATIC
     src/features/quick_switch/quick_switch_foreground.cpp
     src/features/quick_switch/quick_switch_input_dispatch.cpp
     src/features/quick_switch/quick_switch_keyboard_input.cpp
-    src/features/quick_switch/quick_switch_radial_hold.cpp
+    src/features/quick_switch/quick_switch_trigger_hold.cpp
     src/features/quick_switch/quick_switch_mouse_input.cpp
     src/features/quick_switch/quick_switch_hook_thread.cpp
     src/features/quick_switch/quick_switch_service.h
@@ -349,8 +347,13 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/common/page_widgets.cpp
     src/ui/pages/region_preset/region_preset_page.h
     src/ui/pages/region_preset/region_preset_page.cpp
+    src/ui/pages/quick_switch/key_capture_page.h
+    src/ui/pages/quick_switch/key_capture_page.cpp
+    src/ui/pages/quick_switch/quick_function_keys_page.h
+    src/ui/pages/quick_switch/quick_function_keys_page.cpp
     src/ui/pages/quick_switch/quick_switch_page.h
     src/ui/pages/quick_switch/quick_switch_page.cpp
+    src/ui/pages/quick_switch/quick_switch_accounts.cpp
     src/ui/pages/color_rule/color_rule_page.h
     src/ui/pages/color_rule/color_rule_page.cpp
     src/ui/pages/color_rule/replica_choice_label.h
@@ -424,8 +427,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/main_window.h
     src/ui/page_partition_page.cpp
     src/ui/page_partition_page.h
-    src/ui/radial_switch_overlay.cpp
-    src/ui/radial_switch_overlay.h
     src/ui/screen_region_capture_overlay.cpp
     src/ui/screen_region_capture_overlay.h
     src/ui/replica_layout_preview.cpp

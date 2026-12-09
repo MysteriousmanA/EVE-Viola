@@ -113,7 +113,8 @@ QPushButton[accent="true"] { background: #176F94; border-color: #35A5D0; color: 
 QPushButton[accent="true"]:hover { background: #2086AD; }
 QGroupBox#colorRuleConditionGroup,
 QGroupBox#expeditionOptionsPanel, QGroupBox#expeditionTimePanel,
-QGroupBox#pagePartitionSettingsPanel, QWidget#quickSwitchPage QGroupBox {
+QGroupBox#pagePartitionSettingsPanel, QWidget#quickSwitchPage QGroupBox,
+QWidget#quickFunctionKeysPage QGroupBox {
     background: #101E27;
     border: 1px solid #2B4654;
     border-radius: 7px;
@@ -162,7 +163,8 @@ QRadioButton#desktopPetSquareCrop::indicator {
 }
 QGroupBox#colorRuleConditionGroup::title,
 QGroupBox#expeditionOptionsPanel::title, QGroupBox#expeditionTimePanel::title,
-QGroupBox#pagePartitionSettingsPanel::title, QWidget#quickSwitchPage QGroupBox::title {
+QGroupBox#pagePartitionSettingsPanel::title, QWidget#quickSwitchPage QGroupBox::title,
+QWidget#quickFunctionKeysPage QGroupBox::title {
     color: #8DD5F2;
     subcontrol-origin: margin;
     left: 12px;
@@ -321,5 +323,5 @@ QTabBar::tab:selected {
     border-color: #36505D;
 }
 QTabBar::tab:hover:!selected { background: #16232E; color: #A9D4E8; }
-QTabWidget#mainTabs QTabBar::tab { padding: 8px 10px; }
+QTabWidget#mainTabs QTabBar::tab { padding: 8px 5px; }
 )");

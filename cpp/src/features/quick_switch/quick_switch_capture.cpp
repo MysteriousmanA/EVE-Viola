@@ -7,6 +7,8 @@
 
 void QuickSwitchService::Impl::armCapture()
 {
+    // Cancel the held key now, and any press that starts while the snapshot is built.
+    activeTriggerSession.store(0, std::memory_order_release);
     captureArmed.store(false, std::memory_order_release);
     for (auto& ignored : captureIgnoreUntilUp) {
         ignored.store(false, std::memory_order_relaxed);
@@ -33,6 +35,7 @@ void QuickSwitchService::Impl::armCapture()
         }
     }
     captureArmed.store(true, std::memory_order_release);
+    activeTriggerSession.store(0, std::memory_order_release);
 }
 
 std::optional<LRESULT> QuickSwitchService::Impl::captureKeyDown(
@@ -76,7 +79,6 @@ void QuickSwitchService::beginCapture()
 {
 #ifdef Q_OS_WIN
     if (impl_->thread.joinable()) {
-        impl_->radialCancelRequested.store(true, std::memory_order_release);
         impl_->armCapture();
     }
 #endif

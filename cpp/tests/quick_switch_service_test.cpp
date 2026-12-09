@@ -231,7 +231,7 @@ private slots:
 #endif
     }
 
-    void syntheticRadialInputDoesNotReleasePhysicallyHeldKeys()
+    void syntheticTriggerInputDoesNotReleasePhysicallyHeldKeys()
     {
 #ifdef Q_OS_WIN
         ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
@@ -243,7 +243,7 @@ private slots:
         impl.handleKeyboardEvent(WM_KEYDOWN, parameter);
         QVERIFY(impl.keyboardPressedStates['A' * 2]);
         key.flags = LLKHF_INJECTED;
-        key.dwExtraInfo = impl.kRadialSyntheticInputTag;
+        key.dwExtraInfo = impl.kTriggerSyntheticInputTag;
         impl.handleKeyboardEvent(WM_KEYUP, parameter);
         QVERIFY(impl.keyboardPressedStates['A' * 2]);
         key.flags = 0;
@@ -277,10 +277,10 @@ private slots:
         service.updateKeys({}, {});
         QCOMPARE(impl.keyboardDirection(VK_RETURN * 2), int(impl.kNoDirection));
         QCOMPARE(impl.mouseDirection(0), int(impl.kNoDirection));
-        service.updateRadialSwitchKey(QStringLiteral("Mouse4"));
-        QCOMPARE(impl.radialSwitchKeyIndex.load(), VK_SPACE * 2);
-        service.updateRadialSwitchKey(extendedEnter);
-        QCOMPARE(impl.radialSwitchKeyIndex.load(), VK_RETURN * 2 + 1);
+        service.updateTriggerSwitchKey(QStringLiteral("Mouse4"));
+        QCOMPARE(impl.triggerSwitchKeyIndex.load(), VK_SPACE * 2);
+        service.updateTriggerSwitchKey(extendedEnter);
+        QCOMPARE(impl.triggerSwitchKeyIndex.load(), VK_RETURN * 2 + 1);
 #else
         QSKIP("Windows input implementation");
 #endif
@@ -339,43 +339,111 @@ private slots:
 #endif
     }
 
-    void cancelledRadialReleaseClearsStateAndReportsItsSession()
+    void triggerHoldConsumesRepeatsAndEndsOnce()
     {
 #ifdef Q_OS_WIN
         ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
         QuickSwitchService service(activation);
         auto& impl = *service.impl_;
         const std::size_t index = VK_SPACE * 2;
-        impl.keyStates[index] = QuickSwitchService::Impl::KeyState::RadialPending;
-        impl.radialSessionIds[index] = 42;
-        impl.radialForegrounds[index] = nullptr;
-        impl.radialStartedAt[index] = GetTickCount64() - 1000;
-        impl.radialStartDirections[index] = impl.kPreviousDirection;
+        QSignalSpy started(&service, &QuickSwitchService::triggerSwitchHoldStarted);
+        QSignalSpy ended(&service, &QuickSwitchService::triggerSwitchHoldEnded);
+        QSignalSpy switched(&service, &QuickSwitchService::switchRequested);
+        QVERIFY(!service.isTriggerSwitchHoldActive(0));
+        impl.beginTriggerHold(index, nullptr);
+        const quint64 session = impl.triggerHolds[index].sessionId;
+        impl.triggerHolds[index].startedAt -= std::chrono::milliseconds(kTriggerSwitchHoldDurationMs);
         impl.captureIgnoreUntilUp[index].store(true);
         impl.captureIgnoreUntilUp[index + 1].store(true);
-        impl.radialCancelRequested.store(true);
-        QSignalSpy ended(&service, &QuickSwitchService::radialSwitchHoldEnded);
-        QSignalSpy switched(&service, &QuickSwitchService::switchRequested);
-        const auto repeated = impl.processRadialKeyboardEvent(
-            VK_SPACE, false, index, true, false, false, WM_KEYDOWN, 0);
-        QVERIFY(repeated.has_value());
-        QCOMPARE(*repeated, LRESULT{1});
-        QVERIFY(impl.radialCancelRequested.load());
-        const auto released = impl.processRadialKeyboardEvent(
-            VK_SPACE, false, index, false, true, false, WM_KEYUP, 0);
-        QVERIFY(released.has_value());
-        QCOMPARE(*released, LRESULT{1});
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = VK_SPACE;
+        const auto parameter = reinterpret_cast<LPARAM>(&key);
+        QCOMPARE(impl.handleKeyboardEvent(WM_KEYDOWN, parameter), LRESULT{1});
+        QCOMPARE(impl.handleKeyboardEvent(WM_KEYDOWN, parameter), LRESULT{1});
+        key.flags = LLKHF_INJECTED;
+        impl.handleKeyboardEvent(WM_KEYUP, parameter);
+        QVERIFY(impl.keyboardPressedStates[index]);
+        QVERIFY(service.isTriggerSwitchHoldActive(session));
+        key.flags = 0;
+        QCOMPARE(impl.handleKeyboardEvent(WM_KEYUP, parameter), LRESULT{1});
+        // The hook invalidates the timer even before queued UI signals are delivered.
+        QVERIFY(!service.isTriggerSwitchHoldActive(session));
+        QCOMPARE(ended.count(), 0);
         QVERIFY(impl.keyStates[index] == QuickSwitchService::Impl::KeyState::Up);
         QVERIFY(!impl.captureIgnoreUntilUp[index].load());
         QVERIFY(!impl.captureIgnoreUntilUp[index + 1].load());
-        QVERIFY(!impl.radialCancelRequested.load());
         QTRY_COMPARE(ended.count(), 1);
-        QCOMPARE(ended.first()[0].toULongLong(), quint64{42});
+        QCOMPARE(started.count(), 1);
+        QCOMPARE(started.first()[0].toULongLong(), session);
+        QCOMPARE(ended.first()[0].toULongLong(), session);
         QCOMPARE(ended.first()[1].toBool(), true);
         QCOMPARE(ended.first()[2].toBool(), false);
-        QCOMPARE(ended.first()[3].toBool(), true);
+        QCOMPARE(ended.first()[3].toBool(), false);
         QCOMPARE(ended.first()[4].value<quintptr>(), quintptr{0});
         QCOMPARE(switched.count(), 0);
+#else
+        QSKIP("Windows input implementation");
+#endif
+    }
+
+    void releasingCancelledBindingDoesNotEndNewHold()
+    {
+#ifdef Q_OS_WIN
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
+        auto& impl = *service.impl_;
+        QSignalSpy ended(&service, &QuickSwitchService::triggerSwitchHoldEnded);
+        impl.beginTriggerHold(VK_SPACE * 2, nullptr);
+        const quint64 first = impl.triggerHolds[VK_SPACE * 2].sessionId;
+        service.updateTriggerSwitchKey(quickSwitchKeyboardKey(VK_SPACE, false));
+        QVERIFY(service.isTriggerSwitchHoldActive(first));
+        service.updateTriggerSwitchKey(quickSwitchKeyboardKey(VK_F12, false));
+        QVERIFY(!service.isTriggerSwitchHoldActive(first));
+        impl.beginTriggerHold(VK_F12 * 2, nullptr);
+        const quint64 second = impl.triggerHolds[VK_F12 * 2].sessionId;
+        QVERIFY(second != first);
+        impl.processTriggerKeyboardEvent(
+            VK_SPACE, false, VK_SPACE * 2, false, true, false, WM_KEYUP, 0);
+        QVERIFY(service.isTriggerSwitchHoldActive(second));
+        QTRY_COMPARE(ended.count(), 1);
+        QCOMPARE(ended.first()[0].toULongLong(), first);
+        QVERIFY(ended.first()[3].toBool());
+        impl.armCapture();
+        service.cancelCapture();
+        QVERIFY(!service.isTriggerSwitchHoldActive(second));
+        impl.processTriggerKeyboardEvent(
+            VK_F12, false, VK_F12 * 2, false, true, false, WM_KEYUP, 0);
+        QTRY_COMPARE(ended.count(), 2);
+        QCOMPARE(ended.last()[0].toULongLong(), second);
+        QVERIFY(ended.last()[3].toBool());
+#else
+        QSKIP("Windows input implementation");
+#endif
+    }
+
+    void onlyAnUnboundTapInTheOriginalWindowReplays()
+    {
+#ifdef Q_OS_WIN
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
+        auto& impl = *service.impl_;
+        QSignalSpy switched(&service, &QuickSwitchService::switchRequested);
+        QSignalSpy ended(&service, &QuickSwitchService::triggerSwitchHoldEnded);
+        QuickSwitchService::Impl::TriggerHold hold{};
+        hold.foreground = reinterpret_cast<HWND>(quintptr{123});
+        QVERIFY(impl.finishTriggerHold(hold, false, true, false));
+        QVERIFY(!impl.finishTriggerHold(hold, true, true, false));
+        QVERIFY(!impl.finishTriggerHold(hold, false, false, false));
+        QVERIFY(!impl.finishTriggerHold(hold, false, true, true));
+        hold.direction = impl.kPreviousDirection;
+        QVERIFY(!impl.finishTriggerHold(hold, false, true, false));
+        QVERIFY(!impl.finishTriggerHold(hold, true, true, false));
+        QVERIFY(!impl.finishTriggerHold(hold, false, false, false));
+        QVERIFY(!impl.finishTriggerHold(hold, false, true, true));
+        QTRY_COMPARE(ended.count(), 8);
+        QCOMPARE(switched.count(), 1);
+        QCOMPARE(switched.first()[0].toBool(), false);
+        QCOMPARE(switched.first()[1].value<quintptr>(), quintptr{123});
 #else
         QSKIP("Windows input implementation");
 #endif

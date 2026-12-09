@@ -12,7 +12,6 @@
 #include "config/startup_config.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "features/quick_switch/quick_switch_keys.h"
-#include "features/quick_switch/radial_switch_candidates.h"
 #include "features/color_rule/trigger_condition.h"
 #include "features/replica/replica_sampling_plan.h"
 
@@ -110,42 +109,86 @@ private slots:
         }
     }
 
-    void radialCandidatesExpireVisitsAtTheConfiguredBoundary()
+    void triggerSettingsMigrateAndPreferNewValues()
     {
-        const WindowInfo current{1, QStringLiteral("current")};
-        const WindowInfo recent{2, QStringLiteral("recent")};
-        const WindowInfo eligible{3, QStringLiteral("eligible")};
-        const WindowInfo inactive{4, QStringLiteral("inactive")};
-        const QList<WindowInfo> clients{eligible, current, inactive, recent};
-        const QStringList trigger{QStringLiteral("#1")};
-        RadialSwitchCandidates candidates;
-        candidates.setTriggerLabels({{1, trigger}, {2, trigger}, {3, trigger}, {4, {}}});
-        candidates.recordVisit(2, 1000);
+        QuickSwitchConfig config;
+        parseQuickSwitchConfig({}, config);
+        QCOMPARE(config.triggerSwitchKey, kDefaultTriggerSwitchKey);
+        QCOMPARE(config.triggerSwitchRecentSeconds, 10);
+        QCOMPARE(config.activeCycleGroup, -1);
 
-        QCOMPARE(candidates.select(clients, 1, 10, 10999), QList<WindowInfo>{eligible});
-        const QList<WindowInfo> afterCooldown{eligible, recent};
-        QCOMPARE(candidates.select(clients, 1, 10, 11000), afterCooldown);
+        QJsonObject legacy{
+            {QStringLiteral("radialSwitchKey"), QStringLiteral("keyboardvk:41:0")},
+            {QStringLiteral("radialSwitchRecentSeconds"), 37},
+            {QStringLiteral("radialAccounts"), QJsonArray{QJsonObject{
+                {QStringLiteral("windowTitle"), QStringLiteral(" EVE - Pilot ")},
+                {QStringLiteral("nickname"), QStringLiteral(" 矿工 ")},
+                {QStringLiteral("position"), 8},
+            }}},
+        };
+        parseQuickSwitchConfig(legacy, config);
+        QCOMPARE(config.triggerSwitchKey, QStringLiteral("KeyboardVK:41:0"));
+        QCOMPARE(config.triggerSwitchRecentSeconds, 37);
+        QCOMPARE(accountNickname(QStringLiteral("EVE - Pilot"), config.accounts), QStringLiteral("矿工"));
+        const auto saved = quickSwitchConfigToJson(config);
+        QVERIFY(!saved.contains(QStringLiteral("radialSwitchKey")));
+        QVERIFY(!saved.contains(QStringLiteral("radialSwitchRecentSeconds")));
+        QVERIFY(!saved.contains(QStringLiteral("radialAccounts")));
+        const auto accounts = saved.value(QStringLiteral("accounts")).toArray();
+        QCOMPARE(accounts.size(), 1);
+        QVERIFY(!accounts.first().toObject().contains(QStringLiteral("position")));
+        QuickSwitchConfig decoded;
+        parseQuickSwitchConfig(saved, decoded);
+        QCOMPARE(decoded.triggerSwitchKey, config.triggerSwitchKey);
+        QCOMPARE(decoded.triggerSwitchRecentSeconds, 37);
+        QCOMPARE(decoded.accounts, config.accounts);
 
-        candidates.recordVisit(2, 11000);
-        QCOMPARE(candidates.select(clients, 1, 10, 11001), QList<WindowInfo>{eligible});
-        candidates.forgetUnavailable({1, 3, 4});
-        QCOMPARE(candidates.select(clients, 1, 10, 11001), afterCooldown);
+        legacy.insert(QStringLiteral("triggerSwitchKey"), QStringLiteral("KeyboardVK:42:0"));
+        legacy.insert(QStringLiteral("triggerSwitchRecentSeconds"), -1);
+        legacy.insert(QStringLiteral("accounts"), QJsonArray{});
+        parseQuickSwitchConfig(legacy, decoded);
+        QCOMPARE(decoded.triggerSwitchKey, QStringLiteral("KeyboardVK:42:0"));
+        QCOMPARE(decoded.triggerSwitchRecentSeconds, 1);
+        QVERIFY(decoded.accounts.isEmpty());
+        parseQuickSwitchConfig({{QStringLiteral("triggerSwitchRecentSeconds"), 99999}}, decoded);
+        QCOMPARE(decoded.triggerSwitchRecentSeconds, 3600);
     }
 
-    void radialRecentSecondsDefaultRoundTripAndBounds()
+    void cycleGroupsPreserveSlotsCustomOrderAndOfflineMembers()
     {
-        AppConfig config;
-        parseQuickSwitchConfig({}, config.quickSwitch);
-        QCOMPARE(config.quickSwitch.radialSwitchRecentSeconds, 10);
-        config.quickSwitch.radialSwitchRecentSeconds = 37;
-        AppConfig decoded;
-        parseQuickSwitchConfig(quickSwitchConfigToJson(config.quickSwitch), decoded.quickSwitch);
-        QCOMPARE(decoded.quickSwitch.radialSwitchRecentSeconds, 37);
-        parseQuickSwitchConfig({{QStringLiteral("radialSwitchRecentSeconds"), -1}}, decoded.quickSwitch);
-        QCOMPARE(decoded.quickSwitch.radialSwitchRecentSeconds, 1);
-        parseQuickSwitchConfig({{QStringLiteral("radialSwitchRecentSeconds"), 99999}}, decoded.quickSwitch);
-        QCOMPARE(decoded.quickSwitch.radialSwitchRecentSeconds, 3600);
+        QuickSwitchConfig config;
+        QVERIFY(!config.cycleGroups[0].customOrder);
+        config.cycleGroups[0] = {QStringLiteral("默认排序"), {QStringLiteral("B")}};
+        config.cycleGroups[3] = {QStringLiteral("自定义"),
+                                 {QStringLiteral("离线"), QStringLiteral("B"), QStringLiteral("A")}, true};
+        config.activeCycleGroup = 3;
+        const auto json = quickSwitchConfigToJson(config);
+        QCOMPARE(json.value(QStringLiteral("cycleGroups")).toArray().size(), kMaxCycleGroups);
+        QuickSwitchConfig decoded;
+        parseQuickSwitchConfig(json, decoded);
+        QCOMPARE(decoded.activeCycleGroup, 3);
+        QVERIFY(decoded.cycleGroups == config.cycleGroups);
+
+        decoded.activeCycleGroup = kMaxCycleGroups;
+        QCOMPARE(quickSwitchConfigToJson(decoded).value(QStringLiteral("activeCycleGroup")).toInt(), -1);
+        const QJsonObject group{
+            {QStringLiteral("name"), QStringLiteral(" 组 ")},
+            {QStringLiteral("members"), QJsonArray{QStringLiteral(" B "), 5, QStringLiteral(" "),
+                                                   QStringLiteral("A"), QStringLiteral("B")}},
+        };
+        parseQuickSwitchConfig({
+            {QStringLiteral("cycleGroups"), QJsonArray{group, 3, group, group, group}},
+            {QStringLiteral("activeCycleGroup"), -2},
+        }, decoded);
+        QCOMPARE(decoded.activeCycleGroup, -1);
+        const CycleGroup expected{QStringLiteral("组"), {QStringLiteral("B"), QStringLiteral("A")}};
+        QCOMPARE(decoded.cycleGroups[0], expected);
+        QCOMPARE(decoded.cycleGroups[1], CycleGroup{});
+        QCOMPARE(decoded.cycleGroups[3], expected);
+        parseQuickSwitchConfig({}, decoded);
+        QVERIFY(decoded.cycleGroups == QuickSwitchConfig{}.cycleGroups);
     }
+
     void statisticsIntervalsMigrateLegacyFastValuesAndPreserveDisabledAndSlowValues()
     {
         for (const int milliseconds : {0, 500, 1000, 1500, 2500, 10000}) {
@@ -241,13 +284,13 @@ private slots:
         parseQuickSwitchConfig(object, config.quickSwitch);
         QCOMPARE(config.quickSwitch.previousClientKeys, QStringList{QStringLiteral("PageUp")});
         QCOMPARE(config.quickSwitch.nextClientKeys, QStringList{QStringLiteral("Mouse5")});
-        QCOMPARE(config.quickSwitch.radialSwitchKey, kDefaultRadialSwitchKey);
-        QCOMPARE(config.quickSwitch.radialAccounts.size(), 2);
-        QCOMPARE(config.quickSwitch.radialAccounts.first().windowTitle, QStringLiteral("A"));
-        QCOMPARE(config.quickSwitch.radialAccounts.last().position, 2);
+        QCOMPARE(config.quickSwitch.triggerSwitchKey, kDefaultTriggerSwitchKey);
+        QCOMPARE(config.quickSwitch.accounts.size(), 2);
+        QCOMPARE(config.quickSwitch.accounts.first().windowTitle, QStringLiteral("B"));
+        QCOMPARE(config.quickSwitch.accounts.last().windowTitle, QStringLiteral("A"));
         AppConfig roundTrip;
         parseQuickSwitchConfig(quickSwitchConfigToJson(config.quickSwitch), roundTrip.quickSwitch);
-        QCOMPARE(roundTrip.quickSwitch.radialAccounts, config.quickSwitch.radialAccounts);
+        QCOMPARE(roundTrip.quickSwitch.accounts, config.quickSwitch.accounts);
         QCOMPARE(roundTrip.quickSwitch.previousClientKeys, config.quickSwitch.previousClientKeys);
         QCOMPARE(normalizeQuickSwitchKeys(
                      {QStringLiteral("Mouse4"), QStringLiteral("Mouse4"), QStringLiteral("bad")}),

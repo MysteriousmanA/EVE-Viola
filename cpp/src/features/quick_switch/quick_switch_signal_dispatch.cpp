@@ -33,7 +33,7 @@ void QuickSwitchService::Impl::postSwitch(bool next, HWND foreground)
         Qt::QueuedConnection);
 }
 
-void QuickSwitchService::Impl::postRadialHoldStarted(quint64 sessionId, HWND foreground)
+void QuickSwitchService::Impl::postTriggerHoldStarted(quint64 sessionId, HWND foreground)
 {
     const quintptr hwnd = reinterpret_cast<quintptr>(foreground);
     const QPointer<QuickSwitchService> target(owner);
@@ -41,13 +41,13 @@ void QuickSwitchService::Impl::postRadialHoldStarted(quint64 sessionId, HWND for
         owner,
         [target, sessionId, hwnd] {
             if (target) {
-                emit target->radialSwitchHoldStarted(sessionId, hwnd);
+                emit target->triggerSwitchHoldStarted(sessionId, hwnd);
             }
         },
         Qt::QueuedConnection);
 }
 
-void QuickSwitchService::Impl::postRadialHoldEnded(
+void QuickSwitchService::Impl::postTriggerHoldEnded(
     quint64 sessionId,
     bool heldLongEnough,
     bool foregroundStillMatches,
@@ -60,7 +60,7 @@ void QuickSwitchService::Impl::postRadialHoldEnded(
         owner,
         [target, sessionId, heldLongEnough, foregroundStillMatches, cancelled, hwnd] {
             if (target) {
-                emit target->radialSwitchHoldEnded(
+                emit target->triggerSwitchHoldEnded(
                     sessionId,
                     heldLongEnough,
                     foregroundStillMatches,

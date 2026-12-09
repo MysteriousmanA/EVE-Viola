@@ -157,7 +157,7 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
 
     pageLayout->addWidget(makeSectionTitle(QStringLiteral("图色逻辑触发文案"), content));
     pageLayout->addWidget(makeMutedText(
-        QStringLiteral("每条规则可填写最多 120 字，留空则跳过提示。提示优先显示在“快捷切屏”设置的账号昵称。"),
+        QStringLiteral("每条规则可填写最多 120 字，留空则跳过提示。提示优先显示在“多开管理”设置的账号昵称。"),
         content));
     rulesEmptyState_ = makeMutedText(
         QStringLiteral("还没有图色逻辑规则，请先在“图色逻辑”页新增规则。"), content);

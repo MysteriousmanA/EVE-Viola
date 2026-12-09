@@ -10,7 +10,7 @@
 | `eve_viola_native` | Win32/DWM/GDI 操作及原生帧的资源生命周期。公开 C API 版本为 v3。 |
 
 `MainWindow` 组装这些服务，负责标签导航、应用生命周期和跨页面呈现协调。区域截取会话由
-`RegionCaptureController` 管理，账号切屏与轮盘会话由 `AccountSwitchController`
+`RegionCaptureController` 管理，账号切屏与长按会话由 `AccountSwitchController`
 管理。`PresetService` 负责预设快照、源窗口唯一匹配和暂缺窗口的恢复计划。
 
 ## 源码目录归属
@@ -41,8 +41,8 @@
 | `region_presets.cpp` | 区域预设页接线、预设更新广播和从小窗保存区域 |
 | `color_rules.cpp` | 图色页接线、向小窗/行/桌宠广播规则 |
 | `page_partition.cpp` | 分区页接线和游戏存在状态监控 |
-| `desktop_pet.cpp` | 桌宠页与账号轮盘、摸鱼模式接线 |
-| `quick_switch.cpp` | 账号控制器创建、快捷键服务接线、快捷切屏页和钩子启动 |
+| `desktop_pet.cpp` | 桌宠页与账号图色开关、摸鱼模式接线 |
+| `quick_switch.cpp` | 账号控制器创建、多开管理与快捷功能键两页的服务接线、钩子启动 |
 | `region_capture.cpp` | 截图控制器创建和跨页面回调 |
 | `window_catalog.cpp` | 共享窗口目录的刷新/失败事件接线 |
 | `configuration.cpp` | 配置加载、默认预设选择、配置刷新、快照保存与延迟保存定时器 |
@@ -65,8 +65,8 @@
 
 ## 页面归属与界面/业务分离
 
-每个标签页拥有独立的界面实现。首页、小窗列表、区域预设、图色逻辑和快捷切屏
-位于 `ui/pages`；分区、远征计时和桌宠页面位于 `ui/`。
+每个标签页拥有独立的界面实现。首页、小窗列表、区域预设、图色逻辑、逻辑列表、
+多开管理和快捷功能键位于 `ui/pages`。分区、远征计时和桌宠页面位于 `ui/`。
 
 | 标签页 | 界面与交互协调 | 业务与数据 |
 | --- | --- | --- |
@@ -74,7 +74,8 @@
 | 小窗列表 | `ui/pages/replica_list/ReplicaListPage`，拥有筛选、分组、折叠与列表布局 | `features/replica_list` 统计负载估算；通用 `ReplicaController` 拥有小窗身份与顺序 |
 | 区域预设 | `ui/pages/region_preset/RegionPresetPage`、`RegionPresetController` | 配置中的预设值类型与增删改函数 |
 | 图色逻辑 | `ui/pages/color_rule/ColorRulePage`、`ColorRuleController`、规则编辑对话框 | 通用图色状态机与规则配置 |
-| 快捷切屏 | `ui/pages/quick_switch/QuickSwitchPage`、`QuickSwitchController` | 通用 `QuickSwitchService` 与账号切换服务 |
+| 多开管理 | `ui/pages/quick_switch/QuickSwitchPage`、`QuickSwitchController` | 前后切换按键、账号昵称、循环组及顺序 |
+| 快捷功能键 | `ui/pages/quick_switch/QuickFunctionKeysPage`、`QuickSwitchController` | 长按切到图色触发账号（默认空格）、已查看账号的排除时长 |
 | 页面分区 | `ui/page_partition_page.*`，拥有输入、屏幕覆盖层与显示 | `features/page_partition/PagePartitionModel` 拥有线条状态和撤销历史 |
 | 远征计时 | `ui/expedition_timing_page.*`，拥有输入、结果展示和剪贴板操作 | `features/expedition_timing/ExpeditionTimingService` 计算默认时长与到期文本 |
 | 摸鱼桌宠 | `ui/desktop_pet_page.*`，拥有头像裁剪、浮窗和消息呈现 | `features/desktop_pet/DesktopPetSettingsStore` 读取与原子写入配置、头像 |
@@ -140,7 +141,7 @@ Windows 快捷键运行时模块编入 `eve_viola_cpp_core`，与编入 domain �
 | `avatar_crop_widget.*` | 圆形头像生成、缩放、偏移限制与拖动裁剪 |
 | `avatar_preview_widget.*` | 头像预览绘制 |
 | `avatar_painting.*` | 裁剪路径和透明背景棋盘格绘制 |
-| `desktop_pet_lifecycle.cpp` | 桌宠启停、启动显示、初始位置、轮盘/摸鱼信号转发 |
+| `desktop_pet_lifecycle.cpp` | 桌宠启停、启动显示、初始位置、摸鱼信号转发 |
 | `desktop_pet_messages.cpp` | 规则文案编辑、账号名提取、同文案账号合并与延迟保存 |
 | `desktop_pet_settings.cpp` | 设置值与控件状态转换、头像恢复、屏幕位置校验 |
 | `floating_pet_window.*` | 悬浮窗接口、组装与头像绘制 |
@@ -244,9 +245,9 @@ Win+D 会同时最小化源游戏，单纯重建缩略图无法让暂停渲染�
 | `config/serialization/quick_switch_json.*` | 快捷键与账号列表 JSON 转换和旧单键配置兼容 |
 | `config/serialization/application_options_json.*` | 软件选项 JSON 转换 |
 | `config/config_validation.*` | 时间间隔和激活设置的范围验证、间隔显示文本 |
-| `features/quick_switch/quick_switch_config.h` | 快捷键、轮盘和账号的配置值类型 |
+| `features/quick_switch/quick_switch_config.h` | 快捷键、循环组和账号的配置值类型 |
 | `features/quick_switch/quick_switch_keys.*` | 按键编码/解码、规范化、去重和冲突排除 |
-| `features/quick_switch/radial_account_order.*` | 根据实时窗口列表计算账号顺序 |
+| `features/quick_switch/account_order.*` | 计算循环组顺序、前后切换目标和长按切号的账号名顺序 |
 | `features/color_rule/trigger_condition.*` | 图色条件文本解析、边界计算与条件判断 |
 | `features/color_rule/color_rule_config.*` | 图色规则增删改、反馈和后续动作名称映射 |
 | `features/region_preset/region_preset_config.*` | 区域预设增删改与重名验证 |
@@ -255,8 +256,17 @@ Win+D 会同时最小化源游戏，单纯重建缩略图无法让暂停渲染�
 图色条件工具不依赖 JSON 或配置存储。存储层通过这些模块组装章节，保留原文件名、
 JSON 字段和迁移顺序。软件选项与快捷键仍写入 `replicas.json`，由对应序列化模块
 生成字段，再由小窗章节序列化器组合；预设文件继续只保存其名称、启用标志和小窗。
-`AppConfig` 汇总各章节数据，快捷切屏控制器、账号控制器和快捷键序列化器通过
-`QuickSwitchConfig` 访问快捷切屏设置。
+`AppConfig` 汇总各章节数据。多开管理和快捷功能键共用 `QuickSwitchConfig`。
+读取旧配置时保留昵称、长按键和排除秒数，忽略旧位置。两页通过 `KeyCapturePage`
+监听按键，离开当前页时取消监听。
+
+`activeCycleGroup` 为 -1 时按窗口目录的原顺序前后切换，0 到 3 分别对应四个循环组。
+编辑组与启用组独立。组员按窗口标题保存，离线时保留。默认按昵称排序，空昵称回退
+到账号名。手动调序后按保存的成员顺序切换。启用组为空、在线不足两人或前台在组外时不切换。
+
+长按切号在全部在线账号中按账号名从前台向后循环，跳过未触发、当前和最近查看过的账号。
+达到长按阈值后，触发集合变化或排除期到期会重新选取。激活前结束本次会话，持续按住和
+松键都不会再次切换。若界面计时器尚未执行就收到松键通知，则依据钩子记录的实际按住时长判断。
 
 保存与界面刷新分离。位置、尺寸和全局选项保存不会重新下发规则，也不会取消
 正在等待的自动激活。区域预设和图色规则通过各自的变更路径更新受影响对象。
@@ -276,19 +286,19 @@ JSON 内容未变的章节不重写。变更章节继续使用 `QSaveFile` 原�
 
 | 文件后缀 | 职责 |
 | --- | --- |
-| `service_impl.h` | 私有共享状态、原子键映射、按键/轮盘会话状态和线程同步字段 |
+| `service_impl.h` | 私有共享状态、原子键映射、长按会话状态和线程同步字段 |
 | `key_mapping.cpp` | 键盘身份索引、键鼠方向映射、冲突优先级与映射版本检查 |
 | `capture.cpp` | 录入启动/取消、已按下键忽略、可捕获输入的消费和录入通知 |
 | `input_dispatch.cpp` | 通用按下/松开流程、重复键消费、普通切换请求与释放清理 |
 | `keyboard_input.cpp` | 键盘钩子事件解码、左右修饰键解析、全局键盘按下/释放跟踪与合成输入过滤 |
-| `radial_hold.cpp` | 轮盘长按会话、取消/前台校验、短按方向切换或原键回放 |
+| `trigger_hold.cpp` | 图色切号长按会话、取消/前台校验、短按方向切换或原键回放 |
 | `mouse_input.cpp` | 鼠标按键解码、侧键切换和全局鼠标按下/释放跟踪 |
 | `foreground.cpp` | EVE 进程识别和前台窗口判断 |
 | `signal_dispatch.cpp` | 从钩子线程排队投递 Qt 信号，以 `QPointer` 检查服务生命周期 |
 | `hook_thread.cpp` | 钩子注册/注销、消息循环、启动握手和线程停止/回收 |
 
 运行时模块共享同一个私有 `Impl`，通过原子操作与钩子线程中的每键状态同步输入。
-轮盘状态处理与录入处理返回可选结果：有结果时直接消费/传递当前事件；无结果时
+长按状态处理与录入处理返回可选结果。有结果时直接消费或传递当前事件，无结果时
 继续原有调度流程。短按回放仍携带专用合成标记，避免自己的回放再次触发钩子。
 非 Windows 的服务接口继续采用原有失败通知/空操作实现。
 
@@ -335,7 +345,7 @@ JSON 内容未变的章节不重写。变更章节继续使用 `QSaveFile` 原�
 持续抑制自动激活，全部松开后按最后一次释放重新计时；钩子退出时清理按住状态。
 
 `WindowCatalog` 共享短期窗口快照，并用一个五秒监控器服务游戏恢复和分区检测。
-显式源列表刷新与轮盘激活前校验使用新快照。枚举失败不解释为所有游戏退出。
+显式源列表刷新、组内切换和长按切号选取目标时使用新快照。枚举失败不解释为所有游戏退出。
 普通列表可复用 1.5 秒内的快照。小窗检查来源是否仍存在时，共享最近 2 秒内的
 枚举结果或错误。读取缓存不会刷新时间戳。原生枚举先检查标题，再查询候选窗口的
 DWM 隐藏状态及进程身份。

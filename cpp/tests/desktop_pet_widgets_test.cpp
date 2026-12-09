@@ -532,7 +532,7 @@ private slots:
             QCOMPARE(server.requests.size(), 0);
             enabled->setChecked(true);
             page.showRuleMessage(1, QStringLiteral("EVE - Alpha"),
-                {{QStringLiteral("EVE - Alpha"), QStringLiteral("采矿号"), 1}});
+                {{QStringLiteral("EVE - Alpha"), QStringLiteral("采矿号")}});
             QTRY_COMPARE(server.requests.size(), 1);
             const auto& request = server.requests.first();
             const auto body = QJsonDocument::fromJson(

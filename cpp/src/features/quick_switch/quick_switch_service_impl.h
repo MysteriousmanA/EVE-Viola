@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -21,7 +22,7 @@ struct QuickSwitchService::Impl {
     static constexpr int kMouse4Token = 0;
     static constexpr int kMouse5Token = 1;
     static constexpr int kKeyboardIdentityCount = 256 * 2;
-    static constexpr ULONG_PTR kRadialSyntheticInputTag =
+    static constexpr ULONG_PTR kTriggerSyntheticInputTag =
         static_cast<ULONG_PTR>(0x45564556u);
     static constexpr std::int8_t kNoDirection = -1;
     static constexpr std::int8_t kPreviousDirection = 0;
@@ -32,7 +33,14 @@ struct QuickSwitchService::Impl {
         PassedThrough,
         Consumed,
         Captured,
-        RadialPending,
+        TriggerPending,
+    };
+
+    struct TriggerHold {
+        quint64 sessionId{};
+        HWND foreground{};
+        std::chrono::steady_clock::time_point startedAt{};
+        int direction{kNoDirection};
     };
 
     explicit Impl(QuickSwitchService* service, ActivationCoordinator& activationCoordinator);
@@ -47,15 +55,15 @@ struct QuickSwitchService::Impl {
 
     void setKeys(const QStringList& previousKeys, const QStringList& nextKeys);
 
-    void setRadialSwitchKey(const QString& key);
+    void setTriggerSwitchKey(const QString& key);
 
     void postError(QString message);
 
     void postSwitch(bool next, HWND foreground);
 
-    void postRadialHoldStarted(quint64 sessionId, HWND foreground);
+    void postTriggerHoldStarted(quint64 sessionId, HWND foreground);
 
-    void postRadialHoldEnded(
+    void postTriggerHoldEnded(
         quint64 sessionId,
         bool heldLongEnough,
         bool foregroundStillMatches,
@@ -99,7 +107,10 @@ struct QuickSwitchService::Impl {
 
     void run();
 
-    std::optional<LRESULT> processRadialKeyboardEvent(
+    void beginTriggerHold(std::size_t index, HWND foreground);
+    bool finishTriggerHold(const TriggerHold& hold, bool heldLongEnough,
+                           bool foregroundStillMatches, bool cancelled);
+    std::optional<LRESULT> processTriggerKeyboardEvent(
         DWORD virtualKey, bool keyExtended, std::size_t index,
         bool keyDown, bool keyUp, bool injected, WPARAM message, LPARAM parameter);
     std::optional<LRESULT> captureKeyDown(
@@ -110,22 +121,17 @@ struct QuickSwitchService::Impl {
     ActivationCoordinator& activation;
     std::atomic<std::uint8_t> switchKeys{0};
     std::atomic<std::uint32_t> switchMappingVersion{0};
-    std::atomic<int> radialSwitchKeyIndex{0x20 * 2};
+    std::atomic<int> triggerSwitchKeyIndex{VK_SPACE * 2};
     std::array<std::atomic<std::int8_t>, kKeyboardIdentityCount> keyboardDirections{};
     std::array<KeyState, kKeyboardIdentityCount> keyStates{};
     std::array<bool, kKeyboardIdentityCount> keyboardPressedStates{};
-    std::array<HWND, kKeyboardIdentityCount> radialForegrounds{};
-    std::array<quint64, kKeyboardIdentityCount> radialSessionIds{};
-    std::array<ULONGLONG, kKeyboardIdentityCount> radialStartedAt{};
-    std::array<std::int8_t, kKeyboardIdentityCount> radialStartDirections{};
+    std::array<TriggerHold, kKeyboardIdentityCount> triggerHolds{};
     std::array<KeyState, 2> quickSwitchButtonStates{};
     std::array<bool, 5> mouseButtonStates{};
     std::array<std::atomic<bool>, kKeyboardIdentityCount> captureIgnoreUntilUp{};
     std::atomic<bool> captureArmed{false};
-    std::atomic<bool> radialCancelRequested{false};
-    std::atomic<quintptr> continuedRadialForeground{0};
-    std::atomic<quint64> continuedRadialSession{0};
-    quint64 nextRadialSessionId{1};
+    std::atomic<quint64> activeTriggerSession{0};
+    quint64 nextTriggerSessionId{1};
     std::thread thread;
     std::atomic<DWORD> threadId{0};
     std::mutex startMutex;

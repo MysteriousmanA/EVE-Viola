@@ -52,12 +52,14 @@
 #include "ui/main_window.h"
 #include "app/activation_coordinator.h"
 #include "ui/account_switch_controller.h"
-#include "ui/radial_switch_overlay.h"
+#include "features/quick_switch/account_order.h"
+#include "platform/window_catalog.h"
 #include "runtime/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "ui/pages/logic_list/logic_list_page.h"
+#include "ui/pages/quick_switch/quick_function_keys_page.h"
 #include "ui/pages/quick_switch/quick_switch_page.h"
 #include "ui/pages/home/home_page.h"
 #include "features/quick_switch/quick_switch_service.h"
@@ -311,7 +313,7 @@ private slots:
                 config.logicBindings.append(binding);
             }
         }
-        config.quickSwitch.radialAccounts = {{"EVE - A", "Alpha", 1}, {"EVE - Offline", "", 2}};
+        config.quickSwitch.accounts = {{"EVE - A", "Alpha"}, {"EVE - Offline", ""}};
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
         setMockWindow(0, 123, L"EVE - A"); setMockWindow(1, 456, L"EVE - B"); mockWindowCount = 2;
@@ -405,7 +407,7 @@ private slots:
         QVERIFY(directory.isValid());
         const QString sourceTitle = QStringLiteral("EVE - Alpha");
         AppConfig config;
-        config.quickSwitch.radialAccounts = {{sourceTitle, QStringLiteral("采矿号"), 1}};
+        config.quickSwitch.accounts = {{sourceTitle, QStringLiteral("采矿号")}};
         ColorRule rule;
         rule.number = 1;
         config.colorRules.append(rule);
@@ -438,7 +440,7 @@ private slots:
         emit replica->colorLogicTriggered(1);
         QCOMPARE(bubble->text(), QStringLiteral("采矿号：舰船作业已完成"));
 
-        auto* nickname = manager.findChild<QLineEdit*>(QStringLiteral("radialAccountNickname0"));
+        auto* nickname = manager.findChild<QLineEdit*>(QStringLiteral("accountNickname0"));
         QVERIFY(nickname);
         nickname->setText(QStringLiteral("  运输号  "));
         QVERIFY(QMetaObject::invokeMethod(nickname, "editingFinished"));
@@ -457,66 +459,140 @@ private slots:
         QVERIFY(history->toPlainText().contains(QStringLiteral("Alpha · 规则 #1")));
     }
 
-    void keyboardAndRadialSwitchesUseTheWindowActivator()
+    void cycleSwitchUsesOnlyOnlineMembersAndTracksNicknameChanges()
     {
-        const auto previousWindowCount = mockWindowCount;
-        const auto resetWindows = qScopeGuard([previousWindowCount] {
-            mockWindowCount = previousWindowCount;
-        });
+        QList<WindowInfo> live{{3, "EVE - Charlie"}, {1, "EVE - Alpha"},
+                               {4, "EVE - Delta"}, {2, "EVE - Bravo"}};
+        WindowCatalog catalog([&] { return live; });
+        QuickSwitchConfig config;
+        config.accounts = {{"EVE - Alpha", "Zulu"}, {"EVE - Bravo", "Able"}};
+        config.cycleGroups[0].members = {"EVE - Charlie", "EVE - Bravo", "EVE - Offline", "EVE - Alpha"};
+        config.cycleGroups[1].members = {"EVE - Delta", "EVE - Alpha"};
+        QList<quintptr> activated;
+        AccountSwitchController accounts(
+            [&](quintptr hwnd) { activated.append(hwnd); return hwnd; },
+            [](quintptr) { return true; }, [](quint64) { return false; }, catalog, config);
+
+        accounts.switchEveClient(true, 1); // No group preserves the catalog order.
+        QCOMPARE(activated.takeLast(), quintptr{4});
+        config.activeCycleGroup = 0;
+        accounts.switchEveClient(true, 1); // Zulu wraps to Able.
+        accounts.switchEveClient(false, 2);
+        accounts.switchEveClient(true, 2); // Charlie has no nickname.
+        accounts.switchEveClient(true, 4); // Outside the group.
+        QCOMPARE(activated, (QList<quintptr>{2, 1, 3}));
+        activated.clear();
+
+        config.accounts[0].nickname = "Baker";
+        accounts.switchEveClient(true, 2);
+        config.cycleGroups[0].customOrder = true;
+        accounts.switchEveClient(true, 1);
+        accounts.switchEveClient(false, 1);
+        config.activeCycleGroup = 1;
+        accounts.switchEveClient(true, 1);
+        live.removeAt(2); // Only Alpha remains online in group 2.
+        accounts.switchEveClient(true, 1);
+        config.activeCycleGroup = 3; // An empty enabled group must not fall back to all clients.
+        accounts.switchEveClient(true, 1);
+        QCOMPARE(activated, (QList<quintptr>{1, 3, 2, 4}));
+    }
+
+    void triggerHoldUsesAccountNamesAcrossGroupsAndConsumesEachPressOnce()
+    {
+        QList<WindowInfo> live{{4, "EVE - Delta"}, {2, "EVE - Bravo"},
+                               {1, "EVE - Alpha"}, {3, "EVE - Charlie"}};
+        WindowCatalog catalog([&] { return live; });
+        QuickSwitchConfig config;
+        config.activeCycleGroup = 0;
+        config.cycleGroups[0].members = {"EVE - Bravo", "EVE - Delta"};
+        config.accounts = {{"EVE - Charlie", "Zulu"}, {"EVE - Delta", "Able"}};
+        quintptr foreground = 2;
+        quint64 held = 1;
+        QList<quintptr> activated;
+        AccountSwitchController accounts(
+            [&](quintptr hwnd) { activated.append(hwnd); foreground = hwnd; return hwnd; },
+            [&](quintptr hwnd) { return hwnd == foreground; },
+            [&](quint64 id) { return id == held; }, catalog, config);
+        accounts.setAccountTriggers({{1, {"A"}}, {2, {"B"}}, {3, {"C"}}, {4, {"D"}}});
+        accounts.beginTriggerSwitchHold(held, foreground);
+        QVERIFY(activated.isEmpty());
+        QTRY_COMPARE(activated, (QList<quintptr>{3}));
+        accounts.setAccountTriggers({{1, {"A"}}, {4, {"D"}}});
+        accounts.endTriggerSwitchHold(held, true, true, false, 2);
+        QCOMPARE(activated.size(), 1);
+
+        // A qualifying release can arrive before the UI timer, including after a delayed dispatch.
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        accounts.endTriggerSwitchHold(held, true, true, false, foreground);
+        QCOMPARE(activated.last(), quintptr{4});
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        accounts.endTriggerSwitchHold(held, true, true, false, foreground);
+        QCOMPARE(activated, (QList<quintptr>{3, 4, 1}));
+    }
+
+    void triggerHoldWaitsForEligibleAccountsAndRejectsCancelledOrStaleInput()
+    {
+        QList<WindowInfo> live{{1, "EVE - A"}, {2, "EVE - B"}, {3, "EVE - C"}};
+        WindowCatalog catalog([&] { return live; });
+        QuickSwitchConfig config;
+        config.triggerSwitchRecentSeconds = 20;
+        quintptr foreground = 1;
+        quint64 held = 1;
+        QList<quintptr> activated;
+        AccountSwitchController accounts(
+            [&](quintptr hwnd) { activated.append(hwnd); return hwnd; },
+            [&](quintptr hwnd) { return hwnd == foreground; },
+            [&](quint64 id) { return id == held; }, catalog, config);
+        accounts.beginTriggerSwitchHold(held, foreground);
+        QTRY_VERIFY(accounts.holdReady_);
+        accounts.lastVisited_.insert(2, accounts.clock_.elapsed() - 11000);
+        accounts.setAccountTriggers({{1, {"current"}}, {2, {"recent"}}, {3, {}}});
+        QVERIFY(activated.isEmpty());
+        accounts.setAccountTriggers({{2, {"recent"}}, {3, {"new"}}});
+        accounts.setAccountTriggers({{3, {"again"}}});
+        QCOMPARE(activated, (QList<quintptr>{3}));
+
+        accounts.setAccountTriggers({{2, {"B"}}});
+        accounts.lastVisited_.insert(2, accounts.clock_.elapsed() - 19400);
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        QTRY_COMPARE(activated, (QList<quintptr>{3, 2}));
+        accounts.lastVisited_.clear();
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        accounts.endTriggerSwitchHold(held, false, true, false, foreground);
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        accounts.endTriggerSwitchHold(held, true, true, true, foreground);
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        accounts.setInputCaptureActive(true);
+        accounts.setInputCaptureActive(false);
+        accounts.endTriggerSwitchHold(held, true, true, false, foreground);
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        foreground = 3;
+        accounts.endTriggerSwitchHold(held, true, true, false, 1);
+        accounts.beginTriggerSwitchHold(++held, foreground);
+        accounts.endTriggerSwitchHold(held - 1, true, true, false, foreground);
+        live.removeAt(1);
+        accounts.endTriggerSwitchHold(held, true, true, false, foreground);
+        QCOMPARE(activated.size(), 2);
+    }
+
+    void keyboardAndTriggerSwitchesUseTheWindowActivator()
+    {
+        const auto reset = qScopeGuard([count = mockWindowCount] { mockWindowCount = count; });
         mockWindowCount = 2;
         setMockWindow(0, 123, L"EVE - Alpha");
         setMockWindow(1, 456, L"EVE - Beta");
-
         NativeGateway gateway(functions());
         MainWindow manager(gateway, freshConfigPath());
-        auto* accounts = manager.findChild<AccountSwitchController*>();
-        QVERIFY(accounts);
-        const auto activationCount = mockActivationCount.load();
-        const WindowInfo target{456, QStringLiteral("EVE - Beta")};
-        accounts->setAccountTriggers({{456, {QStringLiteral("#1")}}});
-        QCOMPARE(accounts->triggerCandidates({target}), QList<WindowInfo>{target});
-
+        auto* accounts = manager.accountSwitchController_;
+        accounts->isForeground_ = [](quintptr hwnd) { return hwnd == 123; };
+        accounts->setAccountTriggers({{456, {"trigger"}}});
+        const auto before = mockActivationCount.load();
+        emit manager.quickSwitchService_->triggerSwitchHoldStarted(1, 123);
+        emit manager.quickSwitchService_->triggerSwitchHoldEnded(1, true, true, false, 123);
+        QCOMPARE(mockActivationCount.load(), before + 1);
         emit manager.quickSwitchService_->switchRequested(true, 123);
-        QCOMPARE(mockActivationCount.load(), activationCount + 1);
-        QVERIFY(accounts->triggerCandidates({target}).isEmpty());
-
-        accounts->activateRadialSwitchClient(target, 0);
-        QCOMPARE(mockActivationCount.load(), activationCount + 2);
-
-        mockWindowCount = 1;
-        accounts->activateRadialSwitchClient(target, 0);
-        QCOMPARE(mockActivationCount.load(), activationCount + 2);
-        manager.close();
-    }
-
-    void radialCandidatesExcludeCurrentRecentAndInactiveAccounts()
-    {
-        NativeGateway gateway(functions());
-        MainWindow manager(gateway, freshConfigPath());
-        auto* accounts = manager.findChild<AccountSwitchController*>();
-        QVERIFY(accounts);
-        accounts->radialSwitchForegroundHwnd_ = 1;
-        const QList<WindowInfo> clients{{1, "EVE - A"}, {2, "EVE - B"},
-            {3, "EVE - C"}, {4, "EVE - D"}};
-        accounts->setAccountTriggers({{1, {"#1 当前"}}, {2, {"#2 飘逸预警"}}});
-        QCOMPARE(accounts->triggerCandidates(clients), QList<WindowInfo>{clients[1]});
-        const auto visitedAt = accounts->clock_.elapsed();
-        accounts->radialCandidates_.recordVisit(2, visitedAt);
-        QVERIFY(accounts->triggerCandidates(clients).isEmpty());
-        accounts->radialCandidates_.recordVisit(2, visitedAt - 11000);
-        QCOMPARE(accounts->triggerCandidates(clients), QList<WindowInfo>{clients[1]});
-        auto* recentSeconds = manager.findChild<QSpinBox*>(QStringLiteral("radialSwitchRecentSeconds"));
-        QVERIFY(recentSeconds);
-        QCOMPARE(recentSeconds->value(), 10);
-        recentSeconds->setValue(20);
-        QVERIFY(accounts->triggerCandidates(clients).isEmpty());
-        accounts->radialCandidates_.recordVisit(2, visitedAt - 21000);
-        QCOMPARE(accounts->triggerCandidates(clients), QList<WindowInfo>{clients[1]});
-        accounts->setAccountTriggers({{3, {"#3 异常"}}, {4, {"#4 速度"}}});
-        QCOMPARE(accounts->triggerCandidates(clients), (QList<WindowInfo>{clients[2], clients[3]}));
-        accounts->setAccountTriggers({});
-        QVERIFY(accounts->triggerCandidates(clients).isEmpty());
-        manager.close();
+        QCOMPARE(mockActivationCount.load(), before + 2);
+        QVERIFY(accounts->lastVisited_.contains(456));
     }
 
     void globalLogicKeepsAccountReasonsForTenSecondsAfterTrigger()
@@ -539,13 +615,12 @@ private slots:
         runtime->configure({first, second});
         runtime->attach("reason-A", a->colorLogicTarget());
         runtime->attach("reason-B", b->colorLogicTarget());
-        const auto& triggerLabels = accounts->radialCandidates_.triggerLabels();
+        const auto& triggerLabels = accounts->triggers_;
         emit a->colorStatisticsChanged({10, 2, 0});
         QCOMPARE(triggerLabels.value(123), QStringList{QStringLiteral("#3 飘逸预警")});
         emit b->colorStatisticsChanged({10, 2, 0});
         QCOMPARE(triggerLabels.size(), 2);
-        accounts->overlay()->setTriggerLabels(triggerLabels);
-        QCOMPARE(accounts->overlay()->triggerLabels(456), QStringList{QStringLiteral("#4 速度预警")});
+        QCOMPARE(triggerLabels.value(456), QStringList{QStringLiteral("#4 速度预警")});
         emit a->colorStatisticsChanged({10, 0, 0});
         emit b->pixelStatisticsUnavailable();
         QCOMPARE(triggerLabels.size(), 2); // Feedback/condition ending does not erase the event.
@@ -3564,7 +3639,7 @@ private slots:
     }
 
 
-    void homeHasNineTabsAndCreateButton()
+    void homeHasTenTabsAndCreateButton()
     {
         NativeGateway gateway(functions());
         MainWindow manager(gateway, freshConfigPath());
@@ -3572,20 +3647,175 @@ private slots:
 
         auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
         QVERIFY(tabs != nullptr);
-        QCOMPARE(tabs->count(), 9);
+        QCOMPARE(tabs->count(), 10);
         QCOMPARE(tabs->tabText(0), QStringLiteral("首页"));
         QCOMPARE(tabs->tabText(1), QStringLiteral("小窗列表"));
         QCOMPARE(tabs->tabText(2), QStringLiteral("区域预设"));
         QCOMPARE(tabs->tabText(3), QStringLiteral("图色逻辑"));
         QCOMPARE(tabs->tabText(4), QStringLiteral("逻辑列表"));
-        QCOMPARE(tabs->tabText(5), QStringLiteral("快捷切屏"));
-        QCOMPARE(tabs->tabText(6), QStringLiteral("页面分区"));
-        QCOMPARE(tabs->tabText(7), QStringLiteral("远征计时"));
-        QCOMPARE(tabs->tabText(8), QStringLiteral("摸鱼桌宠"));
+        QCOMPARE(tabs->tabText(5), QStringLiteral("多开管理"));
+        QCOMPARE(tabs->tabText(6), QStringLiteral("快捷功能键"));
+        QCOMPARE(tabs->tabText(7), QStringLiteral("页面分区"));
+        QCOMPARE(tabs->tabText(8), QStringLiteral("远征计时"));
+        QCOMPARE(tabs->tabText(9), QStringLiteral("摸鱼桌宠"));
 
         auto* button = manager.findChild<QPushButton*>(QStringLiteral("createButton"));
         QVERIFY(button != nullptr);
         QVERIFY(button->isVisible());
+    }
+
+    void switchingShortcutTabsCancelsCaptureAndRoutesOnlyToTheListeningPage()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        manager.show();
+        auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+        auto* accounts = manager.findChild<AccountSwitchController*>();
+        QVERIFY(tabs && accounts && tabs->count() > 6);
+        auto* switching = tabs->widget(5)->findChild<QuickSwitchPage*>();
+        auto* functionsPage = tabs->widget(6)->findChild<QuickFunctionKeysPage*>(
+            QStringLiteral("quickFunctionKeysPage"));
+        QVERIFY(switching && functionsPage);
+        auto* previous = switching->findChild<QPushButton*>(QStringLiteral("listenPreviousClientKey"));
+        auto* trigger = functionsPage->findChild<QPushButton*>(QStringLiteral("listenTriggerSwitchKey"));
+        auto* label = functionsPage->findChild<QLabel*>(QStringLiteral("triggerSwitchKeyValue"));
+        QVERIFY(previous && trigger && label);
+        QVERIFY(!functionsPage->findChild<QTableWidget*>());
+        QVERIFY(switching->findChild<QTableWidget*>(QStringLiteral("accountsTable")));
+        QVERIFY(!switching->findChild<QPushButton*>(trigger->objectName()));
+        QVERIFY(!functionsPage->findChild<QPushButton*>(previous->objectName()));
+        const QString spaceLabel = QStringLiteral("空格");
+        QCOMPARE(label->text(), spaceLabel);
+        QCOMPARE(manager.config_.quickSwitch.triggerSwitchKey, QStringLiteral("KeyboardVK:20:0"));
+
+        tabs->setCurrentIndex(5);
+        previous->click();
+        QVERIFY(previous->isChecked() && accounts->quickSwitchCaptureActive_);
+        tabs->setCurrentIndex(6);
+        QVERIFY(!previous->isChecked() && !accounts->quickSwitchCaptureActive_);
+        trigger->click();
+        emit manager.quickSwitchService_->inputCaptured(QStringLiteral("Mouse4"));
+        QVERIFY(trigger->isChecked() && accounts->quickSwitchCaptureActive_);
+        QCOMPARE(label->text(), spaceLabel);
+        tabs->setCurrentIndex(5);
+        QVERIFY(!trigger->isChecked() && !accounts->quickSwitchCaptureActive_);
+
+        previous->click();
+        emit manager.quickSwitchService_->inputCaptured(QStringLiteral("Mouse4"));
+        QVERIFY(!previous->isChecked() && !accounts->quickSwitchCaptureActive_);
+        tabs->setCurrentIndex(6);
+        trigger->click();
+        emit manager.quickSwitchService_->inputCaptured(QStringLiteral("KeyboardVK:70:0"));
+        QVERIFY(!trigger->isChecked() && !accounts->quickSwitchCaptureActive_);
+        QVERIFY(label->text() != spaceLabel);
+        AppConfig saved;
+        QVERIFY(JsonConfigStore(directory.path()).load(saved));
+        QCOMPARE(saved.quickSwitch.previousClientKeys, (QStringList{"PageUp", "Mouse4"}));
+        QCOMPARE(saved.quickSwitch.triggerSwitchKey, QStringLiteral("KeyboardVK:70:0"));
+    }
+
+    void multiAccountPageEditsGroupsIndependentlyAndPersistsTheActiveOrder()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        config.quickSwitch.triggerSwitchKey = QStringLiteral("KeyboardVK:71:0");
+        config.quickSwitch.triggerSwitchRecentSeconds = 23;
+        config.quickSwitch.accounts = {{"EVE - A", "Zulu"}, {"EVE - Offline", "Away"}};
+        config.quickSwitch.cycleGroups[3].members = {"EVE - Offline", "EVE - A"};
+        QVERIFY(store.save(config));
+        const auto reset = qScopeGuard([count = mockWindowCount] { mockWindowCount = count; });
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* page = manager.findChild<QuickSwitchPage*>();
+        auto* keys = manager.findChild<QuickFunctionKeysPage*>();
+        QVERIFY(page && keys);
+        auto* recent = keys->findChild<QSpinBox*>(QStringLiteral("triggerSwitchRecentSeconds"));
+        auto* label = keys->findChild<QLabel*>(QStringLiteral("triggerSwitchKeyValue"));
+        QVERIFY(recent && label);
+        QVERIFY(!label->text().isEmpty() && label->text() != QStringLiteral("空格"));
+        QCOMPARE(recent->value(), 23);
+        recent->setValue(35);
+
+        auto* table = page->findChild<QTableWidget*>(QStringLiteral("accountsTable"));
+        auto* members = page->findChild<QTableWidget*>(QStringLiteral("cycleMembersTable"));
+        auto* refresh = page->findChild<QPushButton*>(QStringLiteral("refreshAccounts"));
+        auto* active = page->findChild<QComboBox*>(QStringLiteral("activeCycleGroup"));
+        auto* edit = page->findChild<QComboBox*>(QStringLiteral("editCycleGroup"));
+        auto* name = page->findChild<QLineEdit*>(QStringLiteral("cycleGroupName"));
+        auto* resetOrder = page->findChild<QPushButton*>(QStringLiteral("resetCycleOrder"));
+        QVERIFY(table && members && refresh && active && edit && name && resetOrder);
+        QCOMPARE(active->count(), 5);
+        QCOMPARE(edit->count(), 4);
+        QCOMPARE(active->currentIndex(), 0);
+        QCOMPARE(table->rowCount(), 1);
+        setMockWindow(1, 456, L"EVE - B");
+        mockWindowCount = 2;
+        refresh->click();
+        QCOMPARE(table->rowCount(), 2);
+        edit->setCurrentIndex(0);
+        name->setText(QStringLiteral("运输"));
+        QVERIFY(QMetaObject::invokeMethod(name, "editingFinished"));
+        for (int row = 0; row < 2; ++row) {
+            QVERIFY(table->item(row, 0));
+            table->item(row, 0)->setCheckState(Qt::Checked);
+        }
+        QCOMPARE(members->rowCount(), 2);
+        const auto first = [&] { return members->item(0, 0)->data(Qt::UserRole).toString(); };
+        QCOMPARE(first(), QStringLiteral("EVE - B"));
+        auto* nickname = qobject_cast<QLineEdit*>(table->cellWidget(0, 2));
+        QVERIFY(nickname);
+        QCOMPARE(nickname->text(), QStringLiteral("Zulu"));
+        nickname->setText(QStringLiteral("  Able  "));
+        QVERIFY(QMetaObject::invokeMethod(nickname, "editingFinished"));
+        QCOMPARE(first(), QStringLiteral("EVE - A"));
+        auto* down = page->findChild<QPushButton*>(QStringLiteral("moveCycleMemberDown0"));
+        QVERIFY(down);
+        down->click();
+        QCOMPARE(first(), QStringLiteral("EVE - B"));
+        active->setCurrentIndex(1);
+        edit->setCurrentIndex(3);
+        QCOMPARE(active->currentIndex(), 1);
+        QCOMPARE(members->rowCount(), 2); // The offline member is still editable.
+        active->setCurrentIndex(4);
+        QCOMPARE(manager.config_.quickSwitch.activeCycleGroup, 3);
+        active->setCurrentIndex(1);
+
+        AppConfig saved;
+        QVERIFY(store.load(saved));
+        QCOMPARE(saved.quickSwitch.triggerSwitchKey, config.quickSwitch.triggerSwitchKey);
+        QCOMPARE(saved.quickSwitch.triggerSwitchRecentSeconds, 35);
+        QCOMPARE(accountNickname("EVE - A", saved.quickSwitch.accounts), QStringLiteral("Able"));
+        QCOMPARE(accountNickname("EVE - Offline", saved.quickSwitch.accounts), QStringLiteral("Away"));
+        QCOMPARE(saved.quickSwitch.activeCycleGroup, 0);
+        QCOMPARE(saved.quickSwitch.cycleGroups[0].name, QStringLiteral("运输"));
+        QVERIFY(saved.quickSwitch.cycleGroups[0].customOrder);
+        QCOMPARE(saved.quickSwitch.cycleGroups[0].members, (QStringList{"EVE - B", "EVE - A"}));
+        QCOMPARE(saved.quickSwitch.cycleGroups[3].members.size(), 2);
+
+        edit->setCurrentIndex(0);
+        QCOMPARE(first(), QStringLiteral("EVE - B"));
+        resetOrder->click();
+        QCOMPARE(first(), QStringLiteral("EVE - A"));
+        active->setCurrentIndex(0);
+        QVERIFY(store.load(saved));
+        QVERIFY(!saved.quickSwitch.cycleGroups[0].customOrder);
+        QCOMPARE(saved.quickSwitch.activeCycleGroup, -1);
+
+        edit->setCurrentIndex(3);
+        const int offlineRow = first() == QStringLiteral("EVE - Offline") ? 0 : 1;
+        auto* remove = qobject_cast<QPushButton*>(members->cellWidget(offlineRow, 3));
+        QVERIFY(remove);
+        remove->click();
+        QCOMPARE(members->rowCount(), 1);
+        QVERIFY(store.load(saved));
+        QCOMPARE(saved.quickSwitch.cycleGroups[3].members, QStringList{"EVE - A"});
+        QCOMPARE(accountNickname("EVE - Offline", saved.quickSwitch.accounts), QStringLiteral("Away"));
     }
 
     void pagesKeepOneVerticalScrollAreaAtMinimumWindowSize()
@@ -3596,10 +3826,10 @@ private slots:
         manager.show();
 
         auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
-        auto* quickSwitch = manager.findChild<QuickSwitchPage*>();
+        auto* switching = manager.findChild<QuickSwitchPage*>();
         auto* pet = manager.findChild<DesktopPetPage*>();
         auto* logic = manager.findChild<LogicListPage*>();
-        QVERIFY(tabs && quickSwitch && pet && logic);
+        QVERIFY(tabs && switching && pet && logic);
 
         QStringList accounts;
         QList<ColorRule> rules;
@@ -3615,7 +3845,9 @@ private slots:
             binding.sourceTitle = accounts.back();
             bindings.append(binding);
         }
-        quickSwitch->setRadialAccounts(accounts, {});
+        QuickSwitchConfig config;
+        config.cycleGroups[0].members = accounts;
+        switching->setAccounts(accounts, config);
         pet->setColorRules(rules);
         logic->setConfiguration(rules, bindings, {}, {});
         auto* calculate = manager.findChild<QPushButton*>(QStringLiteral("calculateExpeditionExpiry"));
@@ -3626,9 +3858,10 @@ private slots:
 
         const QStringList scrollNames{
             QStringLiteral("homeScroll"), QStringLiteral("replicaListScroll"), {},
-            {}, {}, QStringLiteral("quickSwitchPageScroll"), {},
+            {}, {}, QStringLiteral("quickSwitchPageScroll"), QStringLiteral("quickFunctionKeysPageScroll"), {},
             QStringLiteral("expeditionTimingPageScroll"), QStringLiteral("desktopPetPageScrollArea"),
         };
+        QCOMPARE(tabs->count(), scrollNames.size());
         for (int index = 0; index < tabs->count(); ++index) {
             tabs->setCurrentIndex(index);
             QCoreApplication::processEvents();
@@ -3642,32 +3875,54 @@ private slots:
             if (!areas.isEmpty()) {
                 QCOMPARE(areas.front()->objectName(), expected);
                 QCOMPARE(areas.front()->horizontalScrollBar()->maximum(), 0);
-                if (index == 5 || index == 7 || index == 8) {
+                if (expected == QStringLiteral("quickSwitchPageScroll")
+                    || expected == QStringLiteral("expeditionTimingPageScroll")
+                    || expected == QStringLiteral("desktopPetPageScrollArea")) {
                     QVERIFY(areas.front()->verticalScrollBar()->maximum() > 0);
                     for (auto* table : page->findChildren<QTableWidget*>()) {
                         QCOMPARE(table->verticalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
                         QCOMPARE(table->verticalScrollBar()->maximum(), 0);
-                        const auto* lastEditor = table->cellWidget(table->rowCount() - 1, 1);
-                        QVERIFY(lastEditor && table->viewport()->rect().contains(lastEditor->geometry()));
-                        areas.front()->ensureWidgetVisible(table, 0, 0);
-                        areas.front()->verticalScrollBar()->setValue(areas.front()->verticalScrollBar()->maximum());
-                        QVERIFY(lastEditor->visibleRegion().contains(lastEditor->rect().center()));
-                        if (index == 5) {
-                            for (const int column : {2, 3}) {
-                                const auto* action = table->cellWidget(table->rowCount() - 1, column);
-                                QVERIFY(action && action->width() >= action->sizeHint().width());
+                        const auto lastRow = table->rowCount() - 1;
+                        QVERIFY(lastRow >= 0);
+                        QWidget* lastEditor = table->cellWidget(lastRow, 1);
+                        if (table->objectName() == QStringLiteral("accountsTable")) {
+                            lastEditor = table->cellWidget(lastRow, 2);
+                        } else if (table->objectName() == QStringLiteral("cycleMembersTable")) {
+                            lastEditor = table->cellWidget(lastRow, 3);
+                            for (int column : {1, 2, 3}) {
+                                const auto* action = table->cellWidget(lastRow, column);
+                                QVERIFY(action);
+                                QVERIFY(action->height() >= action->sizeHint().height());
+                                QVERIFY2(action->width() >= action->sizeHint().width(),
+                                    qPrintable(QStringLiteral("%1 width %2, expected at least %3")
+                                        .arg(action->objectName()).arg(action->width())
+                                        .arg(action->sizeHint().width())));
                             }
                         }
+                        QVERIFY(lastEditor);
+                        const auto center = lastEditor->rect().center();
+                        const auto contentPoint = lastEditor->mapTo(areas.front()->widget(), center);
+                        areas.front()->ensureVisible(contentPoint.x(), contentPoint.y(), 0, lastEditor->height());
+                        QCoreApplication::processEvents();
+                        QVERIFY2(lastEditor->visibleRegion().contains(center),
+                            qPrintable(QStringLiteral("%1 editor %2, viewport %3, center %4, visible %5")
+                                .arg(table->objectName(), QDebug::toString(lastEditor->geometry()),
+                                     QDebug::toString(table->viewport()->rect()),
+                                     QDebug::toString(lastEditor->mapTo(&manager, center)),
+                                     QDebug::toString(lastEditor->visibleRegion()))));
+                        const int beforeWheel = areas.front()->verticalScrollBar()->value();
+                        QVERIFY(beforeWheel > 0);
                         QTest::wheelEvent(manager.windowHandle(),
                             lastEditor->mapTo(&manager, lastEditor->rect().center()), QPoint(0, 120));
-                        QVERIFY(areas.front()->verticalScrollBar()->value() < areas.front()->verticalScrollBar()->maximum());
+                        QVERIFY(areas.front()->verticalScrollBar()->value() < beforeWheel);
                     }
                 }
             }
         }
 
         QCOMPARE(manager.size(), QSize(720, 480));
-        QVERIFY(tabs->tabBar()->rect().contains(tabs->tabBar()->tabRect(8)));
+        QVERIFY(tabs->tabBar()->rect().contains(tabs->tabBar()->tabRect(0)));
+        QVERIFY(tabs->tabBar()->rect().contains(tabs->tabBar()->tabRect(tabs->count() - 1)));
 
         tabs->setCurrentWidget(logic);
         QCoreApplication::processEvents();
@@ -3699,19 +3954,20 @@ private slots:
         QVERIFY(tabs != nullptr);
         QVERIFY(startTime != nullptr);
 
-        tabs->setCurrentIndex(7);
+        const int expeditionTab = 8;
+        tabs->setCurrentIndex(expeditionTab);
         QCoreApplication::processEvents();
         const QDateTime stale(QDate(2000, 1, 1), QTime(0, 0));
         startTime->setDateTime(stale);
         QTest::mouseClick(
             tabs->tabBar(), Qt::LeftButton, Qt::NoModifier,
-            tabs->tabBar()->tabRect(7).center());
+            tabs->tabBar()->tabRect(expeditionTab).center());
         QVERIFY(startTime->dateTime() != stale);
 
         startTime->setDateTime(stale);
         QTest::mouseClick(
             tabs->tabBar(), Qt::LeftButton, Qt::NoModifier,
-            tabs->tabBar()->tabRect(7).center());
+            tabs->tabBar()->tabRect(expeditionTab).center());
         QVERIFY(startTime->dateTime() != stale);
         QCOMPARE(startTime->dateTime().time().second(), 0);
     }

@@ -55,8 +55,8 @@ class WindowColorLogicRuntime;
 class LogicBindingRuntime;
 class LogicListPage;
 class QuickSwitchPage;
+class QuickFunctionKeysPage;
 class QuickSwitchController;
-class RadialSwitchOverlay;
 class PagePartitionPage;
 class ExpeditionTimingPage;
 class DesktopPetPage;
@@ -132,7 +132,7 @@ private:
     [[nodiscard]] QWidget* buildReplicaListPage();
     [[nodiscard]] QWidget* buildRegionPresetPage();
     [[nodiscard]] QWidget* buildColorRulePage();
-    [[nodiscard]] QWidget* buildQuickSwitchPage();
+    void connectQuickSwitchPages(QuickSwitchPage& switching, QuickFunctionKeysPage& functions);
     [[nodiscard]] QWidget* buildPagePartitionPage();
     [[nodiscard]] QWidget* buildExpeditionTimingPage();
     [[nodiscard]] QWidget* buildDesktopPetPage();
@@ -179,9 +179,7 @@ private:
     RegionPresetController* regionPresetController_{};
     ColorRulePage* colorRulePage_{};
     ColorRuleController* colorRuleController_{};
-    QuickSwitchPage* quickSwitchPage_{};
     QuickSwitchController* quickSwitchController_{};
-    RadialSwitchOverlay* radialSwitchOverlay_{};
     PagePartitionPage* pagePartitionPage_{};
     DesktopPetPage* desktopPetPage_{};
     std::unique_ptr<QuickSwitchService> quickSwitchService_;

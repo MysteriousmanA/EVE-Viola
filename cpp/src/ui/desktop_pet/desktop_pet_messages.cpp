@@ -9,7 +9,7 @@
 #include <QTime>
 #include <QTimer>
 #include "features/desktop_pet/astrbot_notifier.h"
-#include "features/quick_switch/radial_account_order.h"
+#include "features/quick_switch/quick_switch_config.h"
 #include "ui/common/page_widgets.h"
 #include "ui/desktop_pet/floating_pet_window.h"
 
@@ -91,14 +91,14 @@ void DesktopPetPage::setColorRules(const QList<ColorRule>& rules)
 }
 
 void DesktopPetPage::showRuleMessage(int ruleNumber, const QString& sourceWindowTitle,
-                                     const QList<RadialAccountConfig>& accountConfigs)
+                                     const QList<AccountConfig>& accountConfigs)
 {
     const QString message = ruleMessages_.value(ruleNumber);
     if (mode_ == DesktopPetMode::DoNotDisturb) {
         return;
     }
     const auto displayNameForTitle = [&accountConfigs](const QString& title) {
-        const QString nickname = radialAccountNickname(title, accountConfigs);
+        const QString nickname = accountNickname(title, accountConfigs);
         return nickname.isEmpty() ? accountNameFromWindowTitle(title) : nickname;
     };
     const QString accountTitle = sourceWindowTitle.trimmed();

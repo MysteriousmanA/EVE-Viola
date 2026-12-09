@@ -1,29 +1,31 @@
 #include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/pages/quick_switch/quick_switch_page.h"
+#include "ui/pages/quick_switch/quick_function_keys_page.h"
 #include "ui/account_switch_controller.h"
 #include "features/quick_switch/quick_switch_service.h"
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
 #include <exception>
 #include <QJsonObject>
-QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickSwitchConfig &config,
-                                             QuickSwitchService &service, WindowCatalog &catalog,
-                                             AccountSwitchController &accounts)
-    : QObject(&page), quickSwitchPage_(&page), config_(config), quickSwitchService_(&service),
-      windowCatalog_(&catalog), accountSwitchController_(&accounts)
+
+QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctionKeysPage &functions,
+                                             QuickSwitchConfig &config, QuickSwitchService &service,
+                                             WindowCatalog &catalog, AccountSwitchController &accounts)
+    : QObject(&page), quickSwitchPage_(&page), functionKeysPage_(&functions), config_(config),
+      quickSwitchService_(&service), windowCatalog_(&catalog)
 {
-    connect(quickSwitchPage_, &QuickSwitchPage::captureRequested, quickSwitchService_,
-            [this](bool enabled) {
-                accountSwitchController_->setInputCaptureActive(enabled);
-                if (enabled) {
-                    accountSwitchController_->cancelRadialSwitchInteraction();
-                    quickSwitchService_->beginCapture();
-                } else {
-                    quickSwitchService_->cancelCapture();
-                }
-            });
-    connect(quickSwitchService_, &QuickSwitchService::inputCaptured, quickSwitchPage_,
-            &QuickSwitchPage::captureInput);
+    const auto setCapture = [&accounts, &service](bool enabled) {
+        accounts.setInputCaptureActive(enabled);
+        if (enabled) {
+            service.beginCapture();
+        } else {
+            service.cancelCapture();
+        }
+    };
+    for (KeyCapturePage *capturePage : QList<KeyCapturePage *>{&page, &functions}) {
+        connect(capturePage, &KeyCapturePage::captureRequested, &service, setCapture);
+        connect(&service, &QuickSwitchService::inputCaptured, capturePage, &KeyCapturePage::captureInput);
+    }
     connect(quickSwitchPage_, &QuickSwitchPage::keysChanged, this,
             [this](const QStringList &previousKeys, const QStringList &nextKeys) {
                 if (previousKeys == config_.previousClientKeys &&
@@ -35,57 +37,59 @@ QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickSwitchC
                 quickSwitchService_->updateKeys(previousKeys, nextKeys);
                 emit persistRequested();
             });
-    connect(quickSwitchPage_, &QuickSwitchPage::radialSwitchKeyChanged, this,
+    connect(functionKeysPage_, &QuickFunctionKeysPage::triggerSwitchKeyChanged, this,
             [this](const QString &key) {
-                if (key == config_.radialSwitchKey) {
+                if (key == config_.triggerSwitchKey) {
                     return;
                 }
-                config_.radialSwitchKey = key;
-                quickSwitchService_->updateRadialSwitchKey(key);
+                config_.triggerSwitchKey = key;
+                quickSwitchService_->updateTriggerSwitchKey(key);
                 emit persistRequested();
             });
-    connect(quickSwitchPage_, &QuickSwitchPage::radialAccountConfigsChanged, this,
-            [this](const QList<RadialAccountConfig> &accounts) {
-                if (accounts == config_.radialAccounts) {
-                    return;
-                }
-                config_.radialAccounts = accounts;
+    connect(functionKeysPage_, &QuickFunctionKeysPage::triggerSwitchRecentSecondsChanged, this,
+            [this](int seconds) {
+                config_.triggerSwitchRecentSeconds = seconds;
                 emit persistRequested();
             });
-    connect(quickSwitchPage_, &QuickSwitchPage::radialSwitchRecentSecondsChanged, this,
-        [this](int seconds) {
-            config_.radialSwitchRecentSeconds = seconds;
-            emit persistRequested();
-        });
-    connect(quickSwitchPage_, &QuickSwitchPage::radialAccountsRefreshRequested, this, [this] {
-        try {
-            const QList<WindowInfo> clients = windowCatalog_->windows();
-            QStringList titles;
-            titles.reserve(clients.size());
-            for (const auto &client : clients) {
-                titles.append(client.title);
-            }
-            quickSwitchPage_->setRadialAccounts(titles, config_.radialAccounts);
-        } catch (const std::exception &error) {
-            RuntimeLogger::writeEvent(
-                QStringLiteral("radial_accounts_refresh_failed"),
-                QJsonObject{{QStringLiteral("reason"), QString::fromUtf8(error.what())}});
-        }
+    connect(&page, &QuickSwitchPage::accountsChanged, this,
+            [this](const QList<AccountConfig> &updated) {
+                config_.accounts = updated;
+                emit persistRequested();
+            });
+    connect(&page, &QuickSwitchPage::cycleGroupChanged, this,
+            [this](int index, const CycleGroup &group) {
+                config_.cycleGroups.at(index) = group;
+                emit persistRequested();
+            });
+    connect(&page, &QuickSwitchPage::activeCycleGroupChanged, this, [this](int index) {
+        config_.activeCycleGroup = index;
+        emit persistRequested();
     });
-    connect(quickSwitchPage_, &QuickSwitchPage::radialAccountPreviewRequested,
-            accountSwitchController_, &AccountSwitchController::showRadialAccountPositionPreview);
+    connect(&page, &QuickSwitchPage::accountsRefreshRequested, this, [this] { refreshAccounts(true); });
 }
+
 void QuickSwitchController::refresh()
 {
     quickSwitchPage_->setKeys(config_.previousClientKeys, config_.nextClientKeys);
-    quickSwitchPage_->setRadialSwitchKey(config_.radialSwitchKey);
-    quickSwitchPage_->setRadialSwitchRecentSeconds(config_.radialSwitchRecentSeconds);
+    functionKeysPage_->setTriggerSwitchKey(config_.triggerSwitchKey);
+    functionKeysPage_->setTriggerSwitchRecentSeconds(config_.triggerSwitchRecentSeconds);
+    refreshAccounts(false);
+}
+
+void QuickSwitchController::refreshAccounts(bool force)
+{
     QStringList titles;
     try {
-        for (const auto &client : windowCatalog_->windows()) {
+        for (const auto &client : windowCatalog_->windows(force)) {
             titles.append(client.title);
         }
-    } catch (const std::exception &) {
+    } catch (const std::exception &error) {
+        RuntimeLogger::writeEvent(
+            QStringLiteral("accounts_refresh_failed"),
+            QJsonObject{{QStringLiteral("reason"), QString::fromUtf8(error.what())}});
+        if (force) {
+            return;
+        }
     }
-    quickSwitchPage_->setRadialAccounts(titles, config_.radialAccounts);
+    quickSwitchPage_->setAccounts(titles, config_);
 }

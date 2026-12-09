@@ -6,7 +6,7 @@
 #include <QString>
 #include <QStringList>
 
-inline constexpr int kRadialSwitchHoldDurationMs = 300;
+inline constexpr int kTriggerSwitchHoldDurationMs = 300;
 
 class ActivationCoordinator;
 
@@ -23,19 +23,19 @@ public:
     void start(
         const QStringList& previousKeys,
         const QStringList& nextKeys,
-        const QString& radialSwitchKey);
+        const QString& triggerSwitchKey);
     void updateKeys(const QStringList& previousKeys, const QStringList& nextKeys);
-    void updateRadialSwitchKey(const QString& key);
+    void updateTriggerSwitchKey(const QString& key);
     void beginCapture();
     void cancelCapture();
     void stop();
     [[nodiscard]] bool isForegroundWindow(quintptr hwnd) const;
-    void continueRadialHold(quint64 sessionId, quintptr foregroundHwnd);
+    [[nodiscard]] bool isTriggerSwitchHoldActive(quint64 sessionId) const;
 
 signals:
     void switchRequested(bool next, quintptr foregroundHwnd);
-    void radialSwitchHoldStarted(quint64 sessionId, quintptr foregroundHwnd);
-    void radialSwitchHoldEnded(
+    void triggerSwitchHoldStarted(quint64 sessionId, quintptr foregroundHwnd);
+    void triggerSwitchHoldEnded(
         quint64 sessionId,
         bool heldLongEnough,
         bool foregroundStillMatches,

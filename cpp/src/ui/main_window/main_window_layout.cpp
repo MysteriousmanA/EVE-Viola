@@ -20,6 +20,8 @@
 #include <qt_windows.h>
 #endif
 #include "ui/expedition_timing_page.h"
+#include "ui/pages/quick_switch/quick_function_keys_page.h"
+#include "ui/pages/quick_switch/quick_switch_page.h"
 #include "ui/theme.h"
 
 namespace {
@@ -225,9 +227,15 @@ void MainWindow::buildWindowLayout()
     tabs->addTab(buildRegionPresetPage(), QStringLiteral("区域预设"));
     tabs->addTab(buildColorRulePage(), QStringLiteral("图色逻辑"));
     tabs->addTab(buildLogicListPage(), QStringLiteral("逻辑列表"));
+    auto* switching = new QuickSwitchPage;
+    auto* functions = new QuickFunctionKeysPage;
+    connectQuickSwitchPages(*switching, *functions);
     tabs->addTab(
-        makeScrollablePage(buildQuickSwitchPage(), QStringLiteral("quickSwitchPageScroll")),
-        QStringLiteral("快捷切屏"));
+        makeScrollablePage(switching, QStringLiteral("quickSwitchPageScroll")),
+        QStringLiteral("多开管理"));
+    tabs->addTab(
+        makeScrollablePage(functions, QStringLiteral("quickFunctionKeysPageScroll")),
+        QStringLiteral("快捷功能键"));
     tabs->addTab(buildPagePartitionPage(), QStringLiteral("页面分区"));
     auto* expeditionTimingPage = static_cast<ExpeditionTimingPage*>(
         buildExpeditionTimingPage());

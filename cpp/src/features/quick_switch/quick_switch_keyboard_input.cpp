@@ -14,7 +14,7 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
     const auto callNext = [this, message, parameter] {
         return CallNextHookEx(keyboardHookHandle, HC_ACTION, message, parameter);
     };
-    if (key->dwExtraInfo == kRadialSyntheticInputTag) {
+    if (key->dwExtraInfo == kTriggerSyntheticInputTag) {
         return callNext();
     }
 
@@ -35,6 +35,11 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
     const bool keyExtended = extended;
     const std::size_t index = static_cast<std::size_t>(
         virtualKey * 2 + (keyExtended ? 1 : 0));
+    KeyState& state = keyStates[index];
+    const bool injected = (key->flags & LLKHF_INJECTED) != 0;
+    if (injected && state == KeyState::TriggerPending) {
+        return callNext();
+    }
     // Track every key before shortcut/capture handling can consume the event.
     // Auto-repeat must not add another held key to the shared input count.
     bool& pressed = keyboardPressedStates[index];
@@ -46,12 +51,9 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
         activation.noteInputReleased();
     }
 
-    KeyState& state = keyStates[index];
-    const bool injected = (key->flags & LLKHF_INJECTED) != 0;
-
-    if (const auto radialResult = processRadialKeyboardEvent(
+    if (const auto triggerResult = processTriggerKeyboardEvent(
             virtualKey, keyExtended, index, keyDown, keyUp, injected, message, parameter)) {
-        return *radialResult;
+        return *triggerResult;
     }
 
     const int direction = keyboardDirection(index);

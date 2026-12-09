@@ -1,5 +1,5 @@
 #include "config/serialization/quick_switch_json.h"
-#include <algorithm>
+#include <QJsonArray>
 #include <QSet>
 #include "features/quick_switch/quick_switch_keys.h"
 
@@ -21,73 +21,43 @@ QStringList parseQuickSwitchKeys(const QJsonArray& values)
     }
     return keys;
 }
-QJsonArray quickSwitchKeysToJson(const QStringList& keys)
+
+QString normalizedTriggerKey(const QString& key)
 {
-    QJsonArray values;
-    for (const QString& key : keys) {
-        values.append(key);
+    const QString normalized = normalizeQuickSwitchKey(key);
+    return quickSwitchKeyboardInput(normalized) ? normalized : kDefaultTriggerSwitchKey;
+}
+
+QList<AccountConfig> normalizedAccounts(const QList<AccountConfig>& accounts)
+{
+    QList<AccountConfig> result;
+    QSet<QString> seen;
+    for (const auto& account : accounts) {
+        const QString title = account.windowTitle.trimmed();
+        if (!title.isEmpty() && !seen.contains(title)) {
+            seen.insert(title);
+            result.append(AccountConfig{title, account.nickname.trimmed()});
+        }
     }
-    return values;
+    return result;
+}
+
+QStringList normalizedMembers(QStringList members)
+{
+    for (QString& title : members) {
+        title = title.trimmed();
+    }
+    members.removeAll(QString{});
+    members.removeDuplicates();
+    return members;
+}
+
+int validGroupIndex(int index)
+{
+    return index >= 0 && index < kMaxCycleGroups ? index : -1;
 }
 } // namespace
 
-QList<RadialAccountConfig> parseRadialAccounts(const QJsonArray& array)
-{
-    QList<RadialAccountConfig> result;
-    QSet<QString> seenTitles;
-    for (const QJsonValue& value : array) {
-        const QJsonObject object = value.toObject();
-        const QString title = object.value(QStringLiteral("windowTitle")).toString().trimmed();
-        if (title.isEmpty() || seenTitles.contains(title)) {
-            continue;
-        }
-        seenTitles.insert(title);
-        result.append(RadialAccountConfig{
-            title,
-            object.value(QStringLiteral("nickname")).toString().trimmed(),
-            qMax(1, object.value(QStringLiteral("position")).toInt(result.size() + 1)),
-        });
-    }
-    std::stable_sort(result.begin(), result.end(), [](const auto& left, const auto& right) {
-        return left.position < right.position;
-    });
-    for (qsizetype index = 0; index < result.size(); ++index) {
-        result[index].position = static_cast<int>(index + 1);
-    }
-    return result;
-}
-
-QJsonArray radialAccountsToJson(const QList<RadialAccountConfig>& configs)
-{
-    QList<RadialAccountConfig> normalized;
-    QSet<QString> seenTitles;
-    for (const auto& account : configs) {
-        const QString title = account.windowTitle.trimmed();
-        if (title.isEmpty() || seenTitles.contains(title)) {
-            continue;
-        }
-        seenTitles.insert(title);
-        normalized.append(RadialAccountConfig{
-            title,
-            account.nickname.trimmed(),
-            qMax(1, account.position),
-        });
-    }
-    std::stable_sort(normalized.begin(), normalized.end(), [](const auto& left, const auto& right) {
-        return left.position < right.position;
-    });
-
-    QJsonArray result;
-    for (qsizetype index = 0; index < normalized.size(); ++index) {
-        const auto& account = normalized[index];
-        result.append(QJsonObject{
-            {QStringLiteral("windowTitle"), account.windowTitle},
-            {QStringLiteral("nickname"), account.nickname},
-            {QStringLiteral("position"), static_cast<int>(index + 1)},
-        });
-    }
-    return result;
-}
 void parseQuickSwitchConfig(const QJsonObject& object, QuickSwitchConfig& config)
 {
     const QJsonValue previousClientKeysValue = object.value(QStringLiteral("previousClientKeys"));
@@ -107,31 +77,72 @@ void parseQuickSwitchConfig(const QJsonObject& object, QuickSwitchConfig& config
             config.nextClientKeys = {nextClientKey};
         }
     }
-    const QString radialSwitchKey =
-        normalizeQuickSwitchKey(object.value(QStringLiteral("radialSwitchKey")).toString());
-    config.radialSwitchKey = quickSwitchKeyboardInput(radialSwitchKey).has_value()
-                                 ? radialSwitchKey
-                                 : kDefaultRadialSwitchKey;
-    config.radialAccounts =
-        parseRadialAccounts(object.value(QStringLiteral("radialAccounts")).toArray());
-    config.radialSwitchRecentSeconds = qBound(1,
-        object.value(QStringLiteral("radialSwitchRecentSeconds")).toInt(10), 3600);
+    const auto migrated = [&object](const QString& key, const QString& legacyKey) {
+        return object.value(object.contains(key) ? key : legacyKey);
+    };
+    config.triggerSwitchKey = normalizedTriggerKey(
+        migrated(QStringLiteral("triggerSwitchKey"), QStringLiteral("radialSwitchKey")).toString());
+    config.triggerSwitchRecentSeconds = qBound(1,
+        migrated(QStringLiteral("triggerSwitchRecentSeconds"),
+                 QStringLiteral("radialSwitchRecentSeconds")).toInt(10), 3600);
+
+    QList<AccountConfig> accounts;
+    const auto savedAccounts =
+        migrated(QStringLiteral("accounts"), QStringLiteral("radialAccounts")).toArray();
+    for (const auto& value : savedAccounts) {
+        const auto account = value.toObject();
+        accounts.append(AccountConfig{account.value(QStringLiteral("windowTitle")).toString(),
+                                      account.value(QStringLiteral("nickname")).toString()});
+    }
+    config.accounts = normalizedAccounts(accounts);
+
+    const auto groups = object.value(QStringLiteral("cycleGroups")).toArray();
+    config.cycleGroups = {};
+    for (int index = 0; index < kMaxCycleGroups && index < groups.size(); ++index) {
+        const auto group = groups.at(index).toObject();
+        QStringList members;
+        const auto savedMembers = group.value(QStringLiteral("members")).toArray();
+        for (const auto& member : savedMembers) {
+            members.append(member.toString());
+        }
+        config.cycleGroups[index] = {
+            group.value(QStringLiteral("name")).toString().trimmed(),
+            normalizedMembers(members),
+            group.value(QStringLiteral("customOrder")).toBool(),
+        };
+    }
+    config.activeCycleGroup =
+        validGroupIndex(object.value(QStringLiteral("activeCycleGroup")).toInt(-1));
 }
+
 QJsonObject quickSwitchConfigToJson(const QuickSwitchConfig& config)
 {
     const QStringList previousClientKeys = normalizeQuickSwitchKeys(config.previousClientKeys);
     const QStringList nextClientKeys =
         normalizeQuickSwitchKeys(config.nextClientKeys, previousClientKeys);
-    const QString normalizedRadialSwitchKey = normalizeQuickSwitchKey(config.radialSwitchKey);
-    const QString radialSwitchKey = quickSwitchKeyboardInput(normalizedRadialSwitchKey).has_value()
-                                        ? normalizedRadialSwitchKey
-                                        : kDefaultRadialSwitchKey;
+    QJsonArray accounts;
+    for (const auto& account : normalizedAccounts(config.accounts)) {
+        accounts.append(QJsonObject{
+            {QStringLiteral("windowTitle"), account.windowTitle},
+            {QStringLiteral("nickname"), account.nickname},
+        });
+    }
+    QJsonArray groups;
+    for (const auto& group : config.cycleGroups) {
+        groups.append(QJsonObject{
+            {QStringLiteral("name"), group.name.trimmed()},
+            {QStringLiteral("members"), QJsonArray::fromStringList(normalizedMembers(group.members))},
+            {QStringLiteral("customOrder"), group.customOrder},
+        });
+    }
     return {
-        {QStringLiteral("previousClientKeys"), quickSwitchKeysToJson(previousClientKeys)},
-        {QStringLiteral("nextClientKeys"), quickSwitchKeysToJson(nextClientKeys)},
-        {QStringLiteral("radialSwitchKey"), radialSwitchKey},
-        {QStringLiteral("radialSwitchRecentSeconds"), qBound(1, config.radialSwitchRecentSeconds, 3600)},
-        {QStringLiteral("radialAccounts"), radialAccountsToJson(config.radialAccounts)},
+        {QStringLiteral("previousClientKeys"), QJsonArray::fromStringList(previousClientKeys)},
+        {QStringLiteral("nextClientKeys"), QJsonArray::fromStringList(nextClientKeys)},
+        {QStringLiteral("triggerSwitchKey"), normalizedTriggerKey(config.triggerSwitchKey)},
+        {QStringLiteral("triggerSwitchRecentSeconds"), qBound(1, config.triggerSwitchRecentSeconds, 3600)},
+        {QStringLiteral("accounts"), accounts},
+        {QStringLiteral("cycleGroups"), groups},
+        {QStringLiteral("activeCycleGroup"), validGroupIndex(config.activeCycleGroup)},
     };
 }
 } // namespace ConfigSerialization

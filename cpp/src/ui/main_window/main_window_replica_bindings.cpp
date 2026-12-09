@@ -2,7 +2,6 @@
 
 #include "runtime/replica_color_logic_target.h"
 #include "ui/desktop_pet_page.h"
-#include "ui/radial_switch_overlay.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
 
@@ -28,7 +27,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &ReplicaRow::setVisibilityChecked);
     const auto showPetMessage = [this, window](int ruleNumber) {
         const QString sourceTitle = window->source() ? window->source()->title : QString{};
-        desktopPetPage_->showRuleMessage(ruleNumber, sourceTitle, config_.quickSwitch.radialAccounts);
+        desktopPetPage_->showRuleMessage(ruleNumber, sourceTitle, config_.quickSwitch.accounts);
     };
     connect(window, &ReplicaWindow::colorLogicTriggered, desktopPetPage_, showPetMessage);
     connect(window, &ReplicaWindow::colorLogicNotificationRequested,

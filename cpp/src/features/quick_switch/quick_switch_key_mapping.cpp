@@ -68,13 +68,18 @@ void QuickSwitchService::Impl::setKeys(const QStringList& previousKeys, const QS
     switchMappingVersion.fetch_add(1, std::memory_order_seq_cst);
 }
 
-void QuickSwitchService::Impl::setRadialSwitchKey(const QString& key)
+void QuickSwitchService::Impl::setTriggerSwitchKey(const QString& key)
 {
     int index = keyboardIndexForKey(key);
     if (index < 0 || index >= kKeyboardIdentityCount) {
-        index = 0x20 * 2;
+        index = VK_SPACE * 2;
     }
-    radialSwitchKeyIndex.store(index, std::memory_order_release);
+    if (triggerSwitchKeyIndex.load(std::memory_order_acquire) != index) {
+        // Invalidate the old hold before the hook can start one on the new key.
+        triggerSwitchKeyIndex.store(-1, std::memory_order_release);
+        activeTriggerSession.store(0, std::memory_order_release);
+        triggerSwitchKeyIndex.store(index, std::memory_order_release);
+    }
 }
 
 int QuickSwitchService::Impl::mouseDirection(int token) const
@@ -128,10 +133,10 @@ void QuickSwitchService::updateKeys(
 #endif
 }
 
-void QuickSwitchService::updateRadialSwitchKey(const QString& key)
+void QuickSwitchService::updateTriggerSwitchKey(const QString& key)
 {
 #ifdef Q_OS_WIN
-    impl_->setRadialSwitchKey(key);
+    impl_->setTriggerSwitchKey(key);
 #else
     Q_UNUSED(key);
 #endif

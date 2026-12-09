@@ -96,6 +96,8 @@ void QuickSwitchService::Impl::run()
     keyboardHookHandle = nullptr;
     releaseTrackedMouseButtons();
     releaseTrackedKeyboardKeys();
+    activeTriggerSession.store(0, std::memory_order_release);
+    keyStates.fill(KeyState::Up);
     activeImpl.store(nullptr, std::memory_order_release);
     threadId.store(0, std::memory_order_release);
 }
@@ -105,11 +107,11 @@ void QuickSwitchService::Impl::run()
 void QuickSwitchService::start(
     const QStringList& previousKeys,
     const QStringList& nextKeys,
-    const QString& radialSwitchKey)
+    const QString& triggerSwitchKey)
 {
 #ifdef Q_OS_WIN
     updateKeys(previousKeys, nextKeys);
-    updateRadialSwitchKey(radialSwitchKey);
+    updateTriggerSwitchKey(triggerSwitchKey);
     if (impl_->thread.joinable()) {
         return;
     }
@@ -136,7 +138,7 @@ void QuickSwitchService::start(
 #else
     Q_UNUSED(previousKeys);
     Q_UNUSED(nextKeys);
-    Q_UNUSED(radialSwitchKey);
+    Q_UNUSED(triggerSwitchKey);
     emit hookError(QStringLiteral("快捷切屏仅支持 Windows"));
 #endif
 }

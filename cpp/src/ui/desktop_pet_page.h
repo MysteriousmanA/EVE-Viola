@@ -42,7 +42,7 @@ public:
     void setColorRules(const QList<ColorRule>& rules);
     void setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts);
     void showRuleMessage(int ruleNumber, const QString& sourceWindowTitle,
-                         const QList<RadialAccountConfig>& accountConfigs = {});
+                         const QList<AccountConfig>& accountConfigs = {});
     DesktopPetMode mode() const { return mode_; }
 
 public slots:
