@@ -132,6 +132,8 @@ protected:
             moveRequested(sourceRow, targetRow);
         }
         event->acceptProposedAction();
+        // Let Qt finalize the accepted move without clearing the selected row.
+        QTableWidget::dropEvent(event);
     }
 };
 
