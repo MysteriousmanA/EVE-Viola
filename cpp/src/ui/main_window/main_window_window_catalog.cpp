@@ -8,7 +8,7 @@
 void MainWindow::connectWindowCatalogSignals()
 {
     connect(windowCatalog_, &WindowCatalog::refreshed, this, [this] {
-        updatePagePartitionEvePresence();
+        refreshPagePartitionWindows();
         replicaRestore_->restorePending();
         refreshLogicBindings();
     });

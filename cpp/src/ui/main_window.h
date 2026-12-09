@@ -27,6 +27,7 @@ class ActivationCoordinator;
 class RegionCaptureController;
 class ReplicaRestoreCoordinator;
 class WindowCatalog;
+class FrontmostWindowMonitor;
 class QLabel;
 class QFrame;
 class QCloseEvent;
@@ -127,7 +128,7 @@ private:
     void setupTray();
     void setupGameRestoreMonitoring();
     void setupPagePartitionEveMonitoring();
-    void updatePagePartitionEvePresence();
+    void refreshPagePartitionWindows();
     [[nodiscard]] QWidget* buildHomePage();
     [[nodiscard]] QWidget* buildReplicaListPage();
     [[nodiscard]] QWidget* buildRegionPresetPage();
@@ -181,6 +182,7 @@ private:
     ColorRuleController* colorRuleController_{};
     QuickSwitchController* quickSwitchController_{};
     PagePartitionPage* pagePartitionPage_{};
+    FrontmostWindowMonitor* partitionWindowMonitor_{};
     DesktopPetPage* desktopPetPage_{};
     std::unique_ptr<QuickSwitchService> quickSwitchService_;
     QTimer* persistTimer_{};

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QWidget>
 
@@ -27,7 +29,7 @@ public:
 
     [[nodiscard]] const PagePartitionConfig& partitionConfig() const noexcept;
     void setPartitionConfig(const PagePartitionConfig& config);
-    void setEveClientPresent(bool present);
+    void setFrontmostEveScreens(const QSet<QString>& screens);
     void setCaptureOverlaySuppressed(bool suppressed);
     void setFishModeSuppressed(bool suppressed);
 
@@ -52,6 +54,7 @@ private:
     void commitSettingsChange(const QString& status);
     void refreshTable();
     void refreshOverlays();
+    void updateOverlayVisibility();
     void refreshButtons();
     void refreshColorButtons();
     [[nodiscard]] QScreen* selectedScreen() const noexcept;
@@ -59,7 +62,7 @@ private:
 
     PagePartitionModel model_;
     QList<QPointer<QScreen>> screenChoices_;
-    QList<QWidget*> overlays_;
+    QHash<QScreen*, QWidget*> overlays_;
     QWidget* drawOverlay_{};
     QTableWidget* table_{};
     QComboBox* screenCombo_{};
@@ -75,7 +78,7 @@ private:
     QLabel* statusLabel_{};
     QString selectedLineId_;
     bool refreshing_{false};
-    bool eveClientPresent_{false};
+    QSet<QString> frontmostEveScreens_;
     bool captureOverlaySuppressed_{false};
     bool fishModeSuppressed_{false};
     bool drawOverlayWasVisibleBeforeSuppression_{false};

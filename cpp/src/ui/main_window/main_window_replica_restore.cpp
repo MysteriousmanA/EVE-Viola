@@ -17,7 +17,7 @@ void MainWindow::rebuildReplicas()
 void MainWindow::setupGameRestoreMonitoring()
 {
     windowCatalog_->setMonitoring(config_.restoreWindowsWithGame
-        || config_.pagePartition.onlyShowWhenEveDetected || !config_.logicBindings.isEmpty());
+        || config_.pagePartition.needsEveMonitoring() || !config_.logicBindings.isEmpty());
     if (config_.restoreWindowsWithGame) {
         QTimer::singleShot(0, replicaRestore_.get(), &ReplicaRestoreCoordinator::restorePending);
     }

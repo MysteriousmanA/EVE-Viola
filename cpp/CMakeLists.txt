@@ -137,6 +137,8 @@ add_library(eve_viola_cpp_core STATIC
     src/platform/window_capture_source.h
     src/platform/window_catalog.cpp
     src/platform/window_catalog.h
+    src/platform/frontmost_window_monitor.cpp
+    src/platform/frontmost_window_monitor.h
     src/platform/native_gateway.cpp
     src/platform/graphics_capture.cpp
     src/platform/region_readback.cpp

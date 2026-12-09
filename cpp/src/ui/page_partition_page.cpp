@@ -64,7 +64,7 @@ PagePartitionLine constrainedLine(
 
 class PartitionOverlay final : public QWidget {
 public:
-    explicit PartitionOverlay(const QRect& screenGeometry)
+    explicit PartitionOverlay(QScreen* screen)
         : QWidget(nullptr,
               Qt::Tool
                   | Qt::FramelessWindowHint
@@ -72,13 +72,14 @@ public:
                   | Qt::WindowTransparentForInput
                   | Qt::WindowDoesNotAcceptFocus
                   | Qt::NoDropShadowWindowHint)
-        , screenGeometry_(screenGeometry)
+        , screenGeometry_(screen->geometry())
     {
         setObjectName(QStringLiteral("pagePartitionOverlay"));
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setFocusPolicy(Qt::NoFocus);
+        setScreen(screen);
         setGeometry(screenGeometry_);
     }
 
@@ -571,11 +572,12 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     selectedColorButton_->setObjectName(QStringLiteral("pagePartitionSelectedColor"));
     settingsLayout->addWidget(selectedColorButton_);
     onlyShowWhenEveDetectedCheck_ = new QCheckBox(
-        QStringLiteral("仅检测到 EVE 窗口时显示"), settings);
+        QStringLiteral("仅当 EVE 位于屏幕最前方时显示"), settings);
     onlyShowWhenEveDetectedCheck_->setObjectName(
         QStringLiteral("pagePartitionOnlyShowWhenEveDetected"));
     onlyShowWhenEveDetectedCheck_->setToolTip(QStringLiteral(
-        "启用后，仅在检测到可用的 EVE 客户端窗口时显示分区线条。"));
+        "每块屏幕单独判断。其他应用切到游戏前面时隐藏该屏幕的分区线，"
+        "切回游戏后自动恢复。悬浮小窗不影响判断。"));
     onlyShowWhenEveDetectedCheck_->setChecked(model_.config().onlyShowWhenEveDetected);
     settingsLayout->addWidget(onlyShowWhenEveDetectedCheck_);
     settingsLayout->addStretch(1);
@@ -671,8 +673,8 @@ PagePartitionPage::PagePartitionPage(PagePartitionConfig config, QWidget* parent
     connect(onlyShowWhenEveDetectedCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         model_.setOnlyShowWhenEveDetected(checked);
         commitSettingsChange(checked
-                ? QStringLiteral("已启用 EVE 客户端检测显示")
-                : QStringLiteral("已关闭 EVE 客户端检测显示"));
+                ? QStringLiteral("仅在 EVE 位于最前方的屏幕上显示分区线")
+                : QStringLiteral("分区线不再随窗口切换隐藏"));
     });
     connect(table_, &QTableWidget::currentCellChanged, this,
         [this](int currentRow, int, int, int) { setSelectedLineFromRow(currentRow); });
@@ -739,13 +741,13 @@ void PagePartitionPage::setPartitionConfig(const PagePartitionConfig& config)
     refreshOverlays();
 }
 
-void PagePartitionPage::setEveClientPresent(bool present)
+void PagePartitionPage::setFrontmostEveScreens(const QSet<QString>& screens)
 {
-    if (eveClientPresent_ == present) {
+    if (frontmostEveScreens_ == screens) {
         return;
     }
-    eveClientPresent_ = present;
-    refreshOverlays();
+    frontmostEveScreens_ = screens;
+    updateOverlayVisibility();
 }
 
 void PagePartitionPage::setCaptureOverlaySuppressed(bool suppressed)
@@ -1171,15 +1173,23 @@ void PagePartitionPage::refreshOverlays()
     qDeleteAll(overlays_);
     overlays_.clear();
     if (captureOverlaySuppressed_ || fishModeSuppressed_
-        || !model_.config().visible || model_.config().lines.isEmpty()
-        || (model_.config().onlyShowWhenEveDetected && !eveClientPresent_)) {
+        || !model_.config().visible || model_.config().lines.isEmpty()) {
         return;
     }
     for (QScreen* screen : QGuiApplication::screens()) {
-        auto* overlay = new PartitionOverlay(screen->geometry());
+        auto* overlay = new PartitionOverlay(screen);
         overlay->setLines(model_.config().lines, selectedLineId_, model_.config().selectedColor);
-        overlays_.append(overlay);
-        overlay->show();
+        overlays_.insert(screen, overlay);
+    }
+    updateOverlayVisibility();
+}
+
+void PagePartitionPage::updateOverlayVisibility()
+{
+    // Switching applications on one screen must leave the other overlays intact.
+    for (auto it = overlays_.cbegin(); it != overlays_.cend(); ++it) {
+        it.value()->setVisible(!model_.config().onlyShowWhenEveDetected
+            || frontmostEveScreens_.contains(it.key()->name()));
     }
 }
 

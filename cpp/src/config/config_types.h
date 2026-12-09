@@ -94,6 +94,11 @@ struct PagePartitionConfig {
     bool visible{true};
     bool onlyShowWhenEveDetected{false};
 
+    [[nodiscard]] bool needsEveMonitoring() const noexcept
+    {
+        return onlyShowWhenEveDetected && visible && !lines.isEmpty();
+    }
+
     bool operator==(const PagePartitionConfig&) const = default;
 };
 
