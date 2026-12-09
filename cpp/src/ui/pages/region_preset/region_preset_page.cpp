@@ -25,6 +25,33 @@
 
 #include "ui/common/page_widgets.h"
 using namespace PageWidgets;
+
+namespace {
+class RegionPresetTable final : public QTableWidget
+{
+  public:
+    using QTableWidget::QTableWidget;
+
+  protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QTableWidget::resizeEvent(event);
+        // Reserve room for the interval selector and delete button even on narrow pages.
+        const int width = qMax(680, viewport()->width());
+        const int nameWidth = width * 28 / 100;
+        const int intervalWidth = qMax(112, width * 12 / 100);
+        const int actionWidth = width * 12 / 100;
+        const int numberWidth = (width - nameWidth - intervalWidth - actionWidth) / 4;
+        setColumnWidth(0, width - 4 * numberWidth - intervalWidth - actionWidth);
+        for (int column = 1; column <= 4; ++column) {
+            setColumnWidth(column, numberWidth);
+        }
+        setColumnWidth(5, intervalWidth);
+        setColumnWidth(6, actionWidth);
+    }
+};
+} // namespace
+
 RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
 {
     auto *layout = new QVBoxLayout(this);
@@ -46,7 +73,7 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     actions->addWidget(saveButton);
     layout->addLayout(actions);
 
-    table_ = new QTableWidget(0, 7);
+    table_ = new RegionPresetTable(0, 7);
     table_->setObjectName(QStringLiteral("regionPresetTable"));
     table_->setHorizontalHeaderLabels(
         {QStringLiteral("预设名称"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("宽"),
@@ -54,14 +81,7 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     configureTable(table_);
     table_->verticalHeader()->setDefaultSectionSize(47);
     table_->horizontalHeader()->setStretchLastSection(false);
-    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (int column = 1; column < 5; ++column) {
-        table_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-    }
-    table_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Fixed);
-    table_->horizontalHeader()->resizeSection(5, 120);
-    table_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Fixed);
-    table_->horizontalHeader()->resizeSection(6, 80);
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     emptyState_ = makeDescription(QStringLiteral("还没有区域预设。打开 EVE 客户端后，点击“框选区域”。"));
     layout->addWidget(emptyState_);
     layout->addWidget(table_, 1);
@@ -83,6 +103,9 @@ void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
         table_->setItem(row, 2, item(QString::number(preset.region.y())));
         table_->setItem(row, 3, item(QString::number(preset.region.width())));
         table_->setItem(row, 4, item(QString::number(preset.region.height())));
+        for (int column = 0; column <= 4; ++column) {
+            table_->item(row, column)->setTextAlignment(Qt::AlignCenter);
+        }
 
         auto *interval = new ReplicaRowUi::ScrollPassthroughCombo;
         interval->setObjectName(QStringLiteral("regionPresetInterval"));

@@ -19,6 +19,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSlider>
 #include <QSpinBox>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -586,6 +587,47 @@ private slots:
         }
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("broken json"));
+    }
+
+    void appearanceFoldsWithoutHidingPetControlsOrResettingSliders()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetSettingsStore store(directory.path());
+        QVERIFY(store.save(QJsonObject{
+            {QStringLiteral("zoomPercent"), 150}, {QStringLiteral("size"), 112}}));
+        DesktopPetPage page(directory.path());
+        page.show();
+        auto* toggle = page.findChild<QPushButton*>(QStringLiteral("desktopPetAppearanceToggle"));
+        auto* enable = page.findChild<QPushButton*>(QStringLiteral("desktopPetToggle"));
+        auto* status = page.findChild<QLabel*>(QStringLiteral("desktopPetStatus"));
+        auto* upload = page.findChild<QPushButton*>(QStringLiteral("desktopPetUploadImage"));
+        auto* crop = page.findChild<AvatarCropWidget*>();
+        auto* zoom = page.findChild<QSlider*>(QStringLiteral("desktopPetZoom"));
+        auto* size = page.findChild<QSlider*>(QStringLiteral("desktopPetSize"));
+        QVERIFY(toggle && enable && status && upload && crop && zoom && size);
+        QVERIFY(!toggle->isChecked());
+        QVERIFY(enable->isVisibleTo(&page) && status->isVisibleTo(&page));
+        QVERIFY(!upload->isVisibleTo(&page) && !crop->isVisibleTo(&page));
+        QVERIFY(!zoom->isVisibleTo(&page) && !size->isVisibleTo(&page));
+        toggle->click();
+        QVERIFY(upload->isVisibleTo(&page) && crop->isVisibleTo(&page));
+        QVERIFY(zoom->isVisibleTo(&page) && size->isVisibleTo(&page));
+        auto* zoomText = page.findChild<QLabel*>(QStringLiteral("desktopPetZoomValue"));
+        auto* sizeText = page.findChild<QLabel*>(QStringLiteral("desktopPetSizeValue"));
+        QVERIFY(zoomText && sizeText);
+        QCOMPARE(zoomText->text(), QStringLiteral("150%"));
+        QCOMPARE(sizeText->text(), QStringLiteral("112 px"));
+        zoom->setValue(175);
+        size->setValue(144);
+        toggle->click();
+        QVERIFY(!upload->isVisibleTo(&page) && !size->isVisibleTo(&page));
+        QVERIFY(enable->isVisibleTo(&page) && status->isVisibleTo(&page));
+        toggle->click();
+        QCOMPARE(zoom->value(), 175);
+        QCOMPARE(size->value(), 144);
+        QCOMPARE(zoomText->text(), QStringLiteral("175%"));
+        QCOMPARE(sizeText->text(), QStringLiteral("144 px"));
     }
 
     void cropProducesCircularAvatarAndRespectsOffsets()

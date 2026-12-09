@@ -14,6 +14,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFrame>
+#include <QGroupBox>
 #include <QFile>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -73,6 +74,7 @@
 #include "ui/pages/color_rule/color_rule_controller.h"
 #include "ui/pages/color_rule/replica_choice_label.h"
 #include "ui/pages/region_preset/region_preset_controller.h"
+#include "ui/pages/region_preset/region_preset_page.h"
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -1850,6 +1852,40 @@ private slots:
         QVERIFY(colorLogicReplicaLabel(replica, 0, {}).contains(QStringLiteral("完整窗口")));
     }
 
+    void conditionGroupsScrollWithTheWholeLogicPage()
+    {
+        QTimer::singleShot(0, [] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] { dialog->reject(); });
+            dialog->setStyleSheet(kAppStyle);
+            dialog->resize(800, 650);
+            auto* tabs = dialog->findChild<QTabWidget*>(QStringLiteral("colorRuleEditorTabs"));
+            QVERIFY(tabs);
+            auto* scroll = qobject_cast<QScrollArea*>(tabs->widget(0));
+            QVERIFY(scroll);
+            QVERIFY(scroll->findChildren<QScrollArea*>().isEmpty());
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(buttons && !scroll->isAncestorOf(buttons));
+            auto* add = scroll->findChild<QPushButton*>(QStringLiteral("addWindowCondition"));
+            QVERIFY(add);
+            for (int i = 0; i < 5; ++i) { add->click(); }
+            QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+            const auto groups = scroll->findChildren<QGroupBox*>(QStringLiteral("colorRuleConditionGroup"));
+            QCOMPARE(groups.size(), 6);
+            auto* last = groups.last();
+            QVERIFY(last->findChild<QComboBox*>(QStringLiteral("conditionWindow6")));
+            QVERIFY(last->findChild<QComboBox*>(QStringLiteral("triggerCondition6Pixel")));
+            QVERIFY(last->findChild<QSpinBox*>(QStringLiteral("triggerCondition6LowerValue")));
+            QVERIFY(last->findChild<QSpinBox*>(QStringLiteral("triggerCondition6UpperValue")));
+            QTRY_VERIFY(scroll->viewport()->rect().contains(
+                QRect(last->mapTo(scroll->viewport(), QPoint()), last->size())));
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            QVERIFY(buttons->button(QDialogButtonBox::Save)->isVisible());
+        });
+        QVERIFY(!promptColorRule(nullptr, {}, {}, {}).has_value());
+    }
+
     void windowConditionEditorAddsAndRemovesSlots()
     {
         ReplicaConfig a; a.id = "A";
@@ -3206,6 +3242,35 @@ private slots:
             tabs->tabBar()->tabRect(7).center());
         QVERIFY(startTime->dateTime() != stale);
         QCOMPARE(startTime->dateTime().time().second(), 0);
+    }
+
+    void regionPresetColumnsShareAvailableWidth()
+    {
+        RegionPresetPage page;
+        page.setStyleSheet(kAppStyle);
+        page.setPresets({{QStringLiteral("扫描窗口"), QRect(1234, 2345, 300, 180)}});
+        page.resize(760, 480);
+        page.show();
+        auto* table = page.findChild<QTableWidget*>(QStringLiteral("regionPresetTable"));
+        QVERIFY(table);
+        QCoreApplication::processEvents();
+        QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
+        const int narrowNumber = table->columnWidth(1);
+        const int narrowInterval = table->columnWidth(5);
+        const int narrowAction = table->columnWidth(6);
+        QCOMPARE(table->item(0, 0)->textAlignment(), int(Qt::AlignCenter));
+        QVERIFY(narrowInterval >= 112);
+        page.resize(1184, 480);
+        QTRY_VERIFY(table->columnWidth(1) > narrowNumber);
+        QVERIFY(table->columnWidth(0) < table->viewport()->width() / 3);
+        for (int column = 1; column <= 4; ++column) {
+            QCOMPARE(table->columnWidth(column), table->columnWidth(1));
+            QVERIFY(table->columnWidth(column) >= 100);
+        }
+        QVERIFY(table->columnWidth(5) > narrowInterval);
+        QCOMPARE(table->columnWidth(5), table->viewport()->width() * 12 / 100);
+        QVERIFY(table->columnWidth(6) > narrowAction);
+        QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
     }
 
     void configurationPagesDisplayJsonDataAndExpectedColumns()

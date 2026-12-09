@@ -17,21 +17,25 @@ using namespace DesktopPetUi;
 
 void DesktopPetPage::connectEditorSignals(QLabel* zoomValue, QLabel* sizeValue)
 {
+    const auto showZoom = [zoomValue](int value) {
+        zoomValue->setText(QStringLiteral("%1%").arg(value));
+    };
+    const auto showSize = [sizeValue](int value) {
+        sizeValue->setText(QStringLiteral("%1 px").arg(value));
+    };
+    showZoom(zoomSlider_->value());
+    showSize(sizeSlider_->value());
+    connect(zoomSlider_, &QSlider::valueChanged, zoomValue, showZoom);
+    connect(sizeSlider_, &QSlider::valueChanged, sizeValue, showSize);
     connect(uploadButton_, &QPushButton::clicked, this, &DesktopPetPage::chooseImage);
     connect(petButton_, &QPushButton::clicked, this, &DesktopPetPage::togglePet);
     connect(cropWidget_, &AvatarCropWidget::cropChanged,
             this, &DesktopPetPage::refreshPreview);
-    connect(zoomSlider_, &QSlider::valueChanged, this, [this, zoomValue](int value) {
-        cropWidget_->setZoomPercent(value);
-        zoomValue->setText(QStringLiteral("%1%").arg(value));
-    });
+    connect(zoomSlider_, &QSlider::valueChanged, cropWidget_, &AvatarCropWidget::setZoomPercent);
     connect(zoomSlider_, &QSlider::sliderReleased, this, [this] { saveSettings(); });
     connect(cropWidget_, &AvatarCropWidget::cropInteractionFinished,
             this, [this] { saveSettings(); });
-    connect(sizeSlider_, &QSlider::valueChanged, this, [this, sizeValue](int value) {
-        sizeValue->setText(QStringLiteral("%1 px").arg(value));
-        refreshPet();
-    });
+    connect(sizeSlider_, &QSlider::valueChanged, this, &DesktopPetPage::refreshPet);
     connect(sizeSlider_, &QSlider::sliderReleased, this, [this] { saveSettings(); });
 }
 

@@ -53,14 +53,36 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
 
     auto* title = new QLabel(QStringLiteral("摸鱼桌宠"), content);
     title->setObjectName(QStringLiteral("sectionTitle"));
-    auto* description = makeMutedText(
-        QStringLiteral("选择图片并调整圆形头像，然后启用桌宠。下次启动软件时会自动显示。"),
-        content);
     pageLayout->addWidget(title);
-    pageLayout->addWidget(description);
+    auto* statusRow = new QHBoxLayout;
+    statusLabel_ = makeMutedText(QStringLiteral("展开“图片与大小”选择头像，然后启用桌宠。"), content);
+    statusLabel_->setObjectName(QStringLiteral("desktopPetStatus"));
+    statusRow->addWidget(statusLabel_, 1);
+    petButton_ = new QPushButton(QStringLiteral("启用桌宠"), content);
+    petButton_->setObjectName(QStringLiteral("desktopPetToggle"));
+    petButton_->setProperty("accent", true);
+    petButton_->setEnabled(false);
+    statusRow->addWidget(petButton_);
+    pageLayout->addLayout(statusRow);
+    pageLayout->addWidget(makeMutedText(
+        QStringLiteral("启用后，下次启动软件会自动显示桌宠。拖动头像可移动，单击查看最近 10 条触发记录，滚轮调整大小，右键打开模式菜单。"),
+        content));
+
+    auto* appearanceToggle = new QPushButton(content);
+    appearanceToggle->setObjectName(QStringLiteral("desktopPetAppearanceToggle"));
+    appearanceToggle->setCheckable(true);
+    pageLayout->addWidget(appearanceToggle);
 
     auto* surface = new QFrame(content);
     surface->setObjectName(QStringLiteral("desktopPetEditorPanel"));
+    const auto showAppearance = [appearanceToggle, surface](bool expanded) {
+        appearanceToggle->setText(expanded ? QStringLiteral("▼  图片与大小")
+                                           : QStringLiteral("▶  图片与大小"));
+        surface->setVisible(expanded);
+    };
+    connect(appearanceToggle, &QPushButton::toggled, surface, showAppearance);
+    showAppearance(false);
+    pageLayout->addWidget(surface);
     auto* surfaceLayout = new QHBoxLayout(surface);
     surfaceLayout->setContentsMargins(18, 16, 18, 16);
     surfaceLayout->setSpacing(20);
@@ -86,13 +108,13 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     editorLayout->addLayout(cropRow, 1);
 
     auto* zoomRow = new QHBoxLayout;
-    auto* zoomLabel = new QLabel(QStringLiteral("缩放"), editor);
+    auto* zoomLabel = new QLabel(QStringLiteral("图片缩放"), editor);
     zoomLabel->setObjectName(QStringLiteral("muted"));
     zoomSlider_ = new QSlider(Qt::Horizontal, editor);
     zoomSlider_->setObjectName(QStringLiteral("desktopPetZoom"));
     zoomSlider_->setRange(100, 300);
     zoomSlider_->setValue(100);
-    auto* zoomValue = new QLabel(QStringLiteral("100%"), editor);
+    auto* zoomValue = new QLabel(editor);
     zoomValue->setObjectName(QStringLiteral("desktopPetZoomValue"));
     zoomValue->setMinimumWidth(42);
     zoomRow->addWidget(zoomLabel);
@@ -105,7 +127,7 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     auto* settingsLayout = new QVBoxLayout(settings);
     settingsLayout->setContentsMargins(0, 0, 0, 0);
     settingsLayout->setSpacing(9);
-    settingsLayout->addWidget(makeSectionTitle(QStringLiteral("桌宠外观"), settings));
+    settingsLayout->addWidget(makeSectionTitle(QStringLiteral("头像预览"), settings));
     previewWidget_ = new AvatarPreviewWidget(settings);
     auto* previewRow = new QHBoxLayout;
     previewRow->addStretch(1);
@@ -121,27 +143,15 @@ std::pair<QLabel*, QLabel*> DesktopPetPage::buildLayout()
     sizeSlider_->setObjectName(QStringLiteral("desktopPetSize"));
     sizeSlider_->setRange(kPetSizeMinimum, kPetSizeMaximum);
     sizeSlider_->setValue(128);
-    auto* sizeValue = new QLabel(QStringLiteral("128 px"), settings);
+    auto* sizeValue = new QLabel(settings);
     sizeValue->setObjectName(QStringLiteral("desktopPetSizeValue"));
     sizeValue->setMinimumWidth(54);
     sizeRow->addWidget(sizeSlider_, 1);
     sizeRow->addWidget(sizeValue);
     settingsLayout->addLayout(sizeRow);
 
-    auto* interactionHint = makeMutedText(
-        QStringLiteral("拖动头像可移动，单击可查看最近 10 条触发记录。滚轮可调整大小，右键打开模式菜单。"), settings);
-    statusLabel_ = makeMutedText(QStringLiteral("还没有头像，先选择一张图片。"), settings);
-    statusLabel_->setObjectName(QStringLiteral("desktopPetStatus"));
-    settingsLayout->addWidget(statusLabel_);
-    petButton_ = new QPushButton(QStringLiteral("启用桌宠"), settings);
-    petButton_->setObjectName(QStringLiteral("desktopPetToggle"));
-    petButton_->setProperty("accent", true);
-    petButton_->setEnabled(false);
-    settingsLayout->addWidget(petButton_);
-    settingsLayout->addWidget(interactionHint);
     settingsLayout->addStretch(1);
     surfaceLayout->addWidget(settings, 2);
-    pageLayout->addWidget(surface);
 
     buildNotificationSettings(pageLayout, content);
 

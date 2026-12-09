@@ -15,10 +15,10 @@ DesktopPetPage::DesktopPetPage(QString settingsDirectory, QWidget* parent)
     petWindow_ = new FloatingPetWindow;
     initializeMessagePersistence();
     astrBotNotifier_ = new AstrBotNotifier(this);
-    connectEditorSignals(zoomValue, sizeValue);
     connectFloatingPetSignals();
 
     loadSettings();
+    connectEditorSignals(zoomValue, sizeValue);
     connectNotificationSignals();
     refreshPreview();
     updatePetButton();

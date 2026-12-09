@@ -111,6 +111,7 @@ QFrame#softwareOptionsPanel QDoubleSpinBox:disabled {
 }
 QPushButton[accent="true"] { background: #176F94; border-color: #35A5D0; color: white; font-weight: 650; }
 QPushButton[accent="true"]:hover { background: #2086AD; }
+QGroupBox#colorRuleConditionGroup,
 QGroupBox#expeditionOptionsPanel, QGroupBox#expeditionTimePanel,
 QGroupBox#pagePartitionSettingsPanel, QWidget#quickSwitchPage QGroupBox {
     background: #101E27;
@@ -118,6 +119,11 @@ QGroupBox#pagePartitionSettingsPanel, QWidget#quickSwitchPage QGroupBox {
     border-radius: 7px;
     margin-top: 10px;
     padding-top: 4px;
+}
+QPushButton#desktopPetAppearanceToggle {
+    text-align: left;
+    color: #8DD5F2;
+    font-weight: 650;
 }
 QFrame#desktopPetEditorPanel {
     background: #101E27;
@@ -154,6 +160,7 @@ QRadioButton#desktopPetSquareCrop::indicator {
     width: 15px;
     height: 15px;
 }
+QGroupBox#colorRuleConditionGroup::title,
 QGroupBox#expeditionOptionsPanel::title, QGroupBox#expeditionTimePanel::title,
 QGroupBox#pagePartitionSettingsPanel::title, QWidget#quickSwitchPage QGroupBox::title {
     color: #8DD5F2;

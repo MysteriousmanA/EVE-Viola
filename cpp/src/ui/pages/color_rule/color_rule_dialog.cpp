@@ -13,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -21,6 +22,7 @@
 #include <QSpinBox>
 #include <QSet>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initial,
@@ -43,9 +45,17 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     auto* tabs = new QTabWidget;
     tabs->setObjectName(QStringLiteral("colorRuleEditorTabs"));
     layout->addWidget(tabs, 1);
+    auto* logicScroll = new QScrollArea;
+    logicScroll->setObjectName(QStringLiteral("colorRuleLogicScroll"));
+    logicScroll->setFrameShape(QFrame::NoFrame);
+    logicScroll->setWidgetResizable(true);
     auto* logicPage = new QWidget;
     auto *form = new QFormLayout(logicPage);
-    tabs->addTab(logicPage, QStringLiteral("逻辑条件"));
+    form->setSizeConstraint(QLayout::SetMinimumSize);
+    form->setFormAlignment(Qt::AlignTop);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    logicScroll->setWidget(logicPage);
+    tabs->addTab(logicScroll, QStringLiteral("逻辑条件"));
     auto *note = new QLineEdit(initial.note);
     note->setPlaceholderText(QStringLiteral("例如：护盾告警"));
 
@@ -63,7 +73,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     };
     const auto createConditionEditor = [&](const ColorRuleCondition &initialCondition, int index) {
         ConditionEditor editor;
-        editor.widget = new QWidget;
+        editor.widget = new QGroupBox(QStringLiteral("区域条件槽"));
+        editor.widget->setObjectName(QStringLiteral("colorRuleConditionGroup"));
         editor.widget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
         editor.color = new PixelColorEditor({initialCondition.pixel, initialCondition.tolerance}, true);
         editor.pixel = editor.color->combo();
@@ -113,9 +124,10 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
             }
         }
 
-        auto *conditionLayout = new QVBoxLayout(editor.widget);
-        conditionLayout->setContentsMargins(0, 0, 0, 0);
-        conditionLayout->setSpacing(5);
+        auto *conditionLayout = new QFormLayout(editor.widget);
+        conditionLayout->setContentsMargins(12, 18, 12, 12);
+        conditionLayout->setSpacing(8);
+        conditionLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         editor.window = new QComboBox;
         editor.window->setObjectName(QStringLiteral("conditionWindow%1").arg(index));
         editor.window->addItem(QStringLiteral("选择区域预设…"), QString{});
@@ -131,7 +143,6 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         }
         editor.window->setCurrentIndex(qMax(0, selected));
         auto* windowRow = new QHBoxLayout;
-        windowRow->addWidget(new QLabel(QStringLiteral("区域预设")));
         windowRow->addWidget(editor.window, 1);
         auto* remove = new QPushButton(QStringLiteral("移除条件"));
         windowRow->addWidget(remove);
@@ -139,21 +150,16 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
             widget->setProperty("removed", true);
             widget->hide();
         });
-        conditionLayout->addLayout(windowRow);
-        auto *colorLayout = new QHBoxLayout;
-        colorLayout->addWidget(new QLabel(QStringLiteral("像素颜色")));
-        colorLayout->addWidget(editor.color, 1);
-        conditionLayout->addLayout(colorLayout);
+        conditionLayout->addRow(QStringLiteral("区域预设"), windowRow);
+        conditionLayout->addRow(QStringLiteral("像素颜色"), editor.color);
         auto *boundsLayout = new QHBoxLayout;
-        boundsLayout->addWidget(new QLabel(QStringLiteral("下界")));
         boundsLayout->addWidget(editor.lowerOp);
-        boundsLayout->addWidget(editor.lowerValue);
+        boundsLayout->addWidget(editor.lowerValue, 1);
         boundsLayout->addWidget(editor.boundRelation);
         boundsLayout->addWidget(new QLabel(QStringLiteral("上界")));
         boundsLayout->addWidget(editor.upperOp);
-        boundsLayout->addWidget(editor.upperValue);
-        boundsLayout->addStretch(1);
-        conditionLayout->addLayout(boundsLayout);
+        boundsLayout->addWidget(editor.upperValue, 1);
+        conditionLayout->addRow(QStringLiteral("下界"), boundsLayout);
 
         const auto refreshState = [editor] {
             const QString color = editor.pixel->currentText().trimmed();
@@ -174,10 +180,9 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         return editor;
     };
     QList<ConditionEditor> conditionEditors;
-    auto* conditionsHost = new QWidget;
-    auto* conditionsLayout = new QVBoxLayout(conditionsHost);
+    auto* conditionsLayout = new QVBoxLayout;
     conditionsLayout->setContentsMargins(0, 0, 0, 0);
-    conditionsLayout->setAlignment(Qt::AlignTop);
+    conditionsLayout->setSpacing(10);
     auto conditions = initial.windowConditions;
     if (conditions.isEmpty()) {
         conditions.append(initial.triggerCondition1);
@@ -191,12 +196,14 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     addCondition->setObjectName(QStringLiteral("addWindowCondition"));
     QObject::connect(addCondition, &QPushButton::clicked, &dialog, [&] {
         conditionEditors.append(createConditionEditor({}, conditionEditors.size() + 1));
-        conditionsLayout->addWidget(conditionEditors.last().widget);
+        auto* group = conditionEditors.last().widget;
+        conditionsLayout->addWidget(group);
+        group->show();
+        // Scroll after the form has expanded and the outer scrollbar has its new range.
+        QTimer::singleShot(0, group, [logicScroll, group] {
+            if (group->isVisible()) { logicScroll->ensureWidgetVisible(group, 0, 12); }
+        });
     });
-    auto* conditionScroll = new QScrollArea;
-    conditionScroll->setWidgetResizable(true);
-    conditionScroll->setWidget(conditionsHost);
-    conditionScroll->setMinimumHeight(180);
     auto *relation = new QComboBox;
     relation->setObjectName(QStringLiteral("triggerConditionRelation"));
     for (const auto value : {TriggerConditionRelation::And, TriggerConditionRelation::Or}) {
@@ -250,8 +257,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     action->setCurrentIndex(action->findData(static_cast<int>(initial.postTriggerAction)));
 
     form->addRow(QStringLiteral("备注"), note);
-    form->addRow(QStringLiteral("区域条件槽"), conditionScroll);
-    form->addRow(QString{}, addCondition);
+    form->addRow(conditionsLayout);
+    form->addRow(addCondition);
     form->addRow(QStringLiteral("条件关系"), relation);
     form->addRow(QStringLiteral("触发反馈"), feedback);
     form->addRow(QString{}, audioRow);
@@ -400,6 +407,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
                 || (editor.lowerOp->currentData().toString().isEmpty()
                     && editor.upperOp->currentData().toString().isEmpty())
                 || editor.window->currentData().toString().isEmpty()) {
+                tabs->setCurrentWidget(logicScroll);
+                logicScroll->ensureWidgetVisible(editor.widget, 0, 12);
                 QMessageBox::warning(&dialog, QStringLiteral("条件未完成"),
                     QStringLiteral("请为每个条件槽选择区域预设、有效颜色和数量范围，或移除该条件槽。"));
                 return;
@@ -407,6 +416,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
             ++active;
         }
         if (!active) {
+            tabs->setCurrentWidget(logicScroll);
+            logicScroll->ensureWidgetVisible(addCondition);
             QMessageBox::warning(&dialog, QStringLiteral("逻辑未完成"),
                 QStringLiteral("请配置至少一个区域条件槽。来源在“逻辑列表”中统一绑定。"));
             return;
