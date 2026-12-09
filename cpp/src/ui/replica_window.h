@@ -83,6 +83,7 @@ public:
     void setDisplayMargins(const QMargins& margins);
     [[nodiscard]] QMargins displayMargins() const noexcept { return displayMargins_; }
     [[nodiscard]] QRect displaySourceRegion() const noexcept;
+    [[nodiscard]] double contentAspectRatio() const noexcept { return contentAspectRatio_; }
 
     [[nodiscard]] bool isCapturingRegion() const noexcept;
     [[nodiscard]] const std::optional<QRect>& selectedRegion() const noexcept;

@@ -81,6 +81,17 @@
 #endif
 
 namespace {
+QWidget* visibleLayoutPreview(QScreen* screen = nullptr)
+{
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (widget->isVisible() && widget->objectName() == QStringLiteral("replicaLayoutPreview")
+            && (!screen || widget->screen() == screen)) {
+            return widget;
+        }
+    }
+    return nullptr;
+}
+
 int logicDataRow(QTableWidget* table, int index)
 {
     for (int row = 0; row < table->rowCount(); ++row) {
@@ -3266,6 +3277,227 @@ private slots:
             QCOMPARE(rows[i]->visibilityChecked(), !hidden);
         }
         QCOMPARE(manager.activeReplicaCount(), std::size_t{4});
+    }
+
+    void optimizeReplicaLayoutAlignsVisibleWindowsAndPersistsPositions()
+    {
+        const auto restoreSources = qScopeGuard([count = mockWindowCount, a = mockWindows[0], b = mockWindows[1]] {
+            mockWindowCount = count;
+            mockWindows[0] = a;
+            mockWindows[1] = b;
+        });
+        setMockWindow(0, 123, L"EVE - Alpha");
+        setMockWindow(1, 456, L"EVE - Beta");
+        mockWindowCount = 2;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        manager.show();
+        auto* left = manager.createReplica();
+        auto* right = manager.createReplica();
+        auto* hidden = manager.createReplica();
+        const QSize size(180, 120);
+        for (auto* window : {left, right, hidden}) {
+            window->selectSource(window == left ? WindowInfo{123, QStringLiteral("EVE - Alpha")}
+                                               : WindowInfo{456, QStringLiteral("EVE - Beta")});
+            window->setCapturedRegion(QRect(QPoint(0, 0), size));
+            window->resize(size);
+        }
+        left->move(100, 100);
+        right->move(270, 106);
+        hidden->move(185, 103);
+        auto* visibility = manager.replicaRows().last()->findChild<QCheckBox*>(QStringLiteral("replicaVisibility"));
+        QVERIFY(visibility);
+        visibility->setChecked(false);
+        QCoreApplication::processEvents();
+        QVERIFY(left->geometry().intersects(right->geometry()));
+        QVERIFY(!hidden->isVisible());
+        const QRect initialLeft = left->geometry();
+        const QRect initialRight = right->geometry();
+        const QRect hiddenGeometry = hidden->geometry();
+
+        auto* optimize = manager.findChild<QPushButton*>(QStringLiteral("optimizeReplicaLayout"));
+        QVERIFY(optimize);
+        QCOMPARE(optimize->text(), QStringLiteral("优化小窗布局"));
+        optimize->click();
+        QTRY_VERIFY(visibleLayoutPreview());
+        QCOMPARE(left->geometry(), initialLeft);
+        QCOMPARE(right->geometry(), initialRight);
+        QTest::keyClick(visibleLayoutPreview(), Qt::Key_Escape);
+        QTRY_VERIFY(!visibleLayoutPreview());
+        QCOMPARE(left->geometry(), initialLeft);
+        QCOMPARE(right->geometry(), initialRight);
+        QCOMPARE(hidden->geometry(), hiddenGeometry);
+
+        optimize->click();
+        QTRY_VERIFY(visibleLayoutPreview());
+        QTest::keyClick(visibleLayoutPreview(), Qt::Key_Return);
+        QTRY_VERIFY(!visibleLayoutPreview());
+        QCoreApplication::processEvents();
+        QVERIFY(left->isVisible() && right->isVisible());
+        QCOMPARE(left->size(), size);
+        QCOMPARE(right->size(), size);
+        QCOMPARE(left->y(), right->y());
+        QVERIFY(left->geometry().right() < right->geometry().left());
+        QCOMPARE(hidden->geometry(), hiddenGeometry);
+        QVERIFY(!hidden->isVisible());
+
+        JsonConfigStore store(directory.path());
+        AppConfig saved;
+        QString error;
+        QTRY_VERIFY2(store.load(saved, &error) && saved.replicas.size() == 3
+                         && saved.replicas[0].position == left->pos()
+                         && saved.replicas[1].position == right->pos(),
+                     qPrintable(error));
+        QCOMPARE(saved.replicas[2].position, hidden->pos());
+        QVERIFY(!saved.replicas[2].visible);
+
+        const QRect leftGeometry = left->geometry();
+        const QRect rightGeometry = right->geometry();
+        optimize->click();
+        QTRY_VERIFY(visibleLayoutPreview());
+        QTest::keyClick(visibleLayoutPreview(), Qt::Key_Return);
+        QTRY_VERIFY(!visibleLayoutPreview());
+        QCOMPARE(left->geometry(), leftGeometry);
+        QCOMPARE(right->geometry(), rightGeometry);
+        QCOMPARE(hidden->geometry(), hiddenGeometry);
+        QVERIFY(!hidden->isVisible());
+    }
+
+    void layoutPreviewDragsAndScalesTouchingWindowsAsOneGroup()
+    {
+        const auto restoreSources = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        setMockWindow(0, 123, L"EVE - Alpha");
+        mockWindowCount = 1;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        manager.show();
+        auto* screen = manager.screen();
+        const QPoint origin = screen->availableGeometry().topLeft() + QPoint(100, 140);
+        const QRect leftRect(origin, QSize(120, 80));
+        const QRect rightRect = leftRect.translated(leftRect.width(), 0);
+        auto* left = manager.createReplica();
+        auto* right = manager.createReplica();
+        for (auto* window : {left, right}) {
+            window->selectSource({123, QStringLiteral("EVE - Alpha")});
+            window->setCapturedRegion(QRect(10, 20, 240, 160));
+            window->setGeometry(window == left ? leftRect : rightRect);
+        }
+        auto* optimize = manager.findChild<QPushButton*>(QStringLiteral("optimizeReplicaLayout"));
+        QVERIFY(optimize);
+        const QPoint shift(40, 32);
+        const QRect group = leftRect.united(rightRect);
+        for (bool apply : {false, true}) {
+            optimize->click();
+            QTRY_VERIFY(visibleLayoutPreview(screen));
+            auto* preview = visibleLayoutPreview(screen);
+            QTRY_COMPARE(preview->geometry(), screen->geometry());
+            const auto drag = [preview](QPoint start, QPoint delta) {
+                const QPoint from = preview->mapFromGlobal(start);
+                auto* handle = preview->windowHandle();
+                QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, from);
+                QTest::mouseMove(handle, from + delta);
+                QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, from + delta);
+            };
+            drag(leftRect.center(), shift);
+            drag(group.bottomRight() + shift, QPoint(120, 40));
+            QCOMPARE(left->geometry(), leftRect);
+            QCOMPARE(right->geometry(), rightRect);
+            QTest::keyClick(preview, apply ? Qt::Key_Return : Qt::Key_Escape);
+            QTRY_VERIFY(!visibleLayoutPreview());
+            if (!apply) {
+                QCOMPARE(left->geometry(), leftRect);
+                QCOMPARE(right->geometry(), rightRect);
+            }
+        }
+
+        const QRect expectedLeft(origin + shift, QSize(180, 120));
+        const QRect expectedRight = expectedLeft.translated(expectedLeft.width(), 0);
+        QCOMPARE(left->geometry(), expectedLeft);
+        QCOMPARE(right->geometry(), expectedRight);
+        JsonConfigStore store(directory.path());
+        AppConfig saved;
+        QString error;
+        QTRY_VERIFY2(store.load(saved, &error) && saved.replicas.size() == 2
+                         && QRect(saved.replicas[0].position, saved.replicas[0].size) == expectedLeft
+                         && QRect(saved.replicas[1].position, saved.replicas[1].size) == expectedRight,
+                     qPrintable(error));
+    }
+
+    void layoutPreviewColorsMatchAppliedRegionsAndStalePreviewsAreDiscarded()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        manager.show();
+        auto* screen = manager.screen();
+        const auto origin = screen->availableGeometry().topLeft();
+        const QList<QPoint> offsets{{70, 70}, {180, 76}, {380, 65}, {386, 145}};
+        const QRect region(0, 0, 120, 80);
+        QList<ReplicaWindow*> windows;
+        for (int i = 0; i < offsets.size(); ++i) {
+            auto* window = manager.createReplica();
+            window->setCapturedRegion(region);
+            window->resize(region.size());
+            window->move(origin + offsets[i]);
+            auto* row = manager.replicaRows().last();
+            row->setRegionPresets({{"Local", region}, {"Waves", region}});
+            row->setCurrentRegionPresetName(i < 2 ? "Local" : "Waves");
+            windows.append(window);
+        }
+        ReplicaWindow* secondaryWindow = nullptr;
+        QScreen* secondaryScreen = nullptr;
+        for (auto* candidate : QGuiApplication::screens()) {
+            if (candidate == screen) { continue; }
+            secondaryScreen = candidate;
+            secondaryWindow = manager.createReplica();
+            secondaryWindow->resize(region.size());
+            secondaryWindow->move(candidate->availableGeometry().topLeft() + QPoint(80, 80));
+            break;
+        }
+        auto* optimize = manager.findChild<QPushButton*>(QStringLiteral("optimizeReplicaLayout"));
+        QVERIFY(optimize);
+        optimize->click();
+        QTRY_VERIFY(visibleLayoutPreview(screen));
+        const QPoint original = windows[0]->pos();
+        windows.last()->hide();
+        QTest::keyClick(visibleLayoutPreview(screen), Qt::Key_Return);
+        QTRY_VERIFY(!visibleLayoutPreview());
+        QCOMPARE(windows[0]->pos(), original);
+        windows.last()->show();
+
+        optimize->click();
+        QTRY_VERIFY(visibleLayoutPreview(screen));
+        auto* preview = visibleLayoutPreview(screen);
+        QTRY_COMPARE(preview->geometry(), screen->geometry());
+        if (secondaryScreen) {
+            QTRY_VERIFY(visibleLayoutPreview(secondaryScreen));
+            QTRY_COMPARE(visibleLayoutPreview(secondaryScreen)->geometry(), secondaryScreen->geometry());
+        }
+        const auto image = preview->grab().toImage();
+        const QPoint topLeft = preview->geometry().topLeft();
+        auto* controls = secondaryScreen ? visibleLayoutPreview(secondaryScreen) : preview;
+        auto* apply = controls->findChild<QPushButton*>(QStringLiteral("replicaLayoutPreviewAccept"));
+        QVERIFY(apply);
+        apply->click();
+        QTRY_VERIFY(!visibleLayoutPreview());
+        if (secondaryWindow) { QVERIFY(secondaryScreen->availableGeometry().contains(secondaryWindow->geometry())); }
+        QCOMPARE(windows[0]->y(), windows[1]->y());
+        QCOMPARE(windows[2]->x(), windows[3]->x());
+        QList<QColor> borders;
+        for (const auto* window : windows) {
+            const auto rect = window->geometry().translated(-topLeft);
+            const QPoint edge(rect.left() + 1, rect.center().y());
+            borders.append(image.pixelColor(edge * image.devicePixelRatio()));
+        }
+        QCOMPARE(borders[0], borders[1]);
+        QCOMPARE(borders[2], borders[3]);
+        QVERIFY(borders[0] != borders[2]);
     }
 
     void visibilitySwitchHidesWithoutClosingReplica()

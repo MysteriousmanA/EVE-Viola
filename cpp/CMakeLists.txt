@@ -20,6 +20,8 @@ set_tests_properties(cpp_native_import_test PROPERTIES
 )
 
 add_library(eve_viola_domain STATIC
+    src/features/replica_list/replica_layout.h
+    src/features/replica_list/replica_layout.cpp
     src/features/replica_list/statistics_workload_estimator.h
     src/features/replica_list/statistics_workload_estimator.cpp
     src/features/page_partition/page_partition_model.h
@@ -426,6 +428,8 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/radial_switch_overlay.h
     src/ui/screen_region_capture_overlay.cpp
     src/ui/screen_region_capture_overlay.h
+    src/ui/replica_layout_preview.cpp
+    src/ui/replica_layout_preview.h
     src/ui/replica_row.cpp
     src/ui/pixel_color_editor.cpp
     src/ui/pixel_color_editor.h

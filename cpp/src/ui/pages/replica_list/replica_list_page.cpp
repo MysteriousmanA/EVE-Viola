@@ -57,6 +57,11 @@ ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *par
     collapseAllButton->setObjectName(QStringLiteral("collapseAllReplicas"));
     collapseAllButton->setToolTip(QStringLiteral("将全部小窗列表卡片按源窗口分组折叠"));
     actions->addWidget(collapseAllButton);
+    auto *optimizeButton = new QPushButton(QStringLiteral("优化小窗布局"), page);
+    optimizeButton->setObjectName(QStringLiteral("optimizeReplicaLayout"));
+    optimizeButton->setToolTip(QStringLiteral("按截取区域将可见小窗贴边对齐。在预览中拖动整组，或拖动外框边角等比缩放。"));
+    actions->addWidget(optimizeButton);
+    connect(optimizeButton, &QPushButton::clicked, this, &ReplicaListPage::optimizeLayoutRequested);
     auto *hideCurrentButton = new QPushButton(QStringLiteral("隐藏筛选结果中的小窗"), page);
     hideCurrentButton->setObjectName(QStringLiteral("hideCurrentReplicas"));
     hideCurrentButton->setToolTip(QStringLiteral("隐藏符合当前源窗口和区域筛选条件的小窗"));

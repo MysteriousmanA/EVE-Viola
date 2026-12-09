@@ -1,7 +1,116 @@
 #include "ui/main_window.h"
 
+#include <QComboBox>
+#include <QGuiApplication>
+#include <QMap>
+#include <QScreen>
+#include <QStatusBar>
+#include "features/replica_list/replica_layout.h"
 #include "ui/pages/replica_list/replica_list_page.h"
+#include "ui/replica_layout_preview.h"
+#include "ui/replica_restore_coordinator.h"
+#include "ui/replica_row.h"
 #include "ui/replica_window.h"
+
+namespace {
+struct LayoutMember {
+    ReplicaId id;
+    QRect geometry;
+    ReplicaSizeConstraint constraint;
+    QString label;
+    bool operator==(const LayoutMember&) const = default;
+};
+
+QString layoutGroupKey(const ReplicaRow& row, const ReplicaWindow& window)
+{
+    const auto name = row.currentRegionPresetName();
+    if (!name.isEmpty()) { return QStringLiteral("preset/") + name.toCaseFolded(); }
+    const auto region = window.capturedRegion().value_or(QRect{});
+    return QStringLiteral("rect/%1/%2/%3/%4")
+        .arg(region.x()).arg(region.y()).arg(region.width()).arg(region.height());
+}
+} // namespace
+
+void MainWindow::previewReplicaLayout()
+{
+    if (replicaRestore_->inProgress()) {
+        statusBar()->showMessage(QStringLiteral("请等待小窗恢复完成后再整理。"), 4000);
+        return;
+    }
+    const auto visibleGroups = [this] {
+        QHash<QScreen*, QMap<QString, QList<LayoutMember>>> groups;
+        for (const auto id : replicaController_.ids()) {
+            const auto* window = windows_.value(id);
+            const auto* row = rows_.value(id);
+            if (!window || !row || window->isClosing() || !window->isVisible() || window->isMinimized()) {
+                continue;
+            }
+            auto* screen = QGuiApplication::screenAt(window->geometry().center());
+            if (!screen) { screen = window->screen(); }
+            const QString label = QStringLiteral("%1  #%2  %3")
+                .arg(row->currentRegionFilterName()).arg(id).arg(row->sourceCombo()->currentText());
+            const ReplicaSizeConstraint constraint{window->minimumSize(), window->contentAspectRatio()};
+            groups[screen][layoutGroupKey(*row, *window)].append({id, window->geometry(), constraint, label});
+        }
+        return groups;
+    };
+    const auto groups = visibleGroups();
+    if (groups.isEmpty()) {
+        statusBar()->showMessage(QStringLiteral("当前没有显示的小窗。"), 4000);
+        return;
+    }
+    QList<ReplicaLayoutPreviewGroup> preview;
+    QHash<QString, QColor> colors;
+    QList<QList<ReplicaId>> ids;
+    for (auto screen = groups.cbegin(); screen != groups.cend(); ++screen) {
+        ReplicaLayout original;
+        QList<QList<ReplicaSizeConstraint>> constraints;
+        const qsizetype firstGroup = preview.size();
+        for (auto group = screen->cbegin(); group != screen->cend(); ++group) {
+            if (!colors.contains(group.key())) {
+                colors.insert(group.key(), QColor::fromHsv((185 + 137 * colors.size()) % 360, 160, 255));
+            }
+            ReplicaLayoutPreviewGroup item;
+            item.color = colors.value(group.key());
+            QList<ReplicaId> members;
+            for (const auto& member : group.value()) {
+                members.append(member.id);
+                item.windows.append(member.geometry);
+                item.constraints.append(member.constraint);
+                item.labels.append(member.label);
+            }
+            original.append(item.windows);
+            constraints.append(item.constraints);
+            ids.append(members);
+            preview.append(item);
+        }
+        const auto layout = optimizeReplicaLayout(original, screen.key()->availableGeometry(), constraints);
+        if (!layout) {
+            statusBar()->showMessage(QStringLiteral("当前屏幕无法排下所有小窗，请隐藏部分小窗后重试。"), 6000);
+            return;
+        }
+        for (qsizetype i = 0; i < layout->size(); ++i) {
+            preview[firstGroup + i].windows = layout->at(i);
+        }
+    }
+    const auto apply = [this, visibleGroups, groups, ids](const ReplicaLayout& targets) {
+        if (closing_ || replicaRestore_->inProgress() || visibleGroups() != groups) {
+            statusBar()->showMessage(QStringLiteral("小窗已变化，请重新预览布局。"), 4000);
+            return;
+        }
+        qsizetype count = 0;
+        for (qsizetype group = 0; group < ids.size(); ++group) {
+            for (qsizetype i = 0; i < ids[group].size(); ++i) {
+                windows_.value(ids[group][i])->setGeometry(targets[group][i]);
+                ++count;
+            }
+        }
+        statusBar()->showMessage(QStringLiteral("已整理 %1 个小窗。").arg(count), 3000);
+    };
+    if (!showReplicaLayoutPreview(this, preview, apply)) {
+        statusBar()->showMessage(QStringLiteral("无法获取屏幕画面，请重试。"), 4000);
+    }
+}
 
 void MainWindow::reorderReplicaRow(ReplicaId sourceId, ReplicaId targetId, bool insertAfter)
 {
@@ -18,6 +127,7 @@ QWidget* MainWindow::buildReplicaListPage()
     connect(statisticsCoordinator_, &StatisticsCoordinator::workloadChanged,
         replicaListPage_, &ReplicaListPage::refreshSourceWorkload);
     connect(replicaListPage_, &ReplicaListPage::persistRequested, this, &MainWindow::schedulePersistReplicas);
+    connect(replicaListPage_, &ReplicaListPage::optimizeLayoutRequested, this, &MainWindow::previewReplicaLayout);
     connect(replicaListPage_, &ReplicaListPage::sizeLockChanged, this, [this](bool locked) {
         config_.lockReplicaSize = locked;
         config_.lockedReplicaSizeIds.clear();

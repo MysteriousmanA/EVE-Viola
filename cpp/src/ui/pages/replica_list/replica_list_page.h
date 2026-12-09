@@ -33,6 +33,7 @@ class ReplicaListPage final : public QWidget
     void refreshReplicaListSize();
     void synchronizeReplicaGroupCollapse(ReplicaId id, bool collapsed);
   signals:
+    void optimizeLayoutRequested();
     void sizeLockChanged(bool locked);
     void persistRequested();
 

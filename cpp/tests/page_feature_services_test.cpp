@@ -7,12 +7,124 @@
 #include "features/page_partition/page_partition_model.h"
 #include "features/expedition_timing/expedition_timing_service.h"
 #include "features/replica_list/statistics_workload_estimator.h"
+#include "features/replica_list/replica_layout.h"
 #include "features/desktop_pet/desktop_pet_settings_store.h"
 
 class PageFeatureServicesTest final : public QObject
 {
     Q_OBJECT
   private slots:
+    void layoutKeepsIndependentRegionGridsOnTheSameScreen()
+    {
+        const QRect screen(-1280, 40, 1280, 760);
+        const ReplicaLayout input{
+            {{-810, 102, 95, 52}, {-607, 99, 91, 52}, {-706, 104, 96, 51},
+             {-806, 155, 90, 56}, {-710, 158, 94, 50}, {-610, 154, 90, 51}},
+            {{-710, 110, 64, 45}, {-712, 162, 64, 45}, {-707, 212, 64, 45},
+             {-708, 261, 64, 45}, {-711, 310, 64, 45}},
+            {{-680, 148, 42, 42}}};
+        const auto layout = optimizeReplicaLayout(input, screen);
+        QVERIFY(layout);
+        const auto& local = layout->at(0);
+        QCOMPARE(local[0].top(), local[1].top());
+        QCOMPARE(local[1].top(), local[2].top());
+        QCOMPARE(local[3].top(), local[4].top());
+        QCOMPARE(local[4].top(), local[5].top());
+        QCOMPARE(local[0].left(), local[3].left());
+        QCOMPARE(local[2].left(), local[4].left());
+        QCOMPARE(local[1].left(), local[5].left());
+        QVERIFY(local[0].left() < local[2].left() && local[2].left() < local[1].left());
+        const auto& waves = layout->at(1);
+        for (int i = 1; i < waves.size(); ++i) {
+            QCOMPARE(waves[i].left(), waves.first().left());
+            QVERIFY(waves[i].top() > waves[i - 1].bottom());
+        }
+        QCOMPARE(layout->last(), input.last());
+        QList<QRect> occupied;
+        for (int group = 0; group < input.size(); ++group) {
+            for (int i = 0; i < input[group].size(); ++i) {
+                const auto rect = layout->at(group)[i];
+                QCOMPARE(rect.size(), input[group][i].size());
+                QVERIFY(screen.contains(rect));
+                for (const auto& other : occupied) { QVERIFY(!other.intersects(rect)); }
+                occupied.append(rect);
+            }
+        }
+        QVERIFY(optimizeReplicaLayout(*layout, screen) == layout);
+    }
+    void layoutKeepsEmptyCellsAndFitsStackedWindowsAtScreenEdges()
+    {
+        const ReplicaLayout sparse{{{5, 8, 60, 40}, {70, 10, 60, 40}, {72, 58, 60, 40}}};
+        const auto aligned = optimizeReplicaLayout(sparse, QRect(0, 0, 200, 150));
+        QVERIFY(aligned);
+        QCOMPARE(aligned->first()[0].top(), aligned->first()[1].top());
+        QCOMPARE(aligned->first()[1].left(), aligned->first()[2].left());
+
+        const QRect stacked(95, 90, 50, 50);
+        const ReplicaLayout pile{{stacked, stacked, stacked, stacked}};
+        const auto packed = optimizeReplicaLayout(pile, QRect(0, 0, 100, 100));
+        QVERIFY(packed);
+        const QList<QRect> expected{{0, 0, 50, 50}, {50, 0, 50, 50},
+                                    {0, 50, 50, 50}, {50, 50, 50, 50}};
+        QCOMPARE(packed->first(), expected);
+        QVERIFY(!optimizeReplicaLayout(pile, QRect(0, 0, 99, 100)));
+    }
+    void movingGroupsSnapsFlushAndKeepsTheWholeFrameInsideTheScreen()
+    {
+        const QRect screen(-800, 30, 800, 600);
+        const QList<QRect> group{{-700, 100, 100, 60}, {-600, 100, 100, 60}};
+        const QRect other(-400, 120, 120, 100);
+        for (const QPoint delta : {QPoint(96, 18), QPoint(111, 20)}) {
+            const auto moved = moveReplicaGroup(group, delta, screen, {other});
+            QCOMPARE(replicaGroupBounds(moved), QRect(-600, 120, 200, 60));
+            QCOMPARE(moved[0].right() + 1, moved[1].left());
+            QCOMPARE(moved[1].right() + 1, other.left());
+        }
+        const auto clamped = moveReplicaGroup(group, {-900, -500}, screen, {other});
+        QCOMPARE(replicaGroupBounds(clamped).topLeft(), screen.topLeft());
+    }
+    void scalingKeepsOppositeCornerAndStopsAtNeighborsAndMinimumSize()
+    {
+        const QRect screen(0, 0, 800, 600);
+        const QList<QRect> group{{100, 100, 120, 80}, {220, 100, 120, 80}};
+        const QList<ReplicaSizeConstraint> limits(2, ReplicaSizeConstraint{{45, 30}, 1.5});
+        const auto smaller = resizeReplicaGroup(group, limits, Qt::TopEdge | Qt::LeftEdge,
+                                                {600, 200}, screen, {});
+        QCOMPARE(smaller[0].size(), QSize(45, 30));
+        QCOMPARE(smaller[1].size(), QSize(45, 30));
+        QCOMPARE(smaller[1].bottomRight(), group[1].bottomRight());
+        QCOMPARE(smaller[0].right() + 1, smaller[1].left());
+
+        const QRect other(400, 0, 100, 500);
+        const auto larger = resizeReplicaGroup(group, limits, Qt::RightEdge, {500, 0}, screen, {other});
+        QCOMPARE(replicaGroupBounds(larger), QRect(100, 90, 300, 100));
+        QCOMPARE(larger[0].size(), QSize(150, 100));
+        QCOMPARE(larger[1].right() + 1, other.left());
+    }
+    void scaledRowsUseRoundedSourceHeightsAndKeepSharedEdges()
+    {
+        const QList<QRect> group{{10, 10, 101, 57}, {10, 67, 101, 57}};
+        const QList<ReplicaSizeConstraint> limits(2, ReplicaSizeConstraint{{54, 30}, 16.0 / 9});
+        const auto scaled = resizeReplicaGroup(group, limits, Qt::BottomEdge | Qt::RightEdge,
+                                               {101, 114}, QRect(0, 0, 500, 500), {});
+        QCOMPARE(scaled[0], QRect(10, 10, 202, 114));
+        QCOMPARE(scaled[1], QRect(10, 124, 202, 114));
+        const auto limited = resizeReplicaGroup(group, limits, Qt::BottomEdge | Qt::RightEdge,
+                                                {1000, 1000}, QRect(0, 0, 500, 210), {});
+        QCOMPARE(limited[0].bottom() + 1, limited[1].top());
+        QCOMPARE(limited[1].bottom(), 209);
+        QCOMPARE(limited[1].height(), qRound(limited[1].width() * 9.0 / 16));
+    }
+    void crowdedScreenOffersASmallerPreviewWithinMinimumSizes()
+    {
+        const ReplicaLayout input{{{0, 0, 200, 100}, {200, 0, 200, 100}}};
+        const QList<ReplicaSizeConstraint> limits(2, ReplicaSizeConstraint{{60, 30}, 2.0});
+        const auto fit = optimizeReplicaLayout(input, QRect(0, 0, 300, 220), {limits});
+        QVERIFY(fit);
+        QCOMPARE(fit->first()[0].size(), QSize(150, 75));
+        QCOMPARE(fit->first()[0].right() + 1, fit->first()[1].left());
+        QVERIFY(!optimizeReplicaLayout(input, QRect(0, 0, 119, 59), {limits}));
+    }
     void identicalPetSettingsDoNotRewriteFile()
     {
         QTemporaryDir directory;

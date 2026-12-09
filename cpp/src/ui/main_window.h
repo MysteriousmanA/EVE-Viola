@@ -115,6 +115,7 @@ private:
     void applyRuntimePolicy();
     void schedulePersistReplicas();
     void refreshReplicaListSize();
+    void previewReplicaLayout();
     void scheduleReplicaOverlapOrder();
     void synchronizeReplicaOverlapOrder();
     void refreshReplicaGroups();
