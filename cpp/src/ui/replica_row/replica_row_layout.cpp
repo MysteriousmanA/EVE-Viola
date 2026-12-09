@@ -136,6 +136,7 @@ void ReplicaRow::buildRowLayout()
     layout->addWidget(contentHost_, 1);
     collapsedPixelStatistics_ = new QLabel;
     collapsedPixelStatistics_->setObjectName(QStringLiteral("collapsedPixelStatistics"));
+    collapsedPixelStatistics_->setTextFormat(Qt::PlainText);
     collapsedPixelStatistics_->setWordWrap(true);
     collapsedPixelStatistics_->setAlignment(Qt::AlignCenter);
     collapsedPixelStatistics_->installEventFilter(this);

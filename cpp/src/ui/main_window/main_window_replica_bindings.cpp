@@ -1,5 +1,6 @@
 #include "ui/main_window.h"
 
+#include "runtime/replica_color_logic_target.h"
 #include "ui/desktop_pet_page.h"
 #include "ui/radial_switch_overlay.h"
 #include "ui/replica_row.h"
@@ -150,6 +151,8 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &ReplicaWindow::statisticsIntervalChanged,
         this,
         [this](int) { refreshReplicaGroups(); });
+    connect(window->colorLogicTarget(), &ReplicaColorLogicTarget::activeColorsUpdated,
+        row, &ReplicaRow::setStatisticsColors);
     connect(
         window,
         &ReplicaWindow::colorStatisticsChanged,

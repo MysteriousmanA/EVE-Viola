@@ -5,7 +5,9 @@
 #include <QColor>
 #include <QFrame>
 #include <QPoint>
+#include <QPointer>
 #include <QSize>
+#include <QStringList>
 
 #include "config/app_config.h"
 #include "platform/native_gateway.h"
@@ -35,6 +37,7 @@ public:
     [[nodiscard]] bool samplingActive() const noexcept { return samplingActive_; }
     void setCollapsedStatistics(int active, int total, const QString& details,
                                 const StatisticsWorkloadEstimate& workload);
+    void setCollapsedMembers(const QList<ReplicaRow*>& members);
     [[nodiscard]] QString currentRegionPresetName() const noexcept;
     [[nodiscard]] QString currentRegionFilterName() const;
     [[nodiscard]] QComboBox* sourceCombo() const noexcept;
@@ -67,6 +70,7 @@ signals:
     void syncToRequested();
     void statisticsIntervalChanged(int milliseconds);
     void samplingActiveChanged();
+    void pixelCountsChanged();
     void replicaVisibilityChanged(bool visible);
     void saveRegionPresetRequested();
     void regionRecaptureRequested();
@@ -97,6 +101,8 @@ private:
     void initializeStatisticsControls();
     void updateCollapsedStatus(int active, int total, const QString& details);
     void refreshStatisticsLabels();
+    void refreshCollapsedCounts();
+    QString pixelCountsText();
     void initializeVisibilityControls();
     void buildContentLayout();
     void initializeActionControls();
@@ -136,10 +142,14 @@ private:
     bool collapsed_{false};
     QWidget* pixelStatisticsHost_{};
     QLabel* collapsedPixelStatistics_{};
+    QList<QPointer<ReplicaRow>> collapsedPeers_;
+    QString cachedPixelCounts_;
+    QStringList pixelColorNames_;
+    QString customColorDetails_;
     QList<QLabel*> pixelStatisticsLabels_;
     std::optional<PixelStatistics> latestStatistics_;
     QList<qsizetype> displayedStatisticsCounts_;
-    QList<PixelColorTarget> statisticsColors_{defaultPixelColorTargets()};
+    QList<PixelColorTarget> statisticsColors_;
     QComboBox* statisticsInterval_{};
     QLabel* statisticsStatus_{};
     QLabel* collapsedStatisticsStatus_{};

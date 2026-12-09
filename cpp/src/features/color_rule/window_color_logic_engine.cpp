@@ -212,6 +212,24 @@ QList<PixelColorTarget> WindowColorLogicEngine::requiredColors(const QString& id
     }
     return {};
 }
+QList<PixelColorTarget> WindowColorLogicEngine::activeColors(const QString& id) const
+{
+    // The sampler also prepares inactive jump targets. Only show current readers.
+    const auto input = inputs_.constFind(id);
+    if (input == inputs_.cend()) { return {}; }
+    QList<PixelColorTarget> colors;
+    for (const auto index : input->rules) {
+        const auto& state = states_.at(index);
+        if (!state.active) { continue; }
+        for (const auto& [replicaId, condition] : state.conditions) {
+            if (replicaId == id && condition && pixelColorValue(condition->target.color).isValid()) {
+                colors.append(condition->target);
+            }
+        }
+    }
+    // Normalization deduplicates color/tolerance pairs but defaults an empty list to three presets.
+    return colors.isEmpty() ? colors : normalizedPixelColorTargets(colors);
+}
 int WindowColorLogicEngine::triggerCount(int number) const
 {
     const auto index = stateIndexes_.constFind(number);

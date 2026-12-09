@@ -1920,7 +1920,7 @@ private slots:
         {
             MainWindow manager(gateway, path);
             for (auto* row : manager.replicaRows()) {
-                QCOMPARE(row->statisticsColors(), initial.colorTolerances);
+                QVERIFY(row->statisticsColors().isEmpty());
                 QVERIFY(!row->findChild<QPushButton*>(QStringLiteral("statisticsColors")));
             }
             auto* settings = manager.findChild<QPushButton*>(QStringLiteral("colorToleranceSettings"));
@@ -1950,7 +1950,7 @@ private slots:
                 });
                 settings->click();
                 for (auto* row : manager.replicaRows()) {
-                    QCOMPARE(row->statisticsColors(), save ? expected : initial.colorTolerances);
+                    QVERIFY(row->statisticsColors().isEmpty());
                 }
                 for (auto* window : manager.replicaWindows()) {
                     QCOMPARE(window->statisticsColors(), save ? expected : initial.colorTolerances);
@@ -1963,7 +1963,7 @@ private slots:
         QCOMPARE(saved.colorTolerances, initial.colorTolerances);
         QCOMPARE(saved.regionPresets.first().colorTolerances, expected);
         MainWindow restored(gateway, path);
-        for (auto* row : restored.replicaRows()) { QCOMPARE(row->statisticsColors(), expected); }
+        for (auto* row : restored.replicaRows()) { QVERIFY(row->statisticsColors().isEmpty()); }
         for (auto* window : restored.replicaWindows()) { QCOMPARE(window->statisticsColors(), expected); }
     }
 
@@ -2152,6 +2152,7 @@ private slots:
     void replicaRowShowsThreePresetsAndCanDisplayCustomColorCounts()
     {
         ReplicaRow row(1);
+        row.setStatisticsColors(defaultPixelColorTargets());
         row.show();
         QVERIFY(row.statisticsColors() == defaultPixelColorTargets());
         auto* blue = row.findChild<QLabel*>(QStringLiteral("bluePixelPercentage"));
@@ -2164,9 +2165,10 @@ private slots:
         row.setColorStatistics(calculatePixelStatistics(image, std::nullopt, row.statisticsColors()));
         auto* label = row.findChild<QLabel*>(QStringLiteral("customPixelCount0"));
         QVERIFY(label);
-        QCOMPARE(label->text(), QStringLiteral("#123456像素：2"));
+        QCOMPARE(label->text(), QStringLiteral("蓝色*像素：2"));
+        QVERIFY(label->toolTip().contains(QStringLiteral("#123456")));
         row.clearPixelStatistics();
-        QCOMPARE(label->text(), QStringLiteral("#123456像素：--"));
+        QCOMPARE(label->text(), QStringLiteral("蓝色*像素：--"));
     }
 
     void copiedStateAndHiddenGeometryEditsPersistFromTheController()
@@ -2653,6 +2655,7 @@ private slots:
     void replicaRowDisplaysPixelStatisticsAndUnavailableState()
     {
         ReplicaRow row(2);
+        row.setStatisticsColors(defaultPixelColorTargets());
         row.show();
         auto* red = row.findChild<QLabel*>(QStringLiteral("redPixelPercentage"));
         auto* white = row.findChild<QLabel*>(QStringLiteral("whitePixelPercentage"));
@@ -2674,6 +2677,7 @@ private slots:
     {
         QStackedWidget pages;
         auto* row = new ReplicaRow(1);
+        row->setStatisticsColors(defaultPixelColorTargets());
         pages.addWidget(row);
         pages.addWidget(new QWidget);
         pages.show();
@@ -2703,6 +2707,7 @@ private slots:
     void collapsedStatisticsResumeWithLatestResultAndUnavailableState()
     {
         ReplicaRow row(1);
+        row.setStatisticsColors(defaultPixelColorTargets());
         row.show();
         auto* red = row.findChild<QLabel*>(QStringLiteral("redPixelPercentage"));
         QVERIFY(red);
@@ -2738,6 +2743,103 @@ private slots:
         QCOMPARE(red->text(), QStringLiteral("红色像素：--"));
     }
 
+    void replicaCountsFollowActiveConditionsAcrossSwitchesAndGroupedRows()
+    {
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, freshConfigPath());
+        auto* a = manager.createReplica();
+        auto* b = manager.createReplica();
+        const WindowInfo source{123, QStringLiteral("EVE Online - Alpha")};
+        a->selectSource(source);
+        b->selectSource(source);
+        manager.show();
+        auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+        QVERIFY(tabs);
+        tabs->setCurrentIndex(1);
+        auto* row = manager.replicaRows().first();
+        auto* summary = row->findChild<QLabel*>(QStringLiteral("collapsedPixelStatistics"));
+        QVERIFY(summary);
+        row->setCollapsed(true);
+        QVERIFY(summary->isVisible());
+        QVERIFY(summary->text().isEmpty());
+
+        ColorRule red;
+        red.number = 1;
+        red.targetReplicaId = "A";
+        red.windowConditions = {{QStringLiteral("红色"), ">999", -1, "A"},
+                                {QStringLiteral("#12AB56"), ">999", 8, "B"}};
+        auto next = red;
+        next.number = 2;
+        next.enabled = false;
+        next.windowConditions = {{QStringLiteral("#12ab56"), ">999", 16, "A"}};
+        auto duplicate = red;
+        duplicate.number = 3;
+        duplicate.windowConditions.removeFirst();
+        auto* runtime = manager.findChild<WindowColorLogicRuntime*>();
+        QVERIFY(runtime);
+        runtime->configure({red, next, duplicate}, {{"A", {1, 2}}});
+        runtime->attach("A", a->colorLogicTarget());
+        runtime->attach("B", b->colorLogicTarget());
+        PixelStatistics sample{100, 0, 42, 5};
+        sample.colors = {{{QStringLiteral("#12ab56"), 8}, 7}, {{QStringLiteral("#12ab56"), 16}, 19}};
+        emit a->colorStatisticsChanged(sample);
+        emit b->colorStatisticsChanged(sample);
+        QCOMPARE(summary->text().count(QStringLiteral("像素")), 2);
+        QVERIFY(summary->text().contains(QStringLiteral("红色像素：0")));
+        QVERIFY(summary->text().contains(QStringLiteral("绿色*像素：7")));
+        QVERIFY(summary->toolTip().contains(QStringLiteral("#12ab56")));
+        QCOMPARE(summary->text().count(QLatin1Char('\n')), 1);
+
+        // Switching readers keeps the sample when the background targets are unchanged.
+        emit a->sharedLogicToggleRequested();
+        QVERIFY(!summary->text().contains(QStringLiteral("红色")));
+        QVERIFY(summary->text().contains(QStringLiteral("绿色*像素：19")));
+        emit b->pixelStatisticsUnavailable();
+        QVERIFY(summary->text().contains(QStringLiteral("绿色*像素：--")));
+        row->setCollapsed(false);
+        QVERIFY(!row->findChild<QLabel*>(QStringLiteral("redPixelPercentage")));
+        auto* custom = row->findChild<QLabel*>(QStringLiteral("customPixelCount0"));
+        QVERIFY(custom && custom->isVisible());
+        QCOMPARE(custom->text(), QStringLiteral("绿色*像素：19"));
+        row->setCollapsed(true);
+        runtime->configure({});
+        QVERIFY(summary->text().isEmpty());
+        QVERIFY(summary->toolTip().isEmpty());
+        manager.close();
+    }
+
+    void customPixelNamesDistinguishPresetsAndSimilarShades()
+    {
+        ReplicaRow row(1);
+        const QList<PixelColorTarget> targets{
+            {QStringLiteral("红色"), 12}, {QStringLiteral("#ff0000"), 0},
+            {QStringLiteral("#12ab56"), 8}, {QStringLiteral("#00ff00"), 16},
+            {QStringLiteral("#ffffff"), 0}, {QStringLiteral("#888888"), 0},
+            {QStringLiteral("#000000"), 0}};
+        row.setStatisticsColors(targets);
+        PixelStatistics sample;
+        for (qsizetype i = 0; i < targets.size(); ++i) { sample.colors.append({targets[i], i}); }
+        row.setColorStatistics(sample);
+        row.show();
+        auto* preset = row.findChild<QLabel*>(QStringLiteral("redPixelPercentage"));
+        auto* custom = row.findChild<QLabel*>(QStringLiteral("customPixelCount1"));
+        QVERIFY(preset && custom);
+        QCOMPARE(preset->text(), QStringLiteral("红色像素：0"));
+        QCOMPARE(custom->text(), QStringLiteral("红色*像素：1"));
+        QVERIFY(custom->toolTip().contains(QStringLiteral("#ff0000")));
+        row.setCollapsed(true);
+        auto* summary = row.findChild<QLabel*>(QStringLiteral("collapsedPixelStatistics"));
+        QVERIFY(summary);
+        QCOMPARE(summary->text(), QStringLiteral(
+            "红色像素：0    红色*像素：1    绿色*1像素：2    绿色*2像素：3    "
+            "白色*像素：4    灰色*像素：5    黑色*像素：6"));
+        QVERIFY(summary->toolTip().contains(QStringLiteral("绿色*1（自定义）  #12ab56  RGB 每通道容差 8")));
+        QVERIFY(summary->toolTip().contains(QStringLiteral("绿色*2（自定义）  #00ff00  RGB 每通道容差 16")));
+        row.setStatisticsColors({targets[2]});
+        QCOMPARE(summary->text(), QStringLiteral("绿色*像素：2"));
+        QVERIFY(!summary->toolTip().contains(QStringLiteral("#00ff00")));
+    }
+
     void collapsedStatisticsUseConfiguredColorTolerances()
     {
         ReplicaRow row(1);
@@ -2765,7 +2867,7 @@ private slots:
             }.join(QStringLiteral("    "));
         };
         const QString expected = QStringLiteral(
-            "红色像素：1    白色像素：2    蓝色像素：3    #123456像素：4");
+            "红色像素：1    白色像素：2    蓝色像素：3    蓝色*像素：4");
         QCOMPARE(expandedText(), expected);
         row.setCollapsed(true);
         QCOMPARE(summary->text(), expected);
@@ -2777,12 +2879,13 @@ private slots:
         row.setCollapsed(true);
         row.clearPixelStatistics();
         QCOMPARE(summary->text(), QStringLiteral(
-            "红色像素：--    白色像素：--    蓝色像素：--    #123456像素：--"));
+            "红色像素：--    白色像素：--    蓝色像素：--    蓝色*像素：--"));
     }
 
     void changingHiddenStatisticsColorsInvalidatesOldDisplayCache()
     {
         ReplicaRow row(1);
+        row.setStatisticsColors(defaultPixelColorTargets());
         row.show();
         row.setPixelStatistics(12, 3);
         row.hide();
@@ -2793,9 +2896,9 @@ private slots:
         QImage image(2, 1, QImage::Format_RGB32);
         image.fill(QColor(target.color));
         row.setColorStatistics(calculatePixelStatistics(image, std::nullopt, {target}));
-        QCOMPARE(custom->text(), QStringLiteral("#123456像素：--"));
+        QCOMPARE(custom->text(), QStringLiteral("蓝色*像素：--"));
         row.show();
-        QCOMPARE(custom->text(), QStringLiteral("#123456像素：2"));
+        QCOMPARE(custom->text(), QStringLiteral("蓝色*像素：2"));
         row.hide();
         row.clearPixelStatistics();
         row.setStatisticsColors(defaultPixelColorTargets());

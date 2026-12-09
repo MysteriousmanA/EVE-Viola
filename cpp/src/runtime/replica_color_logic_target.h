@@ -26,6 +26,7 @@ public:
     virtual void clearPopups() = 0;
 
 signals:
+    void activeColorsUpdated(const QList<PixelColorTarget>& colors);
     void statisticsAvailable(const PixelStatistics& statistics);
     void statisticsUnavailable();
     void sourceChanged();

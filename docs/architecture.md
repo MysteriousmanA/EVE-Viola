@@ -91,8 +91,8 @@ Windows 快捷键运行时模块编入 `eve_viola_cpp_core`，与编入 domain �
 与 `PixelStatistics` 结果类型。后续修改颜色阈值、分类规则或扫描算法优先修改该文件。
 `pixel_statistics.cpp` 提供预设颜色名称、颜色目标规范化与计数查询，`pixel_statistics.h` 兼容包含计算器接口。
 `PixelColorTarget` 用颜色名称或 `#RRGGBB` 与容差标识一个统计目标；默认目标为红、白、蓝。
-小窗的显示目标保存在 `ReplicaConfig::statisticsColors`，规则条件单独保存颜色和容差。
-统计注册合并显示目标与两槽位规则所需目标，同源批次再合并目标集合，仍然每个区域只扫描一次。
+小窗列表从 `WindowColorLogicEngine::activeColors` 获取当前生效条件在各小窗使用的颜色和容差。折叠时按筛选后的成员分别展示计数。
+统计注册仍合并 `ReplicaConfig::statisticsColors` 与规则所需目标，保留跳转和中键切换可能需要的颜色。同源批次再合并目标集合，每个区域只扫描一次。
 修改颜色或容差会更新注册版本，丢弃旧任务的结果。`ui/pixel_color_editor.cpp` 为小窗颜色设置和规则编辑共享选色、色值输入与容差控件。
 `NativeGateway` 截图后调用计算器，`StatisticsCoordinator` 负责调度，图色状态机负责
 消费结果；计算器不依赖这三者或任何 QWidget。
@@ -116,7 +116,7 @@ Windows 快捷键运行时模块编入 `eve_viola_cpp_core`，与编入 domain �
 | `replica_row_source.cpp` | 源窗口下拉框、来源名称显示、重名 HWND 区分与选中项保留 |
 | `replica_row_region.cpp` | 区域文本编辑、重截/保存按钮、预设选择与容差匹配 |
 | `replica_row_geometry.cpp` | 位置文本编辑、尺寸展示、缩放输入与焦点保护 |
-| `replica_row_statistics.cpp` | 可配置颜色的像素数量展示、选色与容差、统计间隔控件与信号 |
+| `replica_row_statistics.cpp` | 按生效条件展示像素数量、折叠组计数、统计间隔控件与信号 |
 | `replica_row_visibility.cpp` | 显示小窗开关 |
 | `replica_row_grouping.cpp` | 关闭/复制/折叠/同步动作、组代表呈现和性能估算文字 |
 | `replica_row_drag_drop.cpp` | 拖动手柄、MIME 数据与拖放排序请求 |

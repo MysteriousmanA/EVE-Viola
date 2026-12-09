@@ -226,6 +226,7 @@ void ReplicaListPage::refreshReplicaGroups()
             if (matchesCurrentFilters(row)) {
                 matchingRows.append(row);
             } else {
+                row->setCollapsedMembers({});
                 row->setVisible(false);
             }
         }
@@ -244,6 +245,7 @@ void ReplicaListPage::refreshReplicaGroups()
         for (int index = 0; index < matchingRows.size(); ++index) {
             auto *row = matchingRows[index];
             const bool representative = index == representativeIndex;
+            row->setCollapsedMembers(collapsed && representative ? matchingRows : QList<ReplicaRow *>{});
             row->setVisible(!collapsed || representative);
             row->setGroupPresentation(index, matchingRows.size(), representative);
         }

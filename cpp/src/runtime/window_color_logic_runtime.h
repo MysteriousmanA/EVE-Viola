@@ -28,7 +28,7 @@ private:
     struct Pending { ColorRule rule; QString target; bool executing{}; };
     [[nodiscard]] std::optional<quintptr> sourceForReplica(const QString& id) const;
     void refreshAccountTriggers();
-    QList<PixelColorTarget> samplingColors(const QString& id) const;
+    void syncSampling(const QString& id, ReplicaColorLogicTarget* target);
     void syncSampling();
     void observe(const QString& id, const PixelStatistics& statistics);
     void invalidate(const QString& id);

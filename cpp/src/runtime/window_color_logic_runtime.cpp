@@ -37,10 +37,11 @@ void WindowColorLogicRuntime::configure(const QList<ColorRule>& rules,
     syncSampling();
     refresh();
 }
-QList<PixelColorTarget> WindowColorLogicRuntime::samplingColors(const QString& id) const
+void WindowColorLogicRuntime::syncSampling(const QString& id, ReplicaColorLogicTarget* target)
 {
-    if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb) { return {}; }
-    return engine_.requiredColors(id);
+    const bool paused = stopped_ || mode_ == DesktopPetMode::DoNotDisturb;
+    target->setRequiredColors(paused ? QList<PixelColorTarget>{} : engine_.requiredColors(id));
+    emit target->activeColorsUpdated(paused ? QList<PixelColorTarget>{} : engine_.activeColors(id));
 }
 void WindowColorLogicRuntime::syncSampling()
 {
@@ -48,7 +49,7 @@ void WindowColorLogicRuntime::syncSampling()
     // timers once after all affected windows have updated their registrations.
     const QScopedValueRollback guard(batchingRefresh_, true);
     for (auto it = targets_.cbegin(); it != targets_.cend(); ++it) {
-        if (it.value()) { it.value()->setRequiredColors(samplingColors(it.key())); }
+        if (it.value()) { syncSampling(it.key(), it.value()); }
     }
 }
 void WindowColorLogicRuntime::attach(const QString& id, ReplicaColorLogicTarget* target)
@@ -59,7 +60,7 @@ void WindowColorLogicRuntime::attach(const QString& id, ReplicaColorLogicTarget*
     if (targets_.contains(id)) { detach(id); }
     targets_.insert(id, target);
     target->enableSharedLogic();
-    target->setRequiredColors(samplingColors(id));
+    syncSampling(id, target);
     connect(target, &ReplicaColorLogicTarget::statisticsAvailable, this,
         [this, id](const PixelStatistics& statistics) { observe(id, statistics); });
     connect(target, &ReplicaColorLogicTarget::statisticsUnavailable, this, [this, id] { invalidate(id); });
@@ -87,6 +88,7 @@ void WindowColorLogicRuntime::detach(const QString& id)
         disconnect(target, nullptr, this, nullptr);
         target->clearPopups();
         if (!target->isClosing()) { target->setRequiredColors({}); }
+        emit target->activeColorsUpdated({});
         target->applyVisualState({});
     }
     invalidate(id);

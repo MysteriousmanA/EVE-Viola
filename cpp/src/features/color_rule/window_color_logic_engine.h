@@ -27,6 +27,7 @@ public:
     bool pending(quint64 token) const;
     [[nodiscard]] bool watches(const QString& replicaId) const { return inputs_.contains(replicaId); }
     QList<PixelColorTarget> requiredColors(const QString& replicaId) const;
+    QList<PixelColorTarget> activeColors(const QString& replicaId) const;
     int triggerCount(int ruleNumber) const;
 private:
     struct Sample { PixelStatistics statistics; qint64 expiresAt{}; };

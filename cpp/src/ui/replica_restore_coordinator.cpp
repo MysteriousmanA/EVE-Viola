@@ -130,7 +130,6 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         if (!window) { continue; }
         window->setStatisticsColors(config.statisticsColors);
         if (auto* row = rows_.value(replicaId, nullptr)) {
-            if (row->statisticsColors() != config.statisticsColors) { row->setStatisticsColors(config.statisticsColors); }
             row->sourceCombo()->setEnabled(false);
             row->sourceCombo()->setToolTip(QStringLiteral("源窗口由逻辑列表统一管理"));
         }
@@ -281,7 +280,6 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     }
     // Do not let a half-restored window enter the capture worker.
     window->setStatisticsInterval(kStatisticsIntervalDisabledMs);
-    row->setStatisticsColors(config.statisticsColors);
     window->setStatisticsColors(config.statisticsColors);
     if (sourceOverride != nullptr) {
         window->selectSource(*sourceOverride);

@@ -124,9 +124,7 @@ void MainWindow::refreshColorLogicWindows()
         const auto saved = replicaController_.desiredConfig(it.key());
         auto* row = rows_.value(it.key());
         const auto name = boundPresets.value(saved.id, row ? row->currentRegionPresetName() : QString{});
-        const auto targets = regionColorTolerances(config_, name);
-        it.value()->setStatisticsColors(targets);
-        if (row && row->statisticsColors() != targets) { row->setStatisticsColors(targets); }
+        it.value()->setStatisticsColors(regionColorTolerances(config_, name));
     }
     refreshLogicBindings();
     const auto ruleReferences = colorLogicReferencesByWindow(config_.colorRules);
