@@ -42,6 +42,9 @@ private:
         quint64 pending{};
         int count{};
         QList<WindowCondition> conditions;
+        QList<qint64> recentTriggers;
+
+        bool tryRecordTrigger(qint64 now);
     };
     bool conditionMet(const State& state, qint64 now) const;
     void refreshConditions(qint64 now);

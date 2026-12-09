@@ -247,6 +247,92 @@ private slots:
         QCOMPARE(engine.observe("A", {10, 2, 0}, 2, 100).size(), 1);
     }
 
+    void rollingLimitSurvivesRepeatedShieldCrossings() {
+        auto rule = jointRule();
+        rule.windowConditions.removeLast();
+        rule.triggerLimitSeconds = 60;
+        rule.triggerLimitCount = 2;
+        WindowColorLogicEngine engine;
+        engine.configure({rule});
+        const auto cross = [&](qint64 now) {
+            engine.observe("A", {10, 0, 0}, now - 1, 70000);
+            const auto triggers = engine.observe("A", {10, 2, 0}, now, 70000);
+            for (const auto& trigger : triggers) { engine.complete(trigger.token, true); }
+            return triggers.size();
+        };
+        QCOMPARE(cross(1000), 1);
+        QCOMPARE(cross(31000), 1);
+        QCOMPARE(cross(60999), 0);
+        QCOMPARE(engine.triggerCount(1), 2);
+        // Reverse wait never delivers a blocked crossing late.
+        QVERIFY(engine.observe("A", {10, 2, 0}, 61000, 70000).isEmpty());
+        QCOMPARE(cross(61001), 1);
+        QCOMPARE(cross(90998), 0);
+        QCOMPARE(cross(91000), 1);
+        QCOMPARE(engine.triggerCount(1), 4);
+    }
+    void limitedLoopResumesOnFreshSampleAndKeepsAccountsIndependent() {
+        auto rule = jointRule();
+        rule.windowConditions.removeLast();
+        rule.postTriggerAction = PostTriggerAction::Loop;
+        rule.triggerLimitSeconds = 10;
+        rule.triggerLimitCount = 1;
+        rule.definitionNumber = 7;
+        WindowColorLogicEngine engine;
+        engine.configure({rule});
+        const auto first = engine.observe("A", {10, 2, 0}, 0, 100);
+        QCOMPARE(first.size(), 1);
+        engine.complete(first.first().token, true);
+        engine.expire(100);
+        QVERIFY(!engine.nextExpiry());
+
+        auto other = rule;
+        other.number = 2;
+        other.windowConditions.first().replicaId = "B";
+        other.targetReplicaId = "B";
+        engine.configure({rule, other}, true);
+        QVERIFY(engine.observe("A", {10, 2, 0}, 200, 20000).isEmpty());
+        QCOMPARE(engine.observe("B", {10, 2, 0}, 200, 20000).size(), 1);
+        QVERIFY(engine.observe("A", {10, 2, 0}, 9999, 20000).isEmpty());
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 10000, 20000).size(), 1);
+        QCOMPARE(engine.triggerCount(1), 2);
+        QCOMPARE(engine.triggerCount(2), 1);
+    }
+    void notificationLimitSurvivesObservationResetWithoutCountingActions() {
+        auto rule = jointRule();
+        rule.windowConditions.removeLast();
+        rule.triggerLimitCount = 1;
+        WindowColorLogicEngine engine;
+        engine.configure({rule});
+        const auto first = engine.observe("A", {10, 2, 0}, 0, 100, true);
+        QCOMPARE(first.size(), 1);
+        engine.suppress(first.first().token);
+        engine.resetObservations();
+        QVERIFY(engine.observe("A", {10, 2, 0}, 1000, 100, true).isEmpty());
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 60000, 100, true).size(), 1);
+        QCOMPARE(engine.triggerCount(1), 0);
+    }
+    void limitedJumpWaitsForCapacityAndStillRequiresAMatch() {
+        auto rule = jointRule();
+        rule.windowConditions.removeLast();
+        rule.postTriggerAction = PostTriggerAction::Jump;
+        rule.jumpToRule = 2;
+        rule.triggerLimitCount = 1;
+        auto other = rule;
+        other.number = 2;
+        other.enabled = false;
+        WindowColorLogicEngine engine;
+        engine.configure({rule, other});
+        const auto first = engine.observe("A", {10, 2, 0}, 0, 90000);
+        QCOMPARE(first.size(), 1);
+        engine.complete(first.first().token, true);
+        QVERIFY(engine.ruleActive(2));
+        QVERIFY(engine.toggleRules(1, 2));
+        QVERIFY(engine.observe("A", {10, 2, 0}, 100, 90000).isEmpty());
+        QVERIFY(engine.ruleActive(1));
+        QVERIFY(engine.observe("A", {10, 0, 0}, 60000, 90000).isEmpty());
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 60001, 90000).size(), 1);
+    }
     void loopWaitsForCompletionAndNextSample() {
         auto r = jointRule(); r.postTriggerAction = PostTriggerAction::Loop;
         WindowColorLogicEngine e; e.configure({r});

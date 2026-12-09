@@ -43,6 +43,8 @@ private slots:
         rule.triggerCondition1 = {QStringLiteral("#abcdef"), QStringLiteral(">=2"), 15};
         rule.triggerCondition2 = {QStringLiteral("蓝色"), QStringLiteral("<10"), 0};
         rule.triggerConditionRelation = TriggerConditionRelation::Or;
+        rule.triggerLimitSeconds = 90;
+        rule.triggerLimitCount = 3;
         expected.colorRules.append(rule);
         QString error;
         QVERIFY2(store.save(expected, &error), qPrintable(error));
@@ -751,6 +753,8 @@ private slots:
         QCOMPARE(config.colorRules.size(), 1);
         const auto& rule = config.colorRules.first();
         QCOMPARE(rule.number, 5);
+        QCOMPARE(rule.triggerLimitCount, 0);
+        QCOMPARE(rule.triggerLimitSeconds, 60);
         QCOMPARE(rule.triggerCondition1.pixel, QStringLiteral("红色"));
         QCOMPARE(rule.triggerCondition1.expression, QStringLiteral(">=20"));
         QVERIFY(rule.triggerCondition2.isEmpty());

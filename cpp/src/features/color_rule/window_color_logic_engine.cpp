@@ -80,6 +80,18 @@ void WindowColorLogicEngine::refreshConditions(qint64 now)
     }
 }
 
+bool WindowColorLogicEngine::State::tryRecordTrigger(qint64 now)
+{
+    if (rule.triggerLimitCount <= 0) { return true; }
+    const auto cutoff = now - 1000LL * rule.triggerLimitSeconds;
+    while (!recentTriggers.isEmpty() && recentTriggers.first() <= cutoff) {
+        recentTriggers.removeFirst();
+    }
+    if (recentTriggers.size() >= rule.triggerLimitCount) { return false; }
+    recentTriggers.append(now);
+    return true;
+}
+
 QList<WindowLogicTrigger> WindowColorLogicEngine::observe(const QString& id,
     const PixelStatistics& statistics, qint64 now, int validityMs, bool notificationOnly)
 {
@@ -97,6 +109,13 @@ QList<WindowLogicTrigger> WindowColorLogicEngine::observe(const QString& id,
         state.met = met;
         if (!met) { state.replay = false; }
         if (trigger) {
+            if (!state.tryRecordTrigger(now)) {
+                // Edge-only alerts are dropped. Loops and jumps may act on a
+                // fresh matching sample once capacity returns, without a timer.
+                state.replay = !notificationOnly
+                    && state.rule.postTriggerAction != PostTriggerAction::ReverseWait;
+                continue;
+            }
             state.replay = false;
             state.pending = ++nextToken_;
             if (!notificationOnly) { ++state.count; }

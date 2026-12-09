@@ -139,6 +139,10 @@ void ColorRulePage::setRules(const QList<ColorRule> &rules)
             !rule.triggerFeedbackAudio.isEmpty()) {
             feedbackText = QStringLiteral("播放音频：%1").arg(rule.triggerFeedbackAudio);
         }
+        if (rule.triggerLimitCount > 0) {
+            feedbackText += QStringLiteral("\n%1 秒内最多 %2 次")
+                .arg(rule.triggerLimitSeconds).arg(rule.triggerLimitCount);
+        }
         table_->setItem(row, 5, item(feedbackText));
 
         table_->setItem(row, 6, item(rule.postTriggerAction == PostTriggerAction::Jump

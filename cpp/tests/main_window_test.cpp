@@ -2078,6 +2078,41 @@ private slots:
         QCOMPARE(edited->windowConditions.first().expression, QStringLiteral(">=2"));
     }
 
+    void colorRuleDialogEnablesRestoresAndDisablesTriggerLimit()
+    {
+        ReplicaConfig replica;
+        replica.id = QStringLiteral("shield");
+        ColorRule rule;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, replica.id}};
+        for (const bool enable : {true, false}) {
+            QTimer::singleShot(0, [enable] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                QTimer::singleShot(2000, dialog, &QDialog::reject);
+                auto* check = dialog->findChild<QCheckBox*>(QStringLiteral("triggerLimitEnabled"));
+                auto* seconds = dialog->findChild<QSpinBox*>(QStringLiteral("triggerLimitSeconds"));
+                auto* count = dialog->findChild<QSpinBox*>(QStringLiteral("triggerLimitCount"));
+                QVERIFY(check && seconds && count);
+                QCOMPARE(check->isChecked(), !enable);
+                QCOMPARE(seconds->value(), enable ? 60 : 90);
+                QCOMPARE(count->value(), enable ? 1 : 2);
+                check->click();
+                QCOMPARE(seconds->isEnabled(), enable);
+                QCOMPARE(count->isEnabled(), enable);
+                if (enable) {
+                    seconds->setValue(90);
+                    count->setValue(2);
+                }
+                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+            });
+            const auto edited = promptColorRule(nullptr, rule, {replica}, {}, {{replica.id, QStringLiteral("护盾")}});
+            QVERIFY(edited);
+            rule = *edited;
+            QCOMPARE(rule.triggerLimitSeconds, 90);
+            QCOMPARE(rule.triggerLimitCount, enable ? 2 : 0);
+        }
+    }
+
     void colorRuleDialogRestoresAndSavesConditionRelation_data()
     {
         QTest::addColumn<bool>("initialOr");
@@ -3085,6 +3120,7 @@ private slots:
         config.colorRules[0].triggerCondition2 = {
             QStringLiteral("白色"), QStringLiteral("<=5")};
         config.colorRules[0].triggerConditionRelation = TriggerConditionRelation::Or;
+        config.colorRules[0].triggerLimitCount = 1;
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
 
@@ -3125,7 +3161,7 @@ private slots:
         QVERIFY(rules->item(0, 2)->text().isEmpty());
         QCOMPARE(rules->item(0, 3)->text(), QStringLiteral("或（任一满足）"));
         QCOMPARE(rules->item(0, 4)->text(), QStringLiteral("无"));
-        QCOMPARE(rules->item(0, 5)->text(), QStringLiteral("弹窗"));
+        QCOMPARE(rules->item(0, 5)->text(), QStringLiteral("弹窗\n60 秒内最多 1 次"));
         QCOMPARE(rules->item(0, 6)->text(), QStringLiteral("正向循环"));
 
         QVERIFY(manager.findChild<QPushButton*>(QStringLiteral("addColorRule")) != nullptr);

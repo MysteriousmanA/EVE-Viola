@@ -43,6 +43,8 @@ QJsonObject colorRuleToJson(const ColorRule& rule)
              ? QStringLiteral("or") : QStringLiteral("and")},
         {QStringLiteral("triggerFeedbackType"), triggerFeedbackName(rule.triggerFeedback)},
         {QStringLiteral("triggerFeedbackAudio"), rule.triggerFeedbackAudio},
+        {QStringLiteral("triggerLimitSeconds"), rule.triggerLimitSeconds},
+        {QStringLiteral("triggerLimitCount"), rule.triggerLimitCount},
         {QStringLiteral("postTriggerAction"), postTriggerActionName(rule.postTriggerAction)},
     };
 }
@@ -104,6 +106,11 @@ QList<ColorRule> parseColorRules(const QJsonArray& array, int* nextNumber)
         rule.triggerFeedback =
             triggerFeedbackFromName(feedbackName).value_or(TriggerFeedback::None);
         rule.triggerFeedbackAudio = object.value(QStringLiteral("triggerFeedbackAudio")).toString();
+        rule.triggerLimitSeconds = qBound(1,
+            object.value(QStringLiteral("triggerLimitSeconds")).toInt(rule.triggerLimitSeconds),
+            ColorRule::maxLimitSeconds);
+        rule.triggerLimitCount = qBound(0,
+            object.value(QStringLiteral("triggerLimitCount")).toInt(), ColorRule::maxLimitCount);
         rule.postTriggerAction =
             postTriggerActionFromName(actionName).value_or(PostTriggerAction::Loop);
         if (rule.number > 0) {

@@ -127,6 +127,9 @@ struct ColorRuleWindowSwitch {
 };
 
 struct ColorRule {
+    static constexpr int maxLimitSeconds = 86400;
+    static constexpr int maxLimitCount = 10000;
+
     int number{};
     QString note;
     ColorRuleCondition triggerCondition1;
@@ -134,6 +137,8 @@ struct ColorRule {
     TriggerConditionRelation triggerConditionRelation{TriggerConditionRelation::And};
     TriggerFeedback triggerFeedback{TriggerFeedback::None};
     QString triggerFeedbackAudio;
+    int triggerLimitSeconds{60};
+    int triggerLimitCount{}; // Zero disables the rolling limit.
     PostTriggerAction postTriggerAction{PostTriggerAction::Loop};
     QList<ColorRuleCondition> windowConditions;
     QList<ColorRuleWindowSwitch> windowSwitches;

@@ -255,6 +255,32 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     form->addRow(QStringLiteral("条件关系"), relation);
     form->addRow(QStringLiteral("触发反馈"), feedback);
     form->addRow(QString{}, audioRow);
+    auto* limitEnabled = new QCheckBox(QStringLiteral("限制触发次数"));
+    limitEnabled->setObjectName(QStringLiteral("triggerLimitEnabled"));
+    limitEnabled->setChecked(initial.triggerLimitCount > 0);
+    auto* limitSeconds = new QSpinBox;
+    limitSeconds->setObjectName(QStringLiteral("triggerLimitSeconds"));
+    limitSeconds->setRange(1, ColorRule::maxLimitSeconds);
+    limitSeconds->setValue(initial.triggerLimitSeconds);
+    auto* limitCount = new QSpinBox;
+    limitCount->setObjectName(QStringLiteral("triggerLimitCount"));
+    limitCount->setRange(1, ColorRule::maxLimitCount);
+    limitCount->setValue(qMax(1, initial.triggerLimitCount));
+    auto* limitFields = new QWidget;
+    auto* limitRow = new QHBoxLayout(limitFields);
+    limitRow->setContentsMargins(0, 0, 0, 0);
+    limitRow->addWidget(new QLabel(QStringLiteral("任意")));
+    limitRow->addWidget(limitSeconds);
+    limitRow->addWidget(new QLabel(QStringLiteral("秒内最多触发")));
+    limitRow->addWidget(limitCount);
+    limitRow->addWidget(new QLabel(QStringLiteral("次（每个账号单独计数）")));
+    limitRow->addStretch();
+    limitFields->setEnabled(limitEnabled->isChecked());
+    QObject::connect(limitEnabled, &QCheckBox::toggled, limitFields, &QWidget::setEnabled);
+    const auto limitHelp = QStringLiteral("每次触发从当时起单独计时。达到上限后，即使条件反复满足，也不会触发反馈或执行触发后效果。");
+    limitEnabled->setToolTip(limitHelp);
+    limitFields->setToolTip(limitHelp);
+    form->addRow(limitEnabled, limitFields);
     auto* switchPage = new QWidget;
     auto* switchLayout = new QVBoxLayout(switchPage);
     auto* switchDescription = new QLabel(QStringLiteral(
@@ -451,6 +477,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     result.triggerConditionRelation = static_cast<TriggerConditionRelation>(relation->currentData().toInt());
     result.triggerFeedback = feedbackType;
     result.triggerFeedbackAudio = audioPath->text().trimmed();
+    result.triggerLimitSeconds = limitSeconds->value();
+    result.triggerLimitCount = limitEnabled->isChecked() ? limitCount->value() : 0;
     result.postTriggerAction = actionType;
     return result;
 }
