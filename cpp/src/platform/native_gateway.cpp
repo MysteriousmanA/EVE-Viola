@@ -14,6 +14,7 @@
 #endif
 
 #include "platform/window_catalog.h"
+#include "platform/capture_worker.h"
 #include "runtime/runtime_logger.h"
 #include "runtime/performance_recorder.h"
 
@@ -416,9 +417,29 @@ QList<std::optional<PixelStatistics>> NativeGateway::captureWindowStatisticsRequ
     // When any request needs the whole client, all scans can share its single readback.
     const bool full = uniqueRegions.contains(std::nullopt);
     std::optional<RegionFrame> tiles;
+    const auto regions = full ? QList<std::optional<QRect>>{std::nullopt} : uniqueRegions;
     if (readback_.enabled()) {
-        tiles = readback_.tryRead(functions_.readRegions, hwnd,
-            full ? QList<std::optional<QRect>>{std::nullopt} : uniqueRegions);
+        RegionReader reader = functions_.readRegions;
+        if (functions_.isolateStatistics) {
+            reader = [](auto source, const auto& areas) {
+                return readInCaptureWorker(true, source, areas);
+            };
+        }
+        tiles = readback_.tryRead(reader, hwnd, regions);
+    }
+    if (!tiles && functions_.isolateStatistics) {
+        EveCaptureMetrics metrics{};
+        const bool profile = PerformanceRecorder::enabled();
+        tiles = readInCaptureWorker(false, hwnd, regions, profile ? &metrics : nullptr);
+        const bool failed = !tiles->error.isEmpty();
+        if (profile) { recordCaptureMetrics(metrics, hwnd, failed ? -4 : 0); }
+        if (failed) {
+            RuntimeLogger::writeEvent(QStringLiteral("statistics_capture_failed"), {
+                {QStringLiteral("source_hwnd"), RuntimeLogger::formatWindowHandle(hwnd)},
+                {QStringLiteral("reason"), tiles->error},
+            });
+            throw NativeException(tiles->error, -4);
+        }
     }
     std::int32_t width = 0;
     std::int32_t height = 0;

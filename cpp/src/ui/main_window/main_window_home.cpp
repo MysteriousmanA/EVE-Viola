@@ -23,6 +23,11 @@ QWidget* MainWindow::buildHomePage()
 {
     homePage_ = new HomePage;
     homeController_ = new HomeController(*homePage_, config_, this);
+    const auto refreshSampling = [this] {
+        homePage_->setSamplingActive(statisticsCoordinator_->hasActiveSampling());
+    };
+    connect(statisticsCoordinator_, &StatisticsCoordinator::samplingChanged, this, refreshSampling);
+    refreshSampling();
     auto& readback = gateway_.regionReadback();
     readback.setEnabled(config_.useGraphicsCapture);
     connect(homePage_, &HomePage::graphicsCaptureChanged, this, [this](bool enabled) {

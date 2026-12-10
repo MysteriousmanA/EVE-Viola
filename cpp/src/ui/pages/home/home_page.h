@@ -16,6 +16,7 @@ class HomePage final : public QWidget
     void setPresets(const AppConfig &config);
     QLabel *countLabel() const noexcept { return countLabel_; }
     void setReplicaCount(int count);
+    void setSamplingActive(bool active);
     void setCaptureStatus(const QString &message);
   signals:
     void createRequested();
@@ -32,6 +33,7 @@ class HomePage final : public QWidget
 
   private:
     void buildPresetBar(int slot, QVBoxLayout *parent);
+    void refreshCaptureStatus();
     QLabel *countLabel_{};
     QButtonGroup *presetButtonGroup_{};
     QRadioButton *presetRadio_[kPresetCount]{};
@@ -39,6 +41,8 @@ class HomePage final : public QWidget
     QCheckBox *keepInTrayCheckBox_{};
     QComboBox *captureBackend_{};
     QLabel *captureStatus_{};
+    bool samplingActive_{};
+    QString lastCaptureStatus_;
     QCheckBox *restoreWindowsWithGameCheckBox_{};
     QCheckBox *raiseReplicaOnClickCheckBox_{};
 };

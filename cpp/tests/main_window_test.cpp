@@ -1403,6 +1403,65 @@ private slots:
         QCOMPARE(saved.logicBindings, bindings);
     }
 
+    void samplingResumesWhenThumbnailRecoversOnTheSameReplica()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        AppConfig config;
+        config.useGraphicsCapture = false;
+        config.regionPresets = {{QStringLiteral("shared"), QRect(0, 0, 2, 1), 1500}};
+        ColorRule rule;
+        rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), ">=3", -1,
+                                  logicRegionPresetId(QStringLiteral("shared"))}};
+        config.colorRules = {rule};
+        LogicBindingConfig binding;
+        binding.ruleNumber = rule.number;
+        binding.sourceTitle = QStringLiteral("EVE - A");
+        config.logicBindings = {binding};
+        QString error;
+        QVERIFY2(JsonConfigStore(directory.path()).save(config, &error), qPrintable(error));
+
+        const auto reset = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+            mockRejectedSource = 0;
+            mockCaptureWidth = mockCaptureHeight = 0;
+            mockCaptureColors.clear();
+        });
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        mockRejectedSource = 123;
+        mockCaptureWidth = 2;
+        mockCaptureHeight = 1;
+        mockCaptureColors.assign(2, qRgb(255, 0, 0));
+        auto api = functions();
+        api.createThumbnail = [](std::uintptr_t destination, std::uintptr_t source,
+                                 std::uintptr_t* handle) -> std::int32_t {
+            if (source == mockRejectedSource) { return -9; }
+            return ::create(destination, source, handle);
+        };
+        NativeGateway gateway(api);
+        MainWindow manager(gateway, directory.path());
+        auto* runtime = manager.findChild<LogicBindingRuntime*>();
+        QVERIFY(runtime);
+        QCOMPARE(manager.replicaWindows().size(), 1);
+        auto* window = manager.replicaWindows().first();
+        QVERIFY(!window->source());
+        QCOMPARE(runtime->statuses().value(binding.id), QStringLiteral("关联小窗尚未就绪"));
+        QSignalSpy samples(window, &ReplicaWindow::colorStatisticsChanged);
+
+        // Simulate the regular catalog notification, without forcing a logic refresh.
+        mockRejectedSource = 0;
+        emit gateway.windowCatalog().refreshed();
+        QVERIFY(window->source());
+        QCOMPARE(runtime->windowsForBinding(binding.id), QList<ReplicaWindow*>{window});
+        QTRY_VERIFY(!samples.isEmpty());
+        const auto sample = samples.first().first().value<PixelStatistics>();
+        QCOMPARE(sample.pixelCount, qsizetype{2});
+        QCOMPARE(sample.redCount, 2);
+    }
+
     void samplingStopsWhenLastBindingIsDisabledOrRemoved()
     {
         QTemporaryDir directory;
@@ -1434,6 +1493,9 @@ private slots:
         auto* status = manager.replicaRows().first()->findChild<QLabel*>(QStringLiteral("statisticsStatus"));
         QVERIFY(status);
         QCOMPARE(status->text(), QStringLiteral("统计中"));
+        auto* homeStatus = manager.findChild<QLabel*>(QStringLiteral("statisticsCaptureStatus"));
+        QVERIFY(homeStatus);
+        QVERIFY(!homeStatus->text().contains(QStringLiteral("没有采样任务")));
         auto* unbound = manager.createReplica();
         unbound->selectSource({123, a.sourceTitle});
         unbound->setStatisticsInterval(1500);
@@ -1488,9 +1550,11 @@ private slots:
         emit pet->accountLogicEnabledChanged(a.sourceTitle, false);
         QVERIFY(!timer->isActive());
         QCOMPARE(status->text(), QStringLiteral("未统计"));
+        QVERIFY(homeStatus->text().contains(QStringLiteral("没有采样任务")));
         emit pet->accountLogicEnabledChanged(a.sourceTitle, true);
         QVERIFY(timer->isActive());
         QCOMPARE(status->text(), QStringLiteral("统计中"));
+        QVERIFY(!homeStatus->text().contains(QStringLiteral("没有采样任务")));
         emit page->removeRequested(b.id);
         QVERIFY(!timer->isActive());
         QCOMPARE(status->text(), QStringLiteral("未统计"));
@@ -6171,6 +6235,51 @@ private slots:
         QVERIFY(checkBox != nullptr);
         QVERIFY(checkBox->isChecked());
         QVERIFY(manager.isVisible());
+    }
+
+    void homeCaptureStatusTracksSamplingAndBackendChanges()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* status = manager.findChild<QLabel*>(QStringLiteral("statisticsCaptureStatus"));
+        auto* backend = manager.findChild<QComboBox*>(QStringLiteral("statisticsCaptureBackend"));
+        QVERIFY(status && backend);
+        const auto inactive = status->text();
+        QVERIFY(inactive.contains(QStringLiteral("没有采样任务")));
+        QVERIFY(inactive.contains(QStringLiteral("统计间隔")));
+        auto& scheduler = *manager.statisticsCoordinator_;
+        auto& readback = gateway.regionReadback();
+        scheduler.upsert(1, 123, std::nullopt, 3000);
+        QCOMPARE(status->text(), QStringLiteral("等待下一次采样"));
+        scheduler.upsert(2, 123, std::nullopt, 3000);
+        scheduler.remove(1);
+        QCOMPARE(status->text(), QStringLiteral("等待下一次采样"));
+
+        // A queued message can arrive after the last registration disappears.
+        // An identical result after resuming will not emit another message.
+        const auto recent = QStringLiteral("最近采样使用 WGC");
+        emit readback.statusChanged(readback.generation(), recent);
+        scheduler.remove(2);
+        QCoreApplication::sendPostedEvents(&manager, QEvent::MetaCall);
+        QCOMPARE(status->text(), inactive);
+        scheduler.upsert(1, 123, std::nullopt, 3000);
+        QCOMPARE(status->text(), recent);
+        manager.homePage_->setConfig(manager.config_);
+        QCOMPARE(status->text(), recent);
+
+        emit readback.statusChanged(readback.generation(), recent);
+        backend->setCurrentIndex(1);
+        QCOMPARE(status->text(), QStringLiteral("已选择原方式"));
+        scheduler.remove(1);
+        QCOMPARE(status->text(), inactive);
+        backend->setCurrentIndex(0);
+        QCOMPARE(status->text(), inactive);
+        scheduler.upsert(1, 123, std::nullopt, 3000);
+        QCoreApplication::sendPostedEvents(&manager, QEvent::MetaCall);
+        QCOMPARE(status->text(), QStringLiteral("等待下一次采样"));
+        scheduler.remove(1);
     }
 
     void captureBackendSwitchPersistsWithoutRecreatingReplicas()

@@ -1,5 +1,6 @@
 // Desktop-only check. Use a covered, changing test window, never a game window.
 #include "platform/native_gateway.h"
+#include "platform/capture_worker.h"
 #include <QAbstractEventDispatcher>
 #include <QEventLoop>
 #include <QTimer>
@@ -27,6 +28,10 @@ public:
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && QByteArrayView(argv[1]) == "--capture-worker") {
+        QCoreApplication worker(argc, argv);
+        return runCaptureWorker();
+    }
     QApplication app(argc, argv);
     QTextStream out(stdout);
     Pattern window;
@@ -40,7 +45,9 @@ int main(int argc, char** argv)
     cover.show();
     cover.raise();
     if (!QTest::qWaitForWindowExposed(&cover)) { return 2; }
-    NativeGateway gateway;
+    auto functions = NativeFunctions::linked();
+    functions.isolateStatistics = true;
+    NativeGateway gateway(functions);
     QString status;
     QObject::connect(&gateway.regionReadback(), &RegionReadback::statusChanged, &app,
         [&](quint64, const QString& message) { status = message; });

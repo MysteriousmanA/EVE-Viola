@@ -44,7 +44,8 @@ struct NativeFunctions {
     decltype(&eve_viola_release_frame) releaseFrame{};
     decltype(&eve_viola_resume_thumbnail_source) resumeThumbnailSource{};
     QSize (*clientSize)(std::uintptr_t){};
-    RegionReader readRegions{}; // Optional test override for the WGC reader.
+    RegionReader readRegions{};
+    bool isolateStatistics{};
 
     static NativeFunctions linked() noexcept;
     [[nodiscard]] bool isComplete() const noexcept;

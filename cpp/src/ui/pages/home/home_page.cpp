@@ -107,14 +107,14 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
     captureStatus_ = new QLabel;
     captureStatus_->setObjectName(QStringLiteral("statisticsCaptureStatus"));
     captureStatus_->setWordWrap(true);
+    refreshCaptureStatus();
     captureRow->addWidget(captureLabel);
     captureRow->addWidget(captureBackend_);
     captureRow->addWidget(captureStatus_, 1);
     options->addLayout(captureRow);
     connect(captureBackend_, &QComboBox::currentIndexChanged, this, [this] {
-        const bool useWgc = captureBackend_->currentData().toBool();
-        setCaptureStatus(useWgc ? QStringLiteral("等待下一次采样") : QString{});
-        emit graphicsCaptureChanged(useWgc);
+        setCaptureStatus({});
+        emit graphicsCaptureChanged(captureBackend_->currentData().toBool());
     });
 
     auto *presetTitle = new QLabel(QStringLiteral("小窗布局预设"));
@@ -212,19 +212,40 @@ void HomePage::setPresets(const AppConfig &config)
         presetRadio_[slot]->setChecked(isDefault);
     }
 }
+
+void HomePage::setSamplingActive(bool active)
+{
+    if (samplingActive_ == active) { return; }
+    samplingActive_ = active;
+    refreshCaptureStatus();
+}
+
 void HomePage::setCaptureStatus(const QString &message)
 {
-    captureStatus_->setText(message);
+    // RegionReadback suppresses duplicate messages across sampling pauses.
+    lastCaptureStatus_ = message;
+    refreshCaptureStatus();
+}
+
+void HomePage::refreshCaptureStatus()
+{
+    if (!samplingActive_) {
+        captureStatus_->setText(QStringLiteral(
+            "当前没有采样任务。请检查逻辑是否生效、源窗口是否可用、统计间隔是否大于 0，以及是否处于免打扰模式。"));
+    } else if (!lastCaptureStatus_.isEmpty()) {
+        captureStatus_->setText(lastCaptureStatus_);
+    } else {
+        captureStatus_->setText(captureBackend_->currentData().toBool()
+            ? QStringLiteral("等待下一次采样") : QStringLiteral("已选择原方式"));
+    }
 }
 
 void HomePage::setConfig(const AppConfig &config)
 {
-    {
+    if (captureBackend_->currentData().toBool() != config.useGraphicsCapture) {
         const QSignalBlocker blocker(captureBackend_);
         captureBackend_->setCurrentIndex(captureBackend_->findData(config.useGraphicsCapture));
-        if (!config.useGraphicsCapture || captureStatus_->text().isEmpty()) {
-            setCaptureStatus(config.useGraphicsCapture ? QStringLiteral("等待下一次采样") : QString{});
-        }
+        setCaptureStatus({});
     }
     {
         const QSignalBlocker blocker(keepInTrayCheckBox_);

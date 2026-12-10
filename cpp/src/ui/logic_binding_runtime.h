@@ -30,6 +30,7 @@ private:
     QHash<QString, WindowInfo> resolved_;
     QHash<QString, QString> statuses_;
     QHash<QString, ReplicaWindow*> replicas_;
+    QHash<QString, std::uintptr_t> checkedSources_;
     QHash<QString, QStringList> bindingWindowIds_;
     QHash<QString, QHash<int, int>> bindingRuleNumbers_;
     RuntimeColorRuleCompiler ruleCompiler_;

@@ -4,7 +4,9 @@
 #include <type_traits>
 
 #include <QtTest>
+#include <QtConcurrent/QtConcurrentRun>
 
+#include "platform/capture_worker.h"
 #include "platform/native_gateway.h"
 #include "app/activation_coordinator.h"
 
@@ -522,6 +524,66 @@ private slots:
         QCOMPARE(status.size(), 0);
     }
 
+    void stuckGraphicsSessionFallsBackAndNextSourceStillDeliversPixels()
+    {
+        auto functions = fakeFunctions();
+        functions.readRegions = [](auto hwnd, const auto& regions) {
+            return readInCaptureWorker(true, hwnd, regions);
+        };
+        NativeGateway gateway(functions);
+        auto& readback = gateway.regionReadback();
+        readback.setEnabled(true);
+        QSignalSpy status(&readback, &RegionReadback::statusChanged);
+        const QList<std::optional<QRect>> regions{QRect(0, 0, 2, 1), QRect(10, 10, 1, 1)};
+        QThreadPool pool;
+        pool.setMaxThreadCount(1);
+        const auto sample = [&](std::uintptr_t hwnd) {
+            return QtConcurrent::run(&pool, [&gateway, regions, hwnd] {
+                return gateway.captureWindowStatistics(hwnd, regions);
+            }).result();
+        };
+        // The child never returns for 123. The same batch must still produce
+        // the original backend's red/white counts and release the worker.
+        const auto fallback = sample(123);
+        QVERIFY(fallback.first());
+        QCOMPARE(fallback.first()->redCount, 1);
+        QCOMPARE(fallback.first()->whiteCount, 1);
+        QVERIFY(!fallback.last());
+        QCOMPARE(state_.captureCount, 1);
+        QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(status.last()[1].toString().contains(QStringLiteral("超时")));
+        const auto next = sample(456);
+        QVERIFY(next.first());
+        QCOMPARE(next.first()->whiteCount, 2);
+        QVERIFY(!next.last());
+        QCOMPARE(state_.captureCount, 1);
+        QCOMPARE(sample(123).first()->redCount, 1);
+        QCOMPARE(state_.captureCount, 2);
+    }
+
+    void bothBlockedWorkersRecoverAndTransferFullFrames()
+    {
+        QThreadPool pool;
+        pool.setMaxThreadCount(2);
+        const auto recover = [] {
+            const auto timeout = readInCaptureWorker(true, 123, {std::nullopt});
+            if (!timeout.error.contains(QStringLiteral("超时"))) { return false; }
+            // Larger than the pipe buffer. A second request on the same pipe
+            // must start at the next frame, with no bytes from the old one.
+            for (int i = 0; i < 2; ++i) {
+                const auto frame = readInCaptureWorker(true, 789, {std::nullopt});
+                if (!frame.error.isEmpty() || frame.tiles.size() != 1
+                    || frame.tiles.first().size() != QSize(640, 480)
+                    || frame.tiles.first().pixel(639, 479) != qRgb(255, 255, 255)) { return false; }
+            }
+            return true;
+        };
+        auto first = QtConcurrent::run(&pool, recover);
+        auto second = QtConcurrent::run(&pool, recover);
+        QVERIFY(first.result());
+        QVERIFY(second.result());
+    }
+
     void failedOrIncompleteGraphicsCaptureFallsBackPerSourceAndRetriesAfterSwitch()
     {
         auto functions = fakeFunctions();
@@ -588,6 +650,25 @@ private:
     FakeState state_{};
 };
 
-QTEST_GUILESS_MAIN(NativeGatewayTest)
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    if (app.arguments().value(1) == QStringLiteral("--capture-worker")) {
+        return runCaptureWorker([](std::uintptr_t hwnd, const auto& regions) {
+            if (hwnd == 123) { QThread::sleep(60); }
+            RegionFrame frame;
+            frame.clientSize = hwnd == 789 ? QSize(640, 480) : QSize(8, 6);
+            const QRect bounds(QPoint{}, frame.clientSize);
+            for (const auto& region : regions) {
+                QImage tile(region.value_or(bounds).intersected(bounds).size(), QImage::Format_ARGB32);
+                if (!tile.isNull()) { tile.fill(Qt::white); }
+                frame.tiles.append(tile);
+            }
+            return frame;
+        });
+    }
+    NativeGatewayTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 
 #include "native_gateway_test.moc"

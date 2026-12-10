@@ -79,6 +79,7 @@ public:
     [[nodiscard]] quint64 requestPreviewFrame(std::uintptr_t hwnd);
     void cancelPreviewFrame(quint64 request);
     [[nodiscard]] bool isIdle() const noexcept;
+    [[nodiscard]] bool hasActiveSampling() const noexcept { return running_ && !registrations_.isEmpty(); }
 
     [[nodiscard]] StatisticsDiagnostics diagnostics() const noexcept;
     [[nodiscard]] StatisticsWorkloadEstimate estimateSourceWorkload(std::uintptr_t hwnd) const;

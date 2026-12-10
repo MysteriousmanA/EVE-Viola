@@ -21,14 +21,25 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
             resolved.insert(binding.id, *source);
         }
     }
+    const auto sourceFor = [&replicas](const QString& id) -> std::uintptr_t {
+        const auto* window = replicas.value(id, nullptr);
+        return window && window->source() ? window->source()->hwnd : 0;
+    };
     if (!force && rules_ == rules && bindings_ == bindings && templates_ == templates
-        && resolved_ == resolved && replicas_ == replicas) { return; }
+        && resolved_ == resolved && replicas_ == replicas) {
+        // A failed thumbnail can recover on the same replica while the catalog
+        // stays unchanged. Recheck the sources used by the previous readiness test.
+        auto it = checkedSources_.cbegin();
+        while (it != checkedSources_.cend() && sourceFor(it.key()) == it.value()) { ++it; }
+        if (it == checkedSources_.cend()) { return; }
+    }
 
     rules_ = rules;
     bindings_ = bindings;
     templates_ = templates;
     resolved_ = resolved;
     replicas_ = replicas;
+    checkedSources_.clear();
     statuses_.clear();
     bindingWindowIds_.clear();
     bindingRuleNumbers_.clear();
@@ -53,8 +64,9 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
         bool ready = true;
         QStringList windowIds;
         for (const auto& config : plan.windows) {
-            auto* window = replicas.value(config.id, nullptr);
-            if (!window || !window->source() || window->source()->hwnd != source.hwnd) {
+            const auto hwnd = sourceFor(config.id);
+            checkedSources_.insert(config.id, hwnd);
+            if (!hwnd || hwnd != source.hwnd) {
                 ready = false;
                 break;
             }
@@ -151,6 +163,7 @@ void LogicBindingRuntime::stop()
     bindingWindowIds_.clear();
     bindingRuleNumbers_.clear();
     replicas_.clear();
+    checkedSources_.clear();
     statuses_.clear();
     rules_.clear();
     bindings_.clear();

@@ -15,6 +15,7 @@
 
 #include "config/app_config.h"
 #include "platform/native_gateway.h"
+#include "platform/capture_worker.h"
 #include "runtime/performance_recorder.h"
 #include "features/replica/statistics_coordinator.h"
 
@@ -39,7 +40,7 @@ quint64 processCpuNs()
     k.HighPart = kernel.dwHighDateTime;
     u.LowPart = user.dwLowDateTime;
     u.HighPart = user.dwHighDateTime;
-    return (k.QuadPart + u.QuadPart) * 100;
+    return (k.QuadPart + u.QuadPart) * 100 + captureWorkerCpuNs();
 }
 struct Plan {
     ReplicaId id;
@@ -55,6 +56,9 @@ int main(int argc, char* argv[])
     // Match QApplication's physical pixel coordinates on scaled desktops.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     QCoreApplication application(argc, argv);
+    if (application.arguments().value(1) == QStringLiteral("--capture-worker")) {
+        return runCaptureWorker();
+    }
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addOption({QStringLiteral("wgc"), QStringLiteral("Force WGC region readback with automatic fallback (default for new configurations).")});
@@ -73,6 +77,8 @@ int main(int argc, char* argv[])
         if (parser.isSet(QStringLiteral("legacy-capture"))) {
             functions.captureFrame = nullptr;
             functions.releaseFrame = nullptr;
+        } else {
+            functions.isolateStatistics = true;
         }
         NativeGateway gateway(functions);
         if (int(parser.isSet(QStringLiteral("legacy-capture"))) + int(parser.isSet(QStringLiteral("wgc")))

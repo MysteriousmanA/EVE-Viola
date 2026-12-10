@@ -12,6 +12,7 @@
 #include <QTimer>
 
 #include "platform/native_gateway.h"
+#include "platform/capture_worker.h"
 #include "runtime/runtime_logger.h"
 #include "runtime/performance_recorder.h"
 #include "platform/single_instance.h"
@@ -19,6 +20,10 @@
 
 int main(int argc, char* argv[])
 {
+    if (argc == 2 && QByteArrayView(argv[1]) == "--capture-worker") {
+        QCoreApplication worker(argc, argv);
+        return runCaptureWorker();
+    }
     QApplication application(argc, argv);
     QApplication::setApplicationName(QStringLiteral("EVE-Viola"));
     QApplication::setApplicationVersion(QStringLiteral("1.3.0"));
@@ -118,7 +123,9 @@ int main(int argc, char* argv[])
     }
 
     try {
-        NativeGateway gateway;
+        auto functions = NativeFunctions::linked();
+        functions.isolateStatistics = true;
+        NativeGateway gateway(functions);
         MainWindow window(gateway, configPath);
         singleInstance.setActivationHandler([&window] {
             window.showAndActivate();
