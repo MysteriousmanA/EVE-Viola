@@ -91,7 +91,7 @@ void DesktopPetPage::togglePet()
             setDefaultPetPosition();
         }
         petWindow_->show();
-        statusLabel_->setText(QStringLiteral("桌宠正在桌面上；右键可切换常驻、摸鱼、勿扰模式，禁用桌宠或停止软件。"));
+        statusLabel_->setText(QStringLiteral("桌宠边框颜色表示当前模式。右键可切换模式、禁用桌宠或停止软件。"));
     }
     updatePetButton();
     saveSettings();

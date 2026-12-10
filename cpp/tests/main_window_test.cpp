@@ -3849,6 +3849,9 @@ private slots:
         config.cycleGroups[0].members = accounts;
         switching->setAccounts(accounts, config);
         pet->setColorRules(rules);
+        auto* rulesToggle = pet->findChild<QPushButton*>(QStringLiteral("desktopPetRulesToggle"));
+        QVERIFY(rulesToggle);
+        rulesToggle->setChecked(true);
         logic->setConfiguration(rules, bindings, {}, {});
         auto* calculate = manager.findChild<QPushButton*>(QStringLiteral("calculateExpeditionExpiry"));
         QVERIFY(calculate);
@@ -5363,6 +5366,85 @@ private slots:
         QVERIFY(!hidden->isVisible());
         QVERIFY(visibleLines() > 0);
         QVERIFY(manager.replicaRows().first()->visibilityChecked());
+    }
+
+    void customModeRestoresHiddenRulesAndKeepsManualVisibilityPreferences()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetModes modes;
+        auto hidden = DesktopPetMode::Resident;
+        hidden.id = QStringLiteral("background");
+        hidden.name = QStringLiteral("后台检测");
+        hidden.showReplicas = false;
+        hidden.allowJump = false;
+        auto visible = DesktopPetMode::Fish;
+        visible.id = QStringLiteral("watch");
+        visible.name = QStringLiteral("显示并提醒");
+        visible.showReplicas = true;
+        visible.notifyAstrBot = true;
+        modes.modes.append(hidden);
+        modes.modes.append(visible);
+        QVERIFY(DesktopPetSettingsStore(directory.path()).save(QJsonObject{
+            {QStringLiteral("mode"), hidden.id}, {QStringLiteral("modes"), modes.toJson()}}));
+        AppConfig config;
+        ReplicaConfig replica;
+        replica.sourceTitle = QStringLiteral("EVE - Alpha");
+        config.replicas = {replica};
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+        setMockWindow(0, 123, L"EVE - Alpha");
+        mockWindowCount = 1;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* page = manager.findChild<DesktopPetPage*>();
+        QVERIFY(page);
+        QCOMPARE(page->mode(), hidden);
+        QCOMPARE(manager.replicaWindows().size(), 1);
+        auto* window = manager.replicaWindows().first();
+        QVERIFY(!window->isVisible());
+        QVERIFY(!window->automaticActivationEnabled());
+        QVERIFY(manager.replicaRows().first()->visibilityChecked());
+
+        auto* runtime = manager.findChild<WindowColorLogicRuntime*>();
+        QVERIFY(runtime);
+        ColorRule first;
+        first.number = 1;
+        first.targetReplicaId = replica.id;
+        first.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, replica.id}};
+        first.triggerFeedback = TriggerFeedback::Popup;
+        first.postTriggerAction = PostTriggerAction::Jump;
+        first.jumpToRule = 2;
+        auto second = first;
+        second.number = 2;
+        second.enabled = false;
+        second.postTriggerAction = PostTriggerAction::ReverseWait;
+        runtime->configure({first, second});
+        runtime->attach(replica.id, window->colorLogicTarget());
+        QSignalSpy triggered(window, &ReplicaWindow::colorLogicTriggered);
+        QSignalSpy notified(window, &ReplicaWindow::colorLogicNotificationRequested);
+        emit window->colorStatisticsChanged({10, 2, 0});
+        QCOMPARE(triggered.size(), 1);
+        QVERIFY(!window->isVisible());
+        QVERIFY(runtime->engine_.ruleActive(2));
+
+        page->setMode(visible);
+        QVERIFY(window->isVisible());
+        QVERIFY(!window->automaticActivationEnabled());
+        emit window->colorStatisticsChanged({10, 2, 0});
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified.first().first().toInt(), 2);
+        QCOMPARE(triggered.size(), 1);
+        page->setMode(DesktopPetMode::Resident);
+        QVERIFY(window->automaticActivationEnabled());
+        auto* global = manager.findChild<QCheckBox*>(QStringLiteral("activateSourceOnColorLogicTrigger"));
+        QVERIFY(global);
+        global->setChecked(false);
+        page->setMode(hidden);
+        page->setMode(DesktopPetMode::Resident);
+        QVERIFY(!window->automaticActivationEnabled());
+        QVERIFY(window->isVisible());
+        manager.close();
     }
 
     void persistedDoNotDisturbModeAppliesAtStartup()

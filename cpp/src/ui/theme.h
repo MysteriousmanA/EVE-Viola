@@ -121,12 +121,14 @@ QWidget#quickFunctionKeysPage QGroupBox {
     margin-top: 10px;
     padding-top: 4px;
 }
-QPushButton#desktopPetAppearanceToggle {
+QPushButton#desktopPetModeToggle, QPushButton#desktopPetAppearanceToggle,
+QPushButton#desktopPetAstrBotToggle, QPushButton#desktopPetRulesToggle {
     text-align: left;
     color: #8DD5F2;
     font-weight: 650;
 }
-QFrame#desktopPetEditorPanel {
+QFrame#desktopPetModePanel, QFrame#desktopPetEditorPanel,
+QFrame#desktopPetAstrBotPanel, QFrame#desktopPetRulesPanel {
     background: #101E27;
     border: 1px solid #2B4654;
     border-radius: 8px;

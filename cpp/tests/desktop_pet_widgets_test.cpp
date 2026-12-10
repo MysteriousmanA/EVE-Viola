@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -13,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <memory>
 #include <QPainter>
 #include <QPushButton>
@@ -88,8 +90,6 @@ public:
     AstrBotSettings settings() const
     {
         AstrBotSettings settings;
-        settings.fishEnabled = true;
-        settings.residentEnabled = true;
         settings.serverUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
         settings.apiKey = QStringLiteral("abk_test_secret");
         settings.umo = QStringLiteral("test:FriendMessage:12345");
@@ -185,13 +185,18 @@ private slots:
     {
         FloatingPetWindow pet;
         std::unique_ptr<QMenu> menu(pet.buildContextMenu());
-        const auto actions = menu->findChild<QActionGroup*>()->actions();
-        auto* resident = menu->findChild<QMenu*>(QStringLiteral("desktopPetResidentMenu"));
-        QVERIFY(resident);
-        QCOMPARE(resident->actions().first(), actions.first());
-        QVERIFY(resident->menuAction()->isChecked());
-        QCOMPARE(actions.size(), 3);
-        QVERIFY(actions[0]->isChecked());
+        const auto* group = menu->findChild<QActionGroup*>();
+        QVERIFY(group && group->isExclusive());
+        const auto actions = group->actions();
+        const QList<DesktopPetMode> defaults{
+            DesktopPetMode::Resident, DesktopPetMode::Fish, DesktopPetMode::DoNotDisturb};
+        QCOMPARE(actions.size(), defaults.size());
+        for (int i = 0; i < defaults.size(); ++i) {
+            QVERIFY(menu->actions().contains(actions[i]));
+            QCOMPARE(actions[i]->objectName(), QStringLiteral("desktopPetMode_") + defaults[i].id);
+            QVERIFY(!actions[i]->icon().isNull());
+        }
+        QVERIFY(actions.first()->isChecked());
         QSignalSpy modes(&pet, &FloatingPetWindow::modeChanged);
         QSignalSpy stopped(&pet, &FloatingPetWindow::stopSoftwareRequested);
         QSignalSpy hidden(&pet, &FloatingPetWindow::hiddenByUser);
@@ -201,8 +206,7 @@ private slots:
             for (auto* action : actions) { checked += action->isChecked(); }
             QCOMPARE(checked, 1);
             QVERIFY(actions[i]->isChecked());
-            QCOMPARE(static_cast<int>(pet.mode()), i);
-            QCOMPARE(resident->menuAction()->isChecked(), i == 0);
+            QCOMPARE(pet.mode().id, defaults[i].id);
         }
         QCOMPARE(modes.count(), 3);
         menu->findChild<QAction*>(QStringLiteral("desktopPetStopSoftware"))->trigger();
@@ -211,6 +215,28 @@ private slots:
         menu->findChild<QAction*>(QStringLiteral("desktopPetDisable"))->trigger();
         QCOMPARE(hidden.count(), 1);
         QCOMPARE(stopped.count(), 1);
+    }
+
+    void frameTracksColorEditsWithoutMovingOrFillingTransparentAvatar()
+    {
+        FloatingPetWindow pet;
+        QImage avatar(128, 128, QImage::Format_ARGB32_Premultiplied);
+        avatar.fill(Qt::transparent);
+        pet.setAvatar(avatar, 128);
+        pet.show();
+        const auto geometry = pet.geometry();
+        const auto mask = pet.mask();
+        auto mode = DesktopPetMode::Resident;
+        for (const auto& color : {QColor(12, 80, 195), QColor(255, 180, 50)}) {
+            mode.color = color;
+            pet.setMode(mode);
+            const auto image = pet.grab().toImage();
+            const auto dpr = image.devicePixelRatio();
+            QCOMPARE(image.pixelColor(image.width() / 2, qRound(3 * dpr)), color);
+            QCOMPARE(image.pixelColor(image.width() / 2, qRound(64 * dpr)).alpha(), 0);
+            QCOMPARE(pet.geometry(), geometry);
+            QCOMPARE(pet.mask(), mask);
+        }
     }
 
     void doNotDisturbClearsExistingBubbleAndPreservesEnabledPet()
@@ -230,53 +256,196 @@ private slots:
         QVERIFY(bubble->isVisible());
     }
 
-    void residentMenuControlsOnlyResidentPushAndRestoresPreferences()
+    void defaultModesHaveDistinctColorsAndPolicies()
     {
         QTemporaryDir directory;
-        AstrBotTestServer server;
-        QVERIFY(server.server.listen(QHostAddress::LocalHost, 0));
+        QVERIFY(directory.isValid());
+        DesktopPetPage page(directory.path());
+        const auto resident = page.mode();
+        QCOMPARE(resident.id, QStringLiteral("resident"));
+        QVERIFY(resident.showReplicas && resident.triggerLogic && resident.allowJump);
+        QVERIFY(!resident.notifyAstrBot && resident.monitorsRules());
+        page.setMode(DesktopPetMode::Fish);
+        const auto fish = page.mode();
+        QVERIFY(!fish.showReplicas && !fish.triggerLogic && !fish.allowJump);
+        QVERIFY(!fish.notifyAstrBot && fish.monitorsRules());
+        page.setMode(DesktopPetMode::DoNotDisturb);
+        const auto quiet = page.mode();
+        QVERIFY(!quiet.showReplicas && !quiet.triggerLogic && !quiet.allowJump);
+        QVERIFY(!quiet.notifyAstrBot && !quiet.monitorsRules());
+        QVERIFY(resident.color.isValid() && fish.color.isValid() && quiet.color.isValid());
+        QVERIFY(resident.color != fish.color && resident.color != quiet.color && fish.color != quiet.color);
+    }
+
+    void legacyPushPreferencesMigrate_data()
+    {
+        QTest::addColumn<QJsonObject>("legacy");
+        QTest::addColumn<bool>("resident");
+        QTest::addColumn<bool>("fish");
+        QTest::newRow("shared") << QJsonObject{{"enabled", true}} << true << true;
+        QTest::newRow("fish-only") << QJsonObject{{"enabled", true}, {"residentEnabled", false}} << false << true;
+        QTest::newRow("resident-only") << QJsonObject{{"enabled", false}, {"residentEnabled", true}} << true << false;
+    }
+
+    void legacyPushPreferencesMigrate()
+    {
+        QFETCH(QJsonObject, legacy);
+        QFETCH(bool, resident);
+        QFETCH(bool, fish);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         DesktopPetSettingsStore store(directory.path());
-        auto legacy = server.settings().toJson();
-        legacy.remove(QStringLiteral("residentEnabled"));
-        QVERIFY(store.save(QJsonObject{
-            {QStringLiteral("astrBot"), legacy},
-            {QStringLiteral("triggerMessages"), QJsonObject{{QStringLiteral("1"), QStringLiteral("提醒")}}}}));
+        QVERIFY(store.save({{"mode", "fish"}, {"astrBot", legacy}}));
+        {
+            DesktopPetPage page(directory.path());
+            QCOMPARE(page.mode().id, DesktopPetMode::Fish.id);
+            QCOMPARE(page.mode().notifyAstrBot, fish);
+            page.setMode(DesktopPetMode::DoNotDisturb);
+            QVERIFY(!page.mode().notifyAstrBot);
+            page.setMode(DesktopPetMode::Resident);
+            QCOMPARE(page.mode().notifyAstrBot, resident);
+        }
+        const auto saved = store.load().settings;
+        QCOMPARE(saved.value("modes").toArray().size(), 3);
+        const auto connection = saved.value("astrBot").toObject();
+        QVERIFY(!connection.contains("enabled") && !connection.contains("residentEnabled"));
+        DesktopPetPage restored(directory.path());
+        QCOMPARE(restored.mode().id, DesktopPetMode::Resident.id);
+        QCOMPARE(restored.mode().notifyAstrBot, resident);
+        restored.setMode(DesktopPetMode::Fish);
+        QCOMPARE(restored.mode().notifyAstrBot, fish);
+    }
+
+    void savedColorAndMonitoringPolicyReachPetAndMenu()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetSettingsStore store(directory.path());
+        const QJsonObject mode{{"id", "custom"}, {"name", "Quiet"}, {"color", "#1e8083"},
+                               {"monitorLogic", false}, {"notifyAstrBot", true}};
+        QVERIFY(store.save({{"mode", "custom"}, {"modes", QJsonArray{mode}}}));
+        DesktopPetPage page(directory.path());
+        const QColor expected(0x1e, 0x80, 0x83);
+        QCOMPARE(page.mode().color, expected);
+        QVERIFY(!page.mode().monitorsRules() && !page.mode().notifyAstrBot);
+        auto* color = page.findChild<QPushButton*>(QStringLiteral("desktopPetModeColor"));
+        QVERIFY(color && !color->icon().isNull());
+        QVERIFY(color->text().contains(expected.name(), Qt::CaseInsensitive));
+        auto* remove = page.findChild<QPushButton*>(QStringLiteral("desktopPetDeleteMode"));
+        QVERIFY(remove && !remove->isEnabled());
+        auto* pet = findPetWindow();
+        QVERIFY(pet);
+        QCOMPARE(pet->mode(), page.mode());
+        std::unique_ptr<QMenu> menu(pet->buildContextMenu());
+        auto* action = menu->findChild<QAction*>(QStringLiteral("desktopPetMode_custom"));
+        QVERIFY(action && action->isChecked());
+        const auto swatch = action->icon().pixmap(16, 16).toImage();
+        QCOMPARE(swatch.pixelColor(swatch.rect().center()), expected);
+    }
+
+    void monitoringControlsActionsAndNotificationsIndependently()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetPage page(directory.path());
+        auto* monitor = page.findChild<QCheckBox*>(QStringLiteral("desktopPetMonitorLogic"));
+        auto* logic = page.findChild<QCheckBox*>(QStringLiteral("desktopPetTriggerLogic"));
+        auto* jump = page.findChild<QCheckBox*>(QStringLiteral("desktopPetAllowJump"));
+        auto* notify = page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+        auto* test = page.findChild<QPushButton*>(QStringLiteral("desktopPetAstrBotTest"));
+        QVERIFY(monitor && logic && jump && notify && test);
+        notify->click();
+        QSignalSpy changes(&page, &DesktopPetPage::modeChanged);
+        logic->click();
+        QVERIFY(!changes.isEmpty());
+        QCOMPARE(changes.last().first().value<DesktopPetMode>(), page.mode());
+        QVERIFY(page.mode().monitorsRules() && !page.mode().executesRules() && page.mode().notifyAstrBot);
+        QVERIFY(!jump->isEnabled() && !page.mode().allowsAutomaticActivation());
+        QVERIFY(notify->isEnabled() && test->isEnabled());
+
+        monitor->click();
+        QVERIFY(!page.mode().monitorsRules() && !page.mode().notifyAstrBot);
+        QVERIFY(!logic->isEnabled());
+        QVERIFY(!notify->isChecked() && !notify->isEnabled() && !test->isEnabled());
+        monitor->click();
+        QVERIFY(logic->isEnabled() && notify->isEnabled() && !notify->isChecked() && test->isEnabled());
+        logic->setChecked(true);
+        QVERIFY(jump->isEnabled());
+    }
+
+    void customModeEditsSyncWithPetMenuAndSurviveRestart()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetSettingsStore store(directory.path());
+        DesktopPetMode custom;
         {
             DesktopPetPage page(directory.path());
             auto* pet = findPetWindow();
-            QVERIFY(pet);
-            auto* resident = page.findChild<QCheckBox*>(QStringLiteral("desktopPetResidentAstrBotEnabled"));
-            auto* fish = page.findChild<QCheckBox*>(QStringLiteral("desktopPetAstrBotEnabled"));
-            QVERIFY(resident && fish && resident->isChecked() && fish->isChecked());
-            page.setMode(DesktopPetMode::Fish);
+            auto* combo = page.findChild<QComboBox*>(QStringLiteral("desktopPetMode"));
+            auto* add = page.findChild<QPushButton*>(QStringLiteral("desktopPetAddMode"));
+            auto* name = page.findChild<QLineEdit*>(QStringLiteral("desktopPetModeName"));
+            auto* replicas = page.findChild<QCheckBox*>(QStringLiteral("desktopPetShowReplicas"));
+            auto* monitor = page.findChild<QCheckBox*>(QStringLiteral("desktopPetMonitorLogic"));
+            auto* logic = page.findChild<QCheckBox*>(QStringLiteral("desktopPetTriggerLogic"));
+            auto* jump = page.findChild<QCheckBox*>(QStringLiteral("desktopPetAllowJump"));
+            auto* notify = page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+            QVERIFY(pet && combo && add && name && replicas && monitor && logic && jump && notify);
+            add->click();
+            QCOMPARE(combo->count(), 4);
+            const auto id = combo->currentData().toString();
+            QVERIFY(!id.isEmpty());
+            QVERIFY(replicas->isChecked() && monitor->isChecked() && logic->isChecked());
+            QVERIFY(jump->isChecked() && !notify->isChecked());
+            const auto originalName = page.mode().name;
+            name->setText(DesktopPetMode::Resident.name);
+            emit name->editingFinished();
+            QCOMPARE(name->text(), originalName);
+            name->setText(QStringLiteral("观察 & 提醒"));
+            emit name->editingFinished();
+            replicas->click();
+            jump->click();
+            notify->click();
+            custom = page.mode();
+            QCOMPARE(custom.id, id);
+            QCOMPARE(custom.name, QStringLiteral("观察 & 提醒"));
+            QVERIFY(!custom.showReplicas && custom.triggerLogic && !custom.allowJump && custom.notifyAstrBot);
+            QCOMPARE(pet->mode(), custom);
+
+            combo->setCurrentIndex(combo->findData(DesktopPetMode::Resident.id));
+            QCOMPARE(pet->mode().id, DesktopPetMode::Resident.id);
+            QVERIFY(replicas->isChecked() && jump->isChecked() && !notify->isChecked());
             std::unique_ptr<QMenu> menu(pet->buildContextMenu());
-            auto* submenu = menu->findChild<QMenu*>(QStringLiteral("desktopPetResidentMenu"));
-            QVERIFY(submenu);
-            auto* toggle = submenu->actions().last();
-            QVERIFY(toggle->isCheckable() && toggle->isChecked());
-            toggle->trigger();
-            QCOMPARE(page.mode(), DesktopPetMode::Fish);
-            QVERIFY(!resident->isChecked() && fish->isChecked());
-            submenu->actions().first()->trigger();
-            QCOMPARE(page.mode(), DesktopPetMode::Resident);
-            page.showRuleMessage(1, QStringLiteral("EVE - Silent"));
-            resident->setChecked(true);
-            QVERIFY(toggle->isChecked());
-            page.showRuleMessage(1, QStringLiteral("EVE - Alpha"));
-            QTRY_COMPARE(server.requests.size(), 1);
-            QVERIFY(server.requests.last().contains("Alpha"));
-            toggle->trigger();
-            page.setMode(DesktopPetMode::Fish);
-            page.showRuleMessage(1, QStringLiteral("EVE - Beta"));
-            QTRY_COMPARE(server.requests.size(), 2);
-            QVERIFY(server.requests.last().contains("Beta"));
+            auto* action = menu->findChild<QAction*>(QStringLiteral("desktopPetMode_") + id);
+            QVERIFY(action && menu->actions().contains(action) && !action->isChecked());
+            QCOMPARE(action->text(), QStringLiteral("观察 && 提醒"));
+            QVERIFY(!action->icon().isNull());
+            action->trigger();
+            QCOMPARE(combo->currentData().toString(), id);
+            QCOMPARE(page.mode(), custom);
+            QVERIFY(!replicas->isChecked() && !jump->isChecked() && notify->isChecked());
         }
+        const auto saved = store.load().settings;
+        QCOMPARE(saved.value("mode").toString(), custom.id);
         DesktopPetPage restored(directory.path());
-        QVERIFY(!restored.findChild<QCheckBox*>(QStringLiteral("desktopPetResidentAstrBotEnabled"))->isChecked());
-        QVERIFY(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetAstrBotEnabled"))->isChecked());
-        std::unique_ptr<QMenu> reopened(findPetWindow()->buildContextMenu());
-        QVERIFY(!reopened->findChild<QMenu*>(QStringLiteral("desktopPetResidentMenu"))
-                     ->actions().last()->isChecked());
+        QCOMPARE(restored.mode(), custom);
+        auto* pet = findPetWindow();
+        QVERIFY(pet);
+        QCOMPARE(pet->mode(), custom);
+        auto* remove = restored.findChild<QPushButton*>(QStringLiteral("desktopPetDeleteMode"));
+        QVERIFY(remove && remove->isEnabled());
+        QTimer::singleShot(0, &restored, [] {
+            if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                if (auto* yes = dialog->button(QMessageBox::Yes)) { yes->click(); }
+                else { dialog->reject(); }
+            }
+        });
+        remove->click();
+        QVERIFY(restored.mode().id != custom.id);
+        QCOMPARE(pet->mode(), restored.mode());
+        std::unique_ptr<QMenu> menu(pet->buildContextMenu());
+        QVERIFY(!menu->findChild<QAction*>(QStringLiteral("desktopPetMode_") + custom.id));
+        QTRY_COMPARE(store.load().settings.value("modes").toArray().size(), 3);
     }
 
     void notificationChannelsRespectModeAndRestoreSavedPreferences()
@@ -294,10 +463,11 @@ private slots:
             {QStringLiteral("triggerMessages"), QJsonObject{{QStringLiteral("1"), QStringLiteral("提醒")}}}}));
         {
             DesktopPetPage page(directory.path());
-            QCOMPARE(page.mode(), DesktopPetMode::Resident);
+            QCOMPARE(page.mode().id, DesktopPetMode::Resident.id);
             auto* test = page.findChild<QPushButton*>(QStringLiteral("desktopPetAstrBotTest"));
             QVERIFY(test->isEnabled());
-            auto* enabled = page.findChild<QCheckBox*>(QStringLiteral("desktopPetResidentAstrBotEnabled"));
+            auto* enabled = page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+            QVERIFY(enabled);
             enabled->setChecked(false);
             test->click();
             QTRY_COMPARE(server.requests.size(), 1);
@@ -310,6 +480,8 @@ private slots:
             QVERIFY(pet->isVisible());
             page.setMode(DesktopPetMode::Fish);
             QVERIFY(test->isEnabled());
+            QVERIFY(!enabled->isChecked());
+            enabled->setChecked(true);
             // The same account and rule remain on cooldown across mode changes.
             page.showRuleMessage(1, QStringLiteral("EVE - Alpha"));
             page.showRuleMessage(1, QStringLiteral("EVE - Beta"));
@@ -331,14 +503,15 @@ private slots:
             page.setMode(DesktopPetMode::DoNotDisturb);
         }
         DesktopPetPage restored(directory.path());
-        QCOMPARE(restored.mode(), DesktopPetMode::DoNotDisturb);
-        QVERIFY(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetAstrBotEnabled"))->isChecked());
+        QCOMPARE(restored.mode().id, DesktopPetMode::DoNotDisturb.id);
+        auto* notify = restored.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+        QVERIFY(notify && !notify->isChecked() && !notify->isEnabled());
         QVERIFY(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetLocalMessagesEnabled"))->isChecked());
         restored.setMode(DesktopPetMode::Fish);
-        QVERIFY(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetAstrBotEnabled"))->isEnabled());
+        QVERIFY(notify->isEnabled() && notify->isChecked());
     }
 
-    void onlyDoNotDisturbCancelsPendingAstrBotRequest()
+    void disablingMonitoringCancelsPendingAstrBotRequest()
     {
         QTemporaryDir directory;
         AstrBotTestServer server;
@@ -351,6 +524,13 @@ private slots:
             {QStringLiteral("triggerMessages"), QJsonObject{{QStringLiteral("1"), QStringLiteral("提醒")}}}}));
         DesktopPetPage page(directory.path());
         auto* notifier = page.findChild<AstrBotNotifier*>();
+        auto* notify = page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+        auto* monitor = page.findChild<QCheckBox*>(QStringLiteral("desktopPetMonitorLogic"));
+        QVERIFY(notifier && notify && monitor);
+        page.setMode(DesktopPetMode::Resident);
+        notify->setChecked(true);
+        page.setMode(DesktopPetMode::Fish);
+        notify->setChecked(true);
         QSignalSpy results(notifier, &AstrBotNotifier::deliveryFinished);
         page.showRuleMessage(1, QStringLiteral("EVE - Alpha"));
         QTRY_COMPARE(server.requests.size(), 1);
@@ -359,7 +539,7 @@ private slots:
         QCOMPARE(results.size(), 0);
         page.setMode(DesktopPetMode::Fish);
         QCOMPARE(results.size(), 0);
-        page.setMode(DesktopPetMode::DoNotDisturb);
+        monitor->setChecked(false);
         QTRY_COMPARE(results.size(), 1);
         QVERIFY(!results.first().first().toBool());
     }
@@ -486,7 +666,7 @@ private slots:
     void astrBotPagePersistsAndPushes_data()
     {
         QTest::addColumn<bool>("localWithAvatar");
-        QTest::newRow("push-without-avatar") << false;
+        QTest::newRow("custom-push-without-avatar") << false;
         QTest::newRow("bubble-and-push") << true;
     }
 
@@ -506,10 +686,15 @@ private slots:
         }
         {
             DesktopPetPage page(directory.path());
-            page.setMode(localWithAvatar ? DesktopPetMode::Fish : DesktopPetMode::Resident);
+            if (localWithAvatar) {
+                page.setMode(DesktopPetMode::Fish);
+            } else {
+                auto* add = page.findChild<QPushButton*>(QStringLiteral("desktopPetAddMode"));
+                QVERIFY(add);
+                add->click();
+            }
             auto* local = page.findChild<QCheckBox*>(QStringLiteral("desktopPetLocalMessagesEnabled"));
-            auto* enabled = page.findChild<QCheckBox*>(localWithAvatar
-                ? QStringLiteral("desktopPetAstrBotEnabled") : QStringLiteral("desktopPetResidentAstrBotEnabled"));
+            auto* enabled = page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
             auto* url = page.findChild<QLineEdit*>(QStringLiteral("desktopPetAstrBotServerUrl"));
             auto* key = page.findChild<QLineEdit*>(QStringLiteral("desktopPetAstrBotApiKey"));
             auto* umo = page.findChild<QLineEdit*>(QStringLiteral("desktopPetAstrBotUmo"));
@@ -554,21 +739,20 @@ private slots:
             QCOMPARE(server.requests.size(), 1);
             page.findChild<QPushButton*>(QStringLiteral("desktopPetAstrBotTest"))->click();
             QTRY_COMPARE(server.requests.size(), 2);
-            QTRY_VERIFY(store.load().settings.value(QStringLiteral("astrBot")).toObject()
-                            .value(localWithAvatar ? QStringLiteral("enabled") : QStringLiteral("residentEnabled")).toBool());
+            QTRY_VERIFY(desktopPetModesFromSettings(store.load().settings).activeMode().notifyAstrBot);
         }
         const auto saved = store.load();
         const auto config = AstrBotSettings::fromJson(saved.settings.value(QStringLiteral("astrBot")).toObject());
-        QCOMPARE(config.fishEnabled, localWithAvatar);
-        QCOMPARE(config.residentEnabled, !localWithAvatar);
         QCOMPARE(config.serverUrl, server.settings().serverUrl);
         QCOMPARE(config.apiKey, server.settings().apiKey);
         QCOMPARE(config.umo, server.settings().umo);
         QCOMPARE(config.cooldownSeconds, 47);
         QCOMPARE(saved.settings.value(QStringLiteral("localMessagesEnabled")).toBool(), localWithAvatar);
         DesktopPetPage restored(directory.path());
-        QCOMPARE(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetAstrBotEnabled"))->isChecked(), localWithAvatar);
-        QCOMPARE(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetResidentAstrBotEnabled"))->isChecked(), !localWithAvatar);
+        auto* notify = restored.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+        QVERIFY(notify && notify->isChecked());
+        restored.setMode(DesktopPetMode::Resident);
+        QVERIFY(!notify->isChecked());
         QCOMPARE(restored.findChild<QCheckBox*>(QStringLiteral("desktopPetLocalMessagesEnabled"))->isChecked(), localWithAvatar);
         QCOMPARE(restored.findChild<QLineEdit*>(QStringLiteral("desktopPetAstrBotUmo"))->text(), config.umo);
     }
@@ -583,7 +767,7 @@ private slots:
         file.close();
         {
             DesktopPetPage page(directory.path());
-            page.findChild<QCheckBox*>(QStringLiteral("desktopPetAstrBotEnabled"))->setChecked(true);
+            page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"))->setChecked(true);
         }
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("broken json"));
@@ -605,12 +789,17 @@ private slots:
         auto* crop = page.findChild<AvatarCropWidget*>();
         auto* zoom = page.findChild<QSlider*>(QStringLiteral("desktopPetZoom"));
         auto* size = page.findChild<QSlider*>(QStringLiteral("desktopPetSize"));
-        QVERIFY(toggle && enable && status && upload && crop && zoom && size);
+        auto* local = page.findChild<QCheckBox*>(QStringLiteral("desktopPetLocalMessagesEnabled"));
+        QVERIFY(toggle && enable && status && upload && crop && zoom && size && local);
         QVERIFY(!toggle->isChecked());
+        QVERIFY(toggle->text().contains(QStringLiteral("外观设置")));
+        QVERIFY(!local->isVisibleTo(&page));
         QVERIFY(enable->isVisibleTo(&page) && status->isVisibleTo(&page));
         QVERIFY(!upload->isVisibleTo(&page) && !crop->isVisibleTo(&page));
         QVERIFY(!zoom->isVisibleTo(&page) && !size->isVisibleTo(&page));
         toggle->click();
+        QVERIFY(toggle->text().contains(QStringLiteral("外观设置")));
+        QVERIFY(local->isVisibleTo(&page));
         QVERIFY(upload->isVisibleTo(&page) && crop->isVisibleTo(&page));
         QVERIFY(zoom->isVisibleTo(&page) && size->isVisibleTo(&page));
         auto* zoomText = page.findChild<QLabel*>(QStringLiteral("desktopPetZoomValue"));
@@ -620,14 +809,116 @@ private slots:
         QCOMPARE(sizeText->text(), QStringLiteral("112 px"));
         zoom->setValue(175);
         size->setValue(144);
+        local->setChecked(false);
         toggle->click();
+        QVERIFY(!local->isVisibleTo(&page));
         QVERIFY(!upload->isVisibleTo(&page) && !size->isVisibleTo(&page));
         QVERIFY(enable->isVisibleTo(&page) && status->isVisibleTo(&page));
         toggle->click();
+        QVERIFY(local->isVisibleTo(&page));
+        QVERIFY(!local->isChecked());
         QCOMPARE(zoom->value(), 175);
         QCOMPARE(size->value(), 144);
         QCOMPARE(zoomText->text(), QStringLiteral("175%"));
         QCOMPARE(sizeText->text(), QStringLiteral("144 px"));
+    }
+
+    void modePickerSwitchesWhileSettingsStayCollapsed()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetPage page(directory.path());
+        page.show();
+        auto* picker = page.findChild<QComboBox*>(QStringLiteral("desktopPetMode"));
+        auto* toggle = page.findChild<QPushButton*>(QStringLiteral("desktopPetModeToggle"));
+        auto* add = page.findChild<QPushButton*>(QStringLiteral("desktopPetAddMode"));
+        auto* name = page.findChild<QLineEdit*>(QStringLiteral("desktopPetModeName"));
+        auto* notify = page.findChild<QCheckBox*>(QStringLiteral("desktopPetNotifyAstrBot"));
+        QVERIFY(picker && toggle && add && name && notify);
+        QVERIFY(toggle->text().contains(QStringLiteral("运行模式")));
+        QVERIFY(!toggle->isChecked() && picker->isVisibleTo(&page) && picker->isEnabled());
+        QVERIFY(!add->isVisibleTo(&page) && !name->isVisibleTo(&page) && !notify->isVisibleTo(&page));
+
+        picker->setCurrentIndex(picker->findData(DesktopPetMode::Fish.id));
+        QCOMPARE(page.mode().id, DesktopPetMode::Fish.id);
+        QVERIFY(!toggle->isChecked() && !name->isVisibleTo(&page));
+        toggle->click();
+        QVERIFY(picker->isVisibleTo(&page) && add->isVisibleTo(&page));
+        QVERIFY(name->isVisibleTo(&page) && notify->isVisibleTo(&page));
+        QCOMPARE(name->text(), DesktopPetMode::Fish.name);
+        notify->setChecked(true);
+        toggle->click();
+        QVERIFY(picker->isVisibleTo(&page) && !notify->isVisibleTo(&page));
+        picker->setCurrentIndex(picker->findData(DesktopPetMode::Resident.id));
+        QVERIFY(!page.mode().notifyAstrBot);
+        picker->setCurrentIndex(picker->findData(DesktopPetMode::Fish.id));
+        QVERIFY(page.mode().notifyAstrBot && !toggle->isChecked());
+    }
+
+    void astrBotSettingsFoldIndependentlyAndKeepValues()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetPage page(directory.path());
+        page.show();
+        auto* toggle = page.findChild<QPushButton*>(QStringLiteral("desktopPetAstrBotToggle"));
+        auto* appearance = page.findChild<QPushButton*>(QStringLiteral("desktopPetAppearanceToggle"));
+        auto* mode = page.findChild<QWidget*>(QStringLiteral("desktopPetMode"));
+        auto* umo = page.findChild<QLineEdit*>(QStringLiteral("desktopPetAstrBotUmo"));
+        auto* test = page.findChild<QPushButton*>(QStringLiteral("desktopPetAstrBotTest"));
+        auto* status = page.findChild<QLabel*>(QStringLiteral("desktopPetAstrBotStatus"));
+        QVERIFY(toggle && appearance && mode && umo && test && status);
+        QVERIFY(toggle->text().contains(QStringLiteral("AstrBot配置")));
+        QVERIFY(!toggle->isChecked());
+        QVERIFY(mode->isVisibleTo(&page));
+        QVERIFY(!umo->isVisibleTo(&page));
+        QVERIFY(!test->isVisibleTo(&page) && !status->isVisibleTo(&page));
+
+        appearance->click();
+        toggle->click();
+        QVERIFY(appearance->isChecked());
+        QVERIFY(umo->isVisibleTo(&page));
+        QVERIFY(test->isVisibleTo(&page) && status->isVisibleTo(&page));
+        umo->setText(QStringLiteral("test:FriendMessage:42"));
+        toggle->click();
+        QVERIFY(mode->isVisibleTo(&page) && appearance->isChecked());
+        QVERIFY(!umo->isVisibleTo(&page) && !status->isVisibleTo(&page));
+        toggle->click();
+        QCOMPARE(umo->text(), QStringLiteral("test:FriendMessage:42"));
+    }
+
+    void ruleMessagesStartCollapsedAndKeepEditsWhenFolded()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DesktopPetPage page(directory.path());
+        page.show();
+        auto* toggle = page.findChild<QPushButton*>(QStringLiteral("desktopPetRulesToggle"));
+        auto* empty = page.findChild<QLabel*>(QStringLiteral("desktopPetRulesEmptyState"));
+        auto* table = page.findChild<QWidget*>(QStringLiteral("desktopPetRuleMessages"));
+        QVERIFY(toggle && empty && table);
+        QVERIFY(toggle->text().contains(QStringLiteral("图色逻辑触发文案")));
+        QVERIFY(!toggle->isChecked());
+        QVERIFY(!empty->isVisibleTo(&page) && !table->isVisibleTo(&page));
+        toggle->click();
+        QVERIFY(empty->isVisibleTo(&page) && !table->isVisibleTo(&page));
+        toggle->click();
+
+        ColorRule rule;
+        rule.number = 1;
+        page.setColorRules({rule});
+        QVERIFY(!toggle->isChecked() && !table->isVisibleTo(&page));
+        toggle->click();
+        QVERIFY(!empty->isVisibleTo(&page) && table->isVisibleTo(&page));
+        auto* message = page.findChild<QLineEdit*>(QStringLiteral("desktopPetRuleMessage_1"));
+        QVERIFY(message);
+        message->setText(QStringLiteral("条件已满足"));
+        toggle->click();
+        QVERIFY(!table->isVisibleTo(&page));
+        toggle->click();
+        QCOMPARE(message->text(), QStringLiteral("条件已满足"));
+        page.setColorRules({});
+        QVERIFY(empty->isVisibleTo(&page) && !table->isVisibleTo(&page));
     }
 
     void cropProducesCircularAvatarAndRespectsOffsets()

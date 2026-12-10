@@ -15,11 +15,11 @@ public:
     }
     [[nodiscard]] bool automaticActivation(bool requested) const noexcept
     {
-        return requested && !presentationSuppressed() && !regionCapture;
+        return requested && desktopPetMode.allowsAutomaticActivation() && !regionCapture;
     }
-    [[nodiscard]] bool audioEnabled() const noexcept { return !presentationSuppressed(); }
+    [[nodiscard]] bool audioEnabled() const noexcept { return desktopPetMode.executesRules(); }
     [[nodiscard]] bool presentationSuppressed() const noexcept
     {
-        return desktopPetMode != DesktopPetMode::Resident;
+        return !desktopPetMode.showReplicas;
     }
 };

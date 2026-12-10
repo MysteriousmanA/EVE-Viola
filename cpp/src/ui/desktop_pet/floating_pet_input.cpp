@@ -1,9 +1,11 @@
 #include "ui/desktop_pet/floating_pet_window.h"
+#include "ui/desktop_pet/desktop_pet_mode_icon.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 #include <QAction>
 #include <QActionGroup>
-#include <memory>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QGuiApplication>
@@ -137,25 +139,15 @@ QMenu* FloatingPetWindow::buildContextMenu()
     auto* menu = new QMenu(this);
     auto* modes = new QActionGroup(menu);
     modes->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
-    for (auto mode : {DesktopPetMode::Resident, DesktopPetMode::Fish, DesktopPetMode::DoNotDisturb}) {
-        QAction* action = nullptr;
-        if (mode == DesktopPetMode::Resident) {
-            auto* residentMenu = menu->addMenu(desktopPetModeName(mode));
-            residentMenu->setObjectName(QStringLiteral("desktopPetResidentMenu"));
-            action = residentMenu->addAction(QStringLiteral("切换到常驻模式"));
-            residentMenu->addSeparator();
-            residentMenu->addAction(residentAstrBotAction_);
-            auto* indicator = residentMenu->menuAction();
-            indicator->setCheckable(true);
-            indicator->setChecked(mode_ == mode);
-            connect(action, &QAction::toggled, indicator, &QAction::setChecked);
-        } else {
-            action = menu->addAction(desktopPetModeName(mode));
-        }
-        action->setObjectName(QStringLiteral("desktopPetMode_%1").arg(desktopPetModeKey(mode)));
+    for (const auto& mode : std::as_const(modes_)) {
+        auto label = mode.name;
+        label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        auto* action = menu->addAction(desktopPetModeIcon(mode.color), label);
+        action->setObjectName(QStringLiteral("desktopPetMode_%1").arg(mode.id));
+        action->setIconVisibleInMenu(true);
         action->setCheckable(true);
         modes->addAction(action);
-        action->setChecked(mode_ == mode);
+        action->setChecked(mode_.id == mode.id);
         connect(action, &QAction::triggered, this, [this, mode] { setMode(mode); });
     }
     menu->addSeparator();

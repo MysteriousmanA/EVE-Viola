@@ -70,9 +70,13 @@ void ReplicaWindow::setPresentationSuppressed(bool suppressed) { presentationSup
 void ReplicaWindow::setVisible(bool visible)
 {
     visible = visible && !sourceClosing_ && !closedNotified_
-        && desktopPetMode_ == DesktopPetMode::Resident && !presentationSuppressed_;
+        && desktopPetMode_.showReplicas && !presentationSuppressed_;
     if (!visible && regionCapture_.waitingForFrame()) { cancelRegionCapture(); }
     QWidget::setVisible(visible);
+    if (flashActive_) {
+        if (visible && !flashTimer_->isActive()) { flashTimer_->start(); }
+        if (!visible) { flashTimer_->stop(); }
+    }
     if (!visible) {
         popupRevealed_ = false;
         localPopupCompleted_ = {};
@@ -123,7 +127,7 @@ void ReplicaWindow::setFlashActive(bool active)
     if (active) {
         flashColor_ = borderColor_;
         flashOn_ = true;
-        flashTimer_->start();
+        if (isVisible()) { flashTimer_->start(); }
     } else {
         flashTimer_->stop();
         flashOn_ = false;

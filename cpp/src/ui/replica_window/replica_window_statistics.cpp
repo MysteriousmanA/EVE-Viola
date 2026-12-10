@@ -46,6 +46,12 @@ void ReplicaWindow::setStatisticsInterval(int milliseconds)
 
 void ReplicaWindow::syncStatisticsRegistration()
 {
+    // Shared rules pause through their required colors. Standalone windows
+    // own their registration and must also discard work from before a pause.
+    if (!globalColorLogicManaged_ && !desktopPetMode_.monitorsRules()) {
+        services_.statistics.remove(replicaId_);
+        return;
+    }
     const auto request = planReplicaSampling(
         source_ ? std::optional{source_->hwnd} : std::nullopt,
         capturedRegion_, statisticsIntervalMs_, globalColorLogicManaged_, statisticsColors_,

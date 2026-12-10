@@ -8,11 +8,28 @@ void ReplicaWindow::setDesktopPetMode(DesktopPetMode mode)
     if (!isValidDesktopPetMode(mode) || desktopPetMode_ == mode) {
         return;
     }
+    const bool samplingChanged = desktopPetMode_.monitorsRules() != mode.monitorsRules();
+    const bool executionChanged = desktopPetMode_.executesRules() != mode.executesRules();
+    const bool activationChanged =
+        desktopPetMode_.allowsAutomaticActivation() != mode.allowsAutomaticActivation();
     desktopPetMode_ = mode;
-    colorLogicEngine_.resetNotificationObservation();
-    activation_.cancelAutomaticActivation(replicaId_);
-    applyColorLogicEffects(colorLogicEngine_.resetPendingFeedback());
-    if (mode != DesktopPetMode::Resident) { setVisible(false); }
+    if (activationChanged) { syncAutomaticActivation(); }
+    if (!globalColorLogicManaged_ && (samplingChanged || executionChanged)) {
+        applyColorLogicEffects(colorLogicEngine_.resetPendingFeedback());
+        if (samplingChanged) { syncStatisticsRegistration(); }
+    }
+    if (popupRevealed_ && (!mode.showReplicas || !mode.executesRules())) {
+        // A suppressed popup cannot wait for a click. Only complete its rule
+        // when execution continues, as for a popup suppressed at trigger time.
+        if (mode.executesRules()) {
+            acknowledgeColorLogicPopups();
+        } else {
+            sharedPopupCallbacks_.clear();
+            setVisible(false);
+            emit visibilityChanged(false);
+        }
+    }
+    if (!mode.showReplicas) { setVisible(false); }
 }
 
 void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effects)
@@ -37,7 +54,6 @@ void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effect
             },
                 [this](std::function<void()> completed) {
                     if (!canRevealColorLogicPopup()) { return false; }
-                    popupRevealed_ = true;
                     localPopupCompleted_ = std::move(completed);
                     revealColorLogicPopup();
                     return true;
@@ -63,6 +79,7 @@ void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effect
             emit activeColorLogicSlotChanged(colorLogicEngine_.activeSlot());
             break;
         case ColorLogicEffectKind::SetFlashActive:
+            if (effect.flashActive && !desktopPetMode_.executesRules()) { break; }
             activation_.setAutomaticTriggerActive(replicaId_, effect.flashActive);
             setFlashActive(effect.flashActive);
             break;
@@ -73,11 +90,12 @@ void ReplicaWindow::applyColorLogicEffects(const QList<ColorLogicEffect>& effect
 bool ReplicaWindow::canRevealColorLogicPopup() const
 {
     return !isClosing() && !isVisible()
-        && desktopPetMode_ == DesktopPetMode::Resident && !presentationSuppressed_;
+        && desktopPetMode_.showReplicas && desktopPetMode_.executesRules() && !presentationSuppressed_;
 }
 
 void ReplicaWindow::revealColorLogicPopup()
 {
+    popupRevealed_ = true;
     setVisible(true);
     raise();
     activateWindow();

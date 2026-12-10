@@ -24,7 +24,7 @@ public:
     bool toggleRules(int firstRule, int secondRule);
     bool conditionMet(int ruleNumber, qint64 now) const;
     bool ruleActive(int ruleNumber) const;
-    bool pending(quint64 token) const;
+    bool pending(const WindowLogicTrigger& trigger) const;
     [[nodiscard]] bool watches(const QString& replicaId) const { return inputs_.contains(replicaId); }
     QList<PixelColorTarget> requiredColors(const QString& replicaId) const;
     QList<PixelColorTarget> activeColors(const QString& replicaId) const;

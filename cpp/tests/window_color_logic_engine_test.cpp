@@ -131,7 +131,7 @@ private slots:
         engine.observe("A", {10, 2, 0}, 0, 3000);
         const auto trigger = engine.observe("B", {10, 0, 0}, 1, 3000).first();
         engine.configure({unrelated, first, second}, true);
-        QVERIFY(engine.pending(trigger.token));
+        QVERIFY(engine.pending(trigger));
         QVERIFY(engine.conditionMet(1, 2));
         QCOMPARE(engine.triggerCount(1), 1);
         QVERIFY(engine.observe("A", {10, 2, 0}, 2, 3000).isEmpty());
@@ -155,8 +155,8 @@ private slots:
         QCOMPARE(triggers.size(), 2);
         second.windowConditions[0].expression = ">=3";
         engine.configure({first, second}, true);
-        QVERIFY(engine.pending(triggers[0].token));
-        QVERIFY(!engine.pending(triggers[1].token));
+        QVERIFY(engine.pending(triggers[0]));
+        QVERIFY(!engine.pending(triggers[1]));
         QCOMPARE(engine.triggerCount(1), 1); QCOMPARE(engine.triggerCount(2), 0);
     }
     void requiresBothWindowsAndRearmsAfterFalse() {
@@ -354,7 +354,7 @@ private slots:
         const auto next = e.observe("B", {10, 0, 0}, 4, 100).first();
         QVERIFY(next.token != t.token);
         e.complete(t.token, true);
-        QVERIFY(e.pending(next.token));
+        QVERIFY(e.pending(next));
         e.complete(next.token, false);
         QVERIFY(e.observe("A", {10, 2, 0}, 5, 100).isEmpty());
     }

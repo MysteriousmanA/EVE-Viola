@@ -269,6 +269,58 @@ private slots:
 
 
 
+    void hiddenModesCanExecuteRulesAndControlOnlyAutomaticWindowSwitching()
+    {
+        ReplicaWindow window(82, windowServices(), *activation_, *audioFeedbackManager_);
+        window.setStatisticsInterval(0);
+        window.selectSource({123, QStringLiteral("EVE - Alpha")});
+        ColorRule rule;
+        rule.number = 1;
+        rule.triggerCondition1 = {QStringLiteral("红色"), QStringLiteral(">=1")};
+        rule.triggerFeedback = TriggerFeedback::Popup;
+        rule.postTriggerAction = PostTriggerAction::Jump;
+        window.setColorRules({rule});
+        window.setColorLogicSlot(1, 1);
+        window.setColorLogicEnabled(true);
+        auto mode = DesktopPetMode::Resident;
+        window.evaluateColorLogic({0, 1, 0});
+        QVERIFY(window.isVisible());
+        QCOMPARE(window.activeColorLogicSlot(), 1);
+        // A pending popup cannot require a click once the mode hides all replicas.
+        mode.showReplicas = false;
+        window.setDesktopPetMode(mode);
+        QVERIFY(!window.isVisible());
+        QVERIFY(!window.flashTimer_->isActive());
+        QCOMPARE(window.activeColorLogicSlot(), 2);
+
+        // Revoke an already queued automatic switch before the event loop flushes it.
+        mode.allowJump = false;
+        window.setDesktopPetMode(mode);
+        activation_->flushAutomaticActivations();
+        QCOMPARE(state_.activateCount, 0);
+        window.setActiveColorLogicSlot(1);
+        window.evaluateColorLogic({0, 1, 0});
+        activation_->flushAutomaticActivations();
+        QCOMPARE(state_.activateCount, 0);
+        QCOMPARE(window.activeColorLogicSlot(), 2);
+
+        mode.allowJump = true;
+        window.setDesktopPetMode(mode);
+        window.setActiveColorLogicSlot(1);
+        window.evaluateColorLogic({0, 1, 0});
+        activation_->flushAutomaticActivations();
+        QCOMPARE(state_.activateCount, 1);
+        QVERIFY(!window.isVisible());
+
+        mode.showReplicas = true;
+        mode.allowJump = false;
+        window.setDesktopPetMode(mode);
+        window.show();
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
+        QTRY_VERIFY(!window.manualActivationPending_);
+        QCOMPARE(state_.activateCount, 2);
+    }
+
     void customRuleColorIsCapturedEvenWhenItIsNotInTheDisplayColors()
     {
         setRecord(state_);

@@ -40,7 +40,7 @@ void FloatingPetWindow::initializeMessageBubble()
 
 void FloatingPetWindow::showMessage(const QString& message)
 {
-    if (message.trimmed().isEmpty() || mode_ == DesktopPetMode::DoNotDisturb
+    if (message.trimmed().isEmpty() || !mode_.monitorsRules()
         || historyVisible_) {
         return;
     }

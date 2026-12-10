@@ -196,10 +196,10 @@ bool WindowColorLogicEngine::toggleRules(int firstRule, int secondRule)
     }
     return true;
 }
-bool WindowColorLogicEngine::pending(quint64 token) const
+bool WindowColorLogicEngine::pending(const WindowLogicTrigger& trigger) const
 {
-    for (const auto& state : states_) { if (token && state.pending == token) { return true; } }
-    return false;
+    const auto index = stateIndexes_.constFind(trigger.rule.number);
+    return trigger.token && index != stateIndexes_.cend() && states_.at(index.value()).pending == trigger.token;
 }
 QList<PixelColorTarget> WindowColorLogicEngine::requiredColors(const QString& id) const
 {

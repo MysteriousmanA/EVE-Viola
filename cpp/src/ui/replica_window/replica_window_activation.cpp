@@ -14,7 +14,7 @@ void ReplicaWindow::handleColorLogicTrigger(const ColorLogicEffect& effect, int 
     emit colorLogicTriggered(ruleNumber);
     const QString smallWindowName = QStringLiteral("小窗 #%1").arg(replicaId_);
     const bool hasSourceWindow = source_.has_value() && source_->hwnd != 0;
-    const bool activationRequested = automaticActivationEnabled_ && hasSourceWindow;
+    const bool activationRequested = automaticActivationEnabled() && hasSourceWindow;
     QJsonArray colorCounts;
     for (const auto& target : defaultPixelColorTargets()) {
         colorCounts.append(QJsonObject{{QStringLiteral("color"), target.color},
@@ -76,7 +76,7 @@ void ReplicaWindow::handleColorLogicTrigger(const ColorLogicEffect& effect, int 
                      hasSourceWindow ? source_->hwnd : 0)},
                 {QStringLiteral("result"), QStringLiteral("skipped")},
                 {QStringLiteral("reason"),
-                 automaticActivationEnabled_
+                 automaticActivationEnabled()
                      ? QStringLiteral("no_selected_window")
                      : QStringLiteral("disabled_by_user")},
             });
@@ -128,7 +128,7 @@ void ReplicaWindow::handleSourceClick()
 
 bool ReplicaWindow::automaticActivationEnabled() const noexcept
 {
-    return automaticActivationEnabled_;
+    return automaticActivationEnabled_ && desktopPetMode_.allowsAutomaticActivation();
 }
 
 void ReplicaWindow::setAutomaticActivationEnabled(bool enabled)
@@ -137,7 +137,14 @@ void ReplicaWindow::setAutomaticActivationEnabled(bool enabled)
         return;
     }
     automaticActivationEnabled_ = enabled;
-    if (!enabled) {
+    syncAutomaticActivation();
+}
+
+void ReplicaWindow::syncAutomaticActivation()
+{
+    if (automaticActivationEnabled()) {
+        activation_.setAutomaticTriggerActive(replicaId_, flashActive_);
+    } else {
         activation_.cancelAutomaticActivation(replicaId_);
     }
 }

@@ -8,7 +8,6 @@
 #include "ui/desktop_pet/desktop_pet_constants.h"
 #include "features/desktop_pet/desktop_pet_mode.h"
 
-class QAction;
 class QLabel;
 class QTimer;
 class QMouseEvent;
@@ -37,10 +36,10 @@ public:
 
     void hideByUser();
     void clearMessage();
+    void setModes(const QList<DesktopPetMode>& modes);
     void setMode(DesktopPetMode mode);
     DesktopPetMode mode() const { return mode_; }
     QMenu* buildContextMenu();
-    QAction* residentAstrBotAction() const { return residentAstrBotAction_; }
     void setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts);
 
 signals:
@@ -75,7 +74,7 @@ private:
     void refreshTriggerHistory();
 
     DesktopPetMode mode_{DesktopPetMode::Resident};
-    QAction* residentAstrBotAction_{};
+    QList<DesktopPetMode> modes_{desktopPetDefaultModes()};
     QList<DesktopPetLogicAccount> logicAccounts_;
     void keepWindowOnScreen();
 

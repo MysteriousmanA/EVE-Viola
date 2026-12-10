@@ -105,8 +105,8 @@ void ReplicaWindow::evaluateColorLogic(const PixelStatistics& statistics)
     lastRedCount_ = statistics.redCount;
     lastWhiteCount_ = statistics.whiteCount;
     lastStatistics_ = statistics;
-    if (globalColorLogicManaged_ || desktopPetMode_ == DesktopPetMode::DoNotDisturb) { return; }
-    if (desktopPetMode_ == DesktopPetMode::Fish) {
+    if (globalColorLogicManaged_ || !desktopPetMode_.monitorsRules()) { return; }
+    if (!desktopPetMode_.executesRules()) {
         if (const auto number = colorLogicEngine_.observeNotification(statistics)) {
             emit colorLogicNotificationRequested(*number);
         }

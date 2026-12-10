@@ -1,39 +1,45 @@
 #pragma once
 
+#include <QColor>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
 #include <QMetaType>
 #include <QString>
 
-enum class DesktopPetMode { Resident, Fish, DoNotDisturb };
-Q_DECLARE_METATYPE(DesktopPetMode)
+struct DesktopPetMode {
+    QString id{QStringLiteral("resident")};
+    QString name{QStringLiteral("常驻模式")};
+    QColor color{0x42, 0xc8, 0xee};
+    bool showReplicas{true};
+    bool monitorLogic{true};
+    bool triggerLogic{true};
+    bool allowJump{true}; // Automatic game window activation, independent of rule slot transitions.
+    bool notifyAstrBot{false};
 
-inline bool isValidDesktopPetMode(DesktopPetMode mode)
-{
-    return mode == DesktopPetMode::Resident || mode == DesktopPetMode::Fish
-        || mode == DesktopPetMode::DoNotDisturb;
-}
+    bool monitorsRules() const noexcept { return monitorLogic; }
+    bool executesRules() const noexcept { return monitorLogic && triggerLogic; }
+    bool allowsAutomaticActivation() const noexcept { return executesRules() && allowJump; }
+    bool operator==(const DesktopPetMode&) const = default;
 
-inline QString desktopPetModeName(DesktopPetMode mode)
-{
-    switch (mode) {
-    case DesktopPetMode::Resident: return QStringLiteral("常驻模式");
-    case DesktopPetMode::Fish: return QStringLiteral("摸鱼模式");
-    case DesktopPetMode::DoNotDisturb: return QStringLiteral("勿扰模式");
-    }
-    return QStringLiteral("常驻模式");
-}
+    static const DesktopPetMode Resident;
+    static const DesktopPetMode Fish;
+    static const DesktopPetMode DoNotDisturb;
+};
 
-inline QString desktopPetModeKey(DesktopPetMode mode)
-{
-    switch (mode) {
-    case DesktopPetMode::Fish: return QStringLiteral("fish");
-    case DesktopPetMode::DoNotDisturb: return QStringLiteral("doNotDisturb");
-    default: return QStringLiteral("resident");
-    }
-}
+bool isValidDesktopPetMode(const DesktopPetMode& mode);
+QList<DesktopPetMode> desktopPetDefaultModes();
 
-inline DesktopPetMode desktopPetModeFromKey(const QString& key)
-{
-    if (key == QStringLiteral("fish")) { return DesktopPetMode::Fish; }
-    if (key == QStringLiteral("doNotDisturb")) { return DesktopPetMode::DoNotDisturb; }
-    return DesktopPetMode::Resident;
-}
+struct DesktopPetModes {
+    QList<DesktopPetMode> modes{desktopPetDefaultModes()};
+    int activeIndex{0};
+
+    const DesktopPetMode& activeMode() const { return modes.at(activeIndex); }
+    int indexOf(const QString& id) const;
+    bool nameInUse(const QString& name, int except = -1) const;
+    QJsonArray toJson() const;
+};
+
+DesktopPetModes desktopPetModesFromSettings(const QJsonObject& settings);
+
+Q_DECLARE_METATYPE(DesktopPetMode);

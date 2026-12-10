@@ -57,8 +57,8 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
         prepareStartupConfig(config_);
     }
     const auto petSettings = DesktopPetSettingsStore(configStore_.directoryPath()).load();
-    runtimePolicy_.desktopPetMode = desktopPetModeFromKey(
-        petSettings.settings.value(QStringLiteral("mode")).toString());
+    runtimePolicy_.desktopPetMode = desktopPetModesFromSettings(petSettings.settings).activeMode();
+    windowColorLogicRuntime_->setMode(runtimePolicy_.desktopPetMode);
     quickSwitchService_ = std::make_unique<QuickSwitchService>(*activation_, this);
     windowCatalog_ = &gateway_.windowCatalog();
     replicaRestore_ = std::make_unique<ReplicaRestoreCoordinator>(

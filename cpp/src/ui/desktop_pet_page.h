@@ -24,7 +24,6 @@ class QPushButton;
 class QSlider;
 class QTableWidget;
 class QTimer;
-class QVBoxLayout;
 class AvatarCropWidget;
 class AvatarPreviewWidget;
 class FloatingPetWindow;
@@ -43,7 +42,7 @@ public:
     void setLogicAccounts(const QList<DesktopPetLogicAccount>& accounts);
     void showRuleMessage(int ruleNumber, const QString& sourceWindowTitle,
                          const QList<AccountConfig>& accountConfigs = {});
-    DesktopPetMode mode() const { return mode_; }
+    DesktopPetMode mode() const { return modes_.activeMode(); }
 
 public slots:
     void setMode(DesktopPetMode mode);
@@ -60,9 +59,14 @@ private:
     void connectEditorSignals(QLabel* zoomValue, QLabel* sizeValue);
     void connectFloatingPetSignals();
     void restoreEnabledPet();
-    void buildNotificationSettings(QVBoxLayout* layout, QWidget* parent);
+    void buildModeSettings(QWidget* panel);
+    void refreshModeControls();
+    void applyModeChange(const DesktopPetMode& previous);
+    void addMode();
+    void deleteMode();
+    void renameMode();
+    void buildAstrBotSettings(QWidget* panel);
     void connectNotificationSignals();
-    void updateNotificationMode();
     AstrBotSettings astrBotSettings() const;
 
     void chooseImage();
@@ -91,9 +95,15 @@ private:
     AstrBotNotifier* astrBotNotifier_{};
     QCheckBox* localMessagesEnabled_{};
     QComboBox* modeCombo_{};
+    QLineEdit* modeName_{};
+    QPushButton* modeColor_{};
+    QPushButton* deleteModeButton_{};
+    QCheckBox* showReplicas_{};
+    QCheckBox* monitorLogic_{};
+    QCheckBox* triggerLogic_{};
+    QCheckBox* allowJump_{};
+    QCheckBox* notifyAstrBot_{};
     QLabel* modeDescription_{};
-    QCheckBox* fishAstrBotEnabled_{};
-    QCheckBox* residentAstrBotEnabled_{};
     QLineEdit* astrBotServerUrl_{};
     QLineEdit* astrBotApiKey_{};
     QLineEdit* astrBotUmo_{};
@@ -107,5 +117,5 @@ private:
     bool petPositionInitialized_{false};
     bool petEnabled_{false};
     bool settingsWritable_{true};
-    DesktopPetMode mode_{DesktopPetMode::Resident};
+    DesktopPetModes modes_;
 };

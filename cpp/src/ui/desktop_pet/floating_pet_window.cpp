@@ -1,8 +1,7 @@
 #include "ui/desktop_pet/floating_pet_window.h"
 
-#include <QAction>
-#include <QLabel>
 #include <QPainter>
+#include <QPen>
 #include "ui/desktop_pet/avatar_painting.h"
 
 using namespace DesktopPetUi;
@@ -12,9 +11,6 @@ FloatingPetWindow::FloatingPetWindow()
                            | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint)
 {
     setObjectName(QStringLiteral("desktopPetFloatingWindow"));
-    residentAstrBotAction_ = new QAction(QStringLiteral("启用 AstrBot 提醒"), this);
-    residentAstrBotAction_->setObjectName(QStringLiteral("desktopPetResidentAstrBotAction"));
-    residentAstrBotAction_->setCheckable(true);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setMouseTracking(true);
@@ -30,11 +26,18 @@ void FloatingPetWindow::setAvatar(const QImage& image, int size)
     update();
 }
 
+void FloatingPetWindow::setModes(const QList<DesktopPetMode>& modes)
+{
+    modes_ = modes;
+}
+
 void FloatingPetWindow::setMode(DesktopPetMode mode)
 {
     if (!isValidDesktopPetMode(mode) || mode_ == mode) { return; }
+    const bool wasMonitoring = mode_.monitorsRules();
     mode_ = mode;
-    if (mode == DesktopPetMode::DoNotDisturb) { clearMessage(); }
+    update(avatarRect());
+    if (wasMonitoring && !mode.monitorsRules()) { clearMessage(); }
     emit modeChanged(mode);
 }
 
@@ -46,10 +49,22 @@ void FloatingPetWindow::paintEvent(QPaintEvent*)
     if (image_.isNull()) {
         return;
     }
-    const QRectF bounds = QRectF(avatarRect()).adjusted(2, 2, -2, -2);
-    painter.setClipPath(cropPath(bounds, true));
-    painter.drawImage(bounds, image_);
-    painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(QColor(116, 200, 229, 230), 2));
-    painter.drawPath(cropPath(bounds.adjusted(1, 1, -1, -1), true));
+    // Fit the ring inside the existing hit mask and leave transparent avatar pixels clear.
+    const QRectF outer = QRectF(avatarRect()).adjusted(1, 1, -1, -1);
+    const int thickness = qBound(3, qRound(avatarSize_ / 32.0), 5);
+    const QRectF inner = outer.adjusted(thickness, thickness, -thickness, -thickness);
+    const auto imagePath = cropPath(inner, true);
+    painter.save();
+    painter.setClipPath(imagePath);
+    painter.drawImage(inner, image_);
+    painter.restore();
+
+    auto ring = cropPath(outer, true);
+    ring.setFillRule(Qt::OddEvenFill);
+    ring.addPath(imagePath);
+    const QColor edge = qGray(mode_.color.rgb()) > 140
+        ? QColor(0, 0, 0, 150) : QColor(255, 255, 255, 180);
+    painter.setPen(QPen(edge, 1));
+    painter.setBrush(mode_.color);
+    painter.drawPath(ring);
 }

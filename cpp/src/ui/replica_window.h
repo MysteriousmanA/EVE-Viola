@@ -194,6 +194,7 @@ private:
     void closeUnavailableSource(const QString& title);
     void selectSourceImpl(const WindowInfo& source, bool preserveRegion);
     void setFlashActive(bool active);
+    void syncAutomaticActivation();
     void showFailure(const QString& heading, const NativeException& error);
     void finishRegionCapture(bool confirmed);
     void resumeFromCapture();

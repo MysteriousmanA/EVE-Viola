@@ -9,8 +9,6 @@
 #include <QUrl>
 
 struct AstrBotSettings {
-    bool fishEnabled{false};
-    bool residentEnabled{false};
     QString serverUrl{QStringLiteral("http://127.0.0.1:6185")};
     QString apiKey;
     QString umo;

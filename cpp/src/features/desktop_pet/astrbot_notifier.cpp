@@ -10,9 +10,6 @@
 AstrBotSettings AstrBotSettings::fromJson(const QJsonObject& object)
 {
     AstrBotSettings settings;
-    // Keep the original switch for Fish and inherit it once for older configurations.
-    settings.fishEnabled = object.value(QStringLiteral("enabled")).toBool(false);
-    settings.residentEnabled = object.value(QStringLiteral("residentEnabled")).toBool(settings.fishEnabled);
     settings.serverUrl = object.value(QStringLiteral("serverUrl")).toString(settings.serverUrl);
     settings.apiKey = object.value(QStringLiteral("apiKey")).toString();
     settings.umo = object.value(QStringLiteral("umo")).toString();
@@ -23,9 +20,7 @@ AstrBotSettings AstrBotSettings::fromJson(const QJsonObject& object)
 
 QJsonObject AstrBotSettings::toJson() const
 {
-    return {{QStringLiteral("enabled"), fishEnabled},
-            {QStringLiteral("residentEnabled"), residentEnabled},
-            {QStringLiteral("serverUrl"), serverUrl.trimmed()},
+    return {{QStringLiteral("serverUrl"), serverUrl.trimmed()},
             {QStringLiteral("apiKey"), apiKey.trimmed()},
             {QStringLiteral("umo"), umo.trimmed()},
             {QStringLiteral("cooldownSeconds"), cooldownSeconds}};

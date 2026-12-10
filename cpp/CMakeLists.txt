@@ -28,6 +28,7 @@ add_library(eve_viola_domain STATIC
     src/features/page_partition/page_partition_model.cpp
     src/features/desktop_pet/desktop_pet_settings_store.h
     src/features/desktop_pet/desktop_pet_mode.h
+    src/features/desktop_pet/desktop_pet_mode.cpp
     src/features/desktop_pet/desktop_pet_settings_store.cpp
     src/features/expedition_timing/expedition_timing_service.h
     src/features/expedition_timing/expedition_timing_service.cpp
@@ -401,6 +402,8 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/desktop_pet/desktop_pet_messages.cpp
     src/ui/desktop_pet/desktop_pet_settings.cpp
     src/ui/desktop_pet/desktop_pet_notifications.cpp
+    src/ui/desktop_pet/desktop_pet_modes.cpp
+    src/ui/desktop_pet/desktop_pet_mode_icon.h
     src/ui/desktop_pet_page.h
     src/ui/expedition_timing_page.cpp
     src/ui/expedition_timing_page.h

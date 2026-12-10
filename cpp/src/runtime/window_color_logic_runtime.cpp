@@ -39,7 +39,7 @@ void WindowColorLogicRuntime::configure(const QList<ColorRule>& rules,
 }
 void WindowColorLogicRuntime::syncSampling(const QString& id, ReplicaColorLogicTarget* target)
 {
-    const bool paused = stopped_ || mode_ == DesktopPetMode::DoNotDisturb;
+    const bool paused = stopped_ || !mode_.monitorsRules();
     target->setRequiredColors(paused ? QList<PixelColorTarget>{} : engine_.requiredColors(id));
     emit target->activeColorsUpdated(paused ? QList<PixelColorTarget>{} : engine_.activeColors(id));
 }
@@ -95,14 +95,17 @@ void WindowColorLogicRuntime::detach(const QString& id)
 }
 void WindowColorLogicRuntime::observe(const QString& id, const PixelStatistics& statistics)
 {
-    if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb || !engine_.watches(id)) { return; }
+    if (stopped_ || !mode_.monitorsRules() || !engine_.watches(id)) { return; }
     const auto now = clock_.elapsed();
     // Cancel expired feedback before a late sample can make its condition true again.
-    if (scheduledExpiry_ && now >= *scheduledExpiry_) { refresh(); }
+    if (scheduledExpiry_ && now >= *scheduledExpiry_) {
+        refresh();
+        if (stopped_ || !mode_.monitorsRules()) { return; }
+    }
     const auto target = targets_.value(id);
     if (!target || target->statisticsIntervalMs() <= 0) { return; }
     const auto triggers = engine_.observe(id, statistics, now,
-        qMax(3000, target->statisticsIntervalMs() * 2), mode_ == DesktopPetMode::Fish);
+        qMax(3000, target->statisticsIntervalMs() * 2), !mode_.executesRules());
     // Publish every detected trigger before any feedback can finish, jump state,
     // or synchronously notify observers.
     for (const auto& trigger : triggers) {
@@ -114,9 +117,11 @@ void WindowColorLogicRuntime::observe(const QString& id, const PixelStatistics& 
     {
         const QScopedValueRollback guard(batchingRefresh_, true);
         for (const auto& trigger : triggers) {
+            // A synchronous observer may have paused or reconfigured the rules.
+            if (stopped_ || !engine_.pending(trigger)) { continue; }
             const auto triggerTarget = targets_.value(trigger.rule.targetReplicaId);
             if (!triggerTarget || !triggerTarget->sourceHandle()) { engine_.suppress(trigger.token); continue; }
-            if (mode_ == DesktopPetMode::Fish) {
+            if (!mode_.executesRules()) {
                 triggerTarget->notifyTrigger(trigger.rule.definitionNumber > 0
                     ? trigger.rule.definitionNumber : trigger.rule.number);
                 engine_.suppress(trigger.token);
@@ -144,7 +149,7 @@ std::optional<quintptr> WindowColorLogicRuntime::sourceForReplica(const QString&
 }
 void WindowColorLogicRuntime::refreshAccountTriggers()
 {
-    if (stopped_ || mode_ == DesktopPetMode::DoNotDisturb) {
+    if (stopped_ || !mode_.monitorsRules()) {
         accountTriggerHistory_.clearRecords();
     }
     if (accountTriggerHistory_.updateLabels(rules_, clock_.elapsed(),
@@ -168,7 +173,7 @@ void WindowColorLogicRuntime::refresh()
         if (!engine_.conditionMet(number, clock_.elapsed())) { triggeredRules_.remove(number); }
     }
     QHash<QString, WindowColorLogicVisualState> visuals;
-    if (!stopped_ && mode_ == DesktopPetMode::Resident) {
+    if (!stopped_ && mode_.executesRules()) {
         visuals = windowColorLogicVisuals(rules_, triggeredRules_,
             [this](int number) { return engine_.ruleActive(number); });
     }
@@ -267,12 +272,16 @@ void WindowColorLogicRuntime::cancel(quint64 token)
 void WindowColorLogicRuntime::setMode(DesktopPetMode mode)
 {
     if (mode_ == mode) { return; }
+    const bool samplingChanged = mode_.monitorsRules() != mode.monitorsRules();
+    const bool executionChanged = mode_.executesRules() != mode.executesRules();
     mode_ = mode;
+    // Changing appearance, delivery channels or automatic activation leaves
+    // matching edges, rate limits and in-flight feedback intact.
+    if (!samplingChanged && !executionChanged) { return; }
     for (auto token : pending_.keys()) { cancel(token); }
     triggeredRules_.clear();
-    accountTriggerHistory_.clearRecords();
     engine_.resetObservations();
-    syncSampling();
+    if (samplingChanged) { syncSampling(); }
     refresh();
 }
 void WindowColorLogicRuntime::stop()

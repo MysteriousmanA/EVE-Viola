@@ -94,7 +94,7 @@ void DesktopPetPage::showRuleMessage(int ruleNumber, const QString& sourceWindow
                                      const QList<AccountConfig>& accountConfigs)
 {
     const QString message = ruleMessages_.value(ruleNumber);
-    if (mode_ == DesktopPetMode::DoNotDisturb) {
+    if (!modes_.activeMode().monitorsRules()) {
         return;
     }
     const auto displayNameForTitle = [&accountConfigs](const QString& title) {
@@ -120,9 +120,7 @@ void DesktopPetPage::showRuleMessage(int ruleNumber, const QString& sourceWindow
     if (message.trimmed().isEmpty()) {
         return;
     }
-    const bool pushEnabled = mode_ == DesktopPetMode::Resident
-        ? residentAstrBotEnabled_->isChecked() : fishAstrBotEnabled_->isChecked();
-    if (pushEnabled) {
+    if (modes_.activeMode().notifyAstrBot) {
         const QString text = displayName.isEmpty()
             ? message : QStringLiteral("%1：%2").arg(displayName, message);
         astrBotNotifier_->sendMessage(astrBotSettings(), text,

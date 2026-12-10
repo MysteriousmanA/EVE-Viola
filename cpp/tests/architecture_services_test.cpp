@@ -35,7 +35,7 @@ public:
     void setRequiredColors(const QList<PixelColorTarget>& targets) override { colors = targets; }
     void applyVisualState(const WindowColorLogicVisualState& state) override { flash = state.flashing; }
     void announceTrigger(int ruleNumber) override { triggers.append(ruleNumber); }
-    void notifyTrigger(int) override {}
+    void notifyTrigger(int ruleNumber) override { notifications.append(ruleNumber); }
     bool showPopup(quint64 token, std::function<void()> completed) override
     {
         popups.insert(token, std::move(completed));
@@ -48,6 +48,7 @@ public:
     bool flash{};
     QList<PixelColorTarget> colors;
     QList<int> triggers;
+    QList<int> notifications;
     QHash<quint64, std::function<void()>> popups;
 };
 
@@ -102,6 +103,58 @@ private slots:
         const auto complete = replacement.popups.take(replacement.popups.constBegin().key());
         complete();
         QVERIFY(!replacement.flash);
+        runtime.stop();
+    }
+
+    void customModesPreservePendingFeedbackAndSeparateMonitoringFromActions()
+    {
+        AudioFeedbackManager audio([](QObject* parent) { return new SilentAudioChannel(parent); });
+        WindowColorLogicRuntime runtime(audio);
+        LogicTarget target;
+        ColorRule rule;
+        rule.number = 7;
+        rule.targetReplicaId = QStringLiteral("sample");
+        rule.triggerFeedback = TriggerFeedback::Popup;
+        rule.postTriggerAction = PostTriggerAction::ReverseWait;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, rule.targetReplicaId}};
+        runtime.configure({rule});
+        runtime.attach(rule.targetReplicaId, &target);
+        const PixelStatistics match{2, 2, 0};
+        emit target.statisticsAvailable(match);
+        QCOMPARE(target.popups.size(), 1);
+        auto mode = DesktopPetMode::Resident;
+        mode.name = QStringLiteral("静默切窗");
+        mode.allowJump = false;
+        mode.notifyAstrBot = true;
+        runtime.setMode(mode);
+        QCOMPARE(target.popups.size(), 1);
+        const auto complete = target.popups.take(target.popups.constBegin().key());
+        complete();
+        QVERIFY(!target.flash);
+        emit target.statisticsAvailable(match);
+        QCOMPARE(target.triggers.size(), 1);
+
+        mode.triggerLogic = false;
+        runtime.setMode(mode);
+        QVERIFY(!target.colors.isEmpty());
+        emit target.statisticsAvailable(match);
+        mode.notifyAstrBot = false;
+        runtime.setMode(mode);
+        emit target.statisticsAvailable(match);
+        QCOMPARE(target.notifications, QList<int>{rule.number});
+        QCOMPARE(target.triggers.size(), 1);
+        QVERIFY(target.popups.isEmpty());
+        QVERIFY(!target.flash);
+
+        mode.monitorLogic = false;
+        runtime.setMode(mode);
+        QVERIFY(target.colors.isEmpty());
+        emit target.statisticsAvailable(match);
+        QCOMPARE(target.notifications.size(), 1);
+        runtime.setMode(DesktopPetMode::Resident);
+        QVERIFY(!target.colors.isEmpty());
+        emit target.statisticsAvailable(match);
+        QCOMPARE(target.triggers.size(), 2);
         runtime.stop();
     }
 
@@ -201,6 +254,19 @@ private slots:
         policy.desktopPetMode = DesktopPetMode::Fish;
         policy.regionCapture = false;
         QVERIFY(!policy.replicaVisible(true));
+        QVERIFY(!policy.audioEnabled());
+        QVERIFY(!policy.automaticActivation(true));
+        policy.desktopPetMode = DesktopPetMode::Resident;
+        policy.desktopPetMode.showReplicas = false;
+        QVERIFY(!policy.replicaVisible(true));
+        QVERIFY(policy.audioEnabled());
+        QVERIFY(policy.automaticActivation(true));
+        policy.desktopPetMode.allowJump = false;
+        QVERIFY(!policy.automaticActivation(true));
+        QVERIFY(policy.audioEnabled());
+        policy.desktopPetMode.showReplicas = true;
+        policy.desktopPetMode.monitorLogic = false;
+        QVERIFY(policy.replicaVisible(true));
         QVERIFY(!policy.audioEnabled());
         QVERIFY(!policy.automaticActivation(true));
         policy.desktopPetMode = DesktopPetMode::Resident;

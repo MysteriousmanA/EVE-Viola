@@ -31,12 +31,9 @@ void DesktopPetPage::loadSettings()
     }
     const QJsonObject& settings = loaded.settings;
     petEnabled_ = settings.value(QStringLiteral("enabled")).toBool(false);
-    mode_ = desktopPetModeFromKey(settings.value(QStringLiteral("mode")).toString());
-    petWindow_->setMode(mode_);
+    modes_ = desktopPetModesFromSettings(settings);
     localMessagesEnabled_->setChecked(settings.value(QStringLiteral("localMessagesEnabled")).toBool(true));
     const auto astrBot = AstrBotSettings::fromJson(settings.value(QStringLiteral("astrBot")).toObject());
-    fishAstrBotEnabled_->setChecked(astrBot.fishEnabled);
-    residentAstrBotEnabled_->setChecked(astrBot.residentEnabled);
     astrBotServerUrl_->setText(astrBot.serverUrl);
     astrBotApiKey_->setText(astrBot.apiKey);
     astrBotUmo_->setText(astrBot.umo);
@@ -109,7 +106,8 @@ void DesktopPetPage::saveSettings() const
         {QStringLiteral("offsetY"), offset.y()},
         {QStringLiteral("size"), sizeSlider_->value()},
         {QStringLiteral("enabled"), petEnabled_},
-        {QStringLiteral("mode"), desktopPetModeKey(mode_)},
+        {QStringLiteral("mode"), modes_.activeMode().id},
+        {QStringLiteral("modes"), modes_.toJson()},
         {QStringLiteral("x"), petWindow_->pos().x()},
         {QStringLiteral("y"), petWindow_->pos().y()},
         {QStringLiteral("triggerMessages"), messages},
