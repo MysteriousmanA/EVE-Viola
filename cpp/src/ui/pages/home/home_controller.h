@@ -14,12 +14,9 @@ class HomeController final : public QObject
     void rebuildRequested();
     void persistRequested();
     void closeAllRequested();
-    void activateSourceChanged(bool checked);
     void keepInTrayChanged(bool checked);
     void restoreWithGameChanged(bool checked);
     void raiseOnClickChanged(bool checked);
-    void cooldownChanged(int milliseconds);
-    void mouseQuietPeriodChanged(int milliseconds);
 
   private:
     void savePresetTo(int slot);

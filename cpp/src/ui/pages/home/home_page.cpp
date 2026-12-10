@@ -2,9 +2,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDoubleSpinBox>
 #include <QFrame>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -70,23 +68,9 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
 
     auto *softwareOptionsPanel = new QFrame;
     softwareOptionsPanel->setObjectName(QStringLiteral("softwareOptionsPanel"));
-    auto *optionsGrid = new QGridLayout(softwareOptionsPanel);
-    optionsGrid->setContentsMargins(16, 14, 16, 14);
-    optionsGrid->setHorizontalSpacing(24);
-    optionsGrid->setVerticalSpacing(12);
-
-    activateSourceOnColorLogicTriggerCheckBox_ =
-        new QCheckBox(QStringLiteral("图色逻辑触发时切换到源窗口"));
-    activateSourceOnColorLogicTriggerCheckBox_->setObjectName(
-        QStringLiteral("activateSourceOnColorLogicTrigger"));
-    activateSourceOnColorLogicTriggerCheckBox_->setToolTip(
-        QStringLiteral("关闭后仍执行图色反馈和状态切换，但不自动激活对应源窗口"));
-    connect(activateSourceOnColorLogicTriggerCheckBox_, &QCheckBox::toggled, this,
-            [this](bool checked) {
-                automaticActivationCooldownSpinBox_->setEnabled(checked);
-                automaticActivationMouseQuietPeriodSpinBox_->setEnabled(checked);
-                emit activateSourceChanged(checked);
-            });
+    auto *options = new QVBoxLayout(softwareOptionsPanel);
+    options->setContentsMargins(16, 14, 16, 14);
+    options->setSpacing(12);
 
     keepInTrayCheckBox_ = new QCheckBox(QStringLiteral("保留到托盘"));
     keepInTrayCheckBox_->setObjectName(QStringLiteral("keepInTray"));
@@ -106,55 +90,9 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
     connect(raiseReplicaOnClickCheckBox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit raiseOnClickChanged(checked); });
 
-    auto *activationTimingControl = new QWidget;
-    auto *cooldownLayout = new QGridLayout(activationTimingControl);
-    cooldownLayout->setContentsMargins(0, 0, 0, 0);
-    cooldownLayout->setHorizontalSpacing(8);
-    cooldownLayout->setVerticalSpacing(4);
-    auto *cooldownLabel = new QLabel(QStringLiteral("自动切换冷却"));
-    automaticActivationCooldownSpinBox_ = new QDoubleSpinBox;
-    automaticActivationCooldownSpinBox_->setObjectName(
-        QStringLiteral("automaticActivationCooldown"));
-    automaticActivationCooldownSpinBox_->setRange(kAutomaticActivationCooldownMinimumMs / 1000.0,
-                                                  kAutomaticActivationCooldownMaximumMs / 1000.0);
-    automaticActivationCooldownSpinBox_->setSingleStep(kAutomaticActivationCooldownStepMs / 1000.0);
-    automaticActivationCooldownSpinBox_->setDecimals(1);
-    automaticActivationCooldownSpinBox_->setSuffix(QStringLiteral(" s"));
-    automaticActivationCooldownSpinBox_->setValue(kDefaultAutomaticActivationCooldownMs / 1000.0);
-    automaticActivationCooldownSpinBox_->setToolTip(
-        QStringLiteral("图色逻辑触发后，自动切换到源窗口的最短间隔"));
-    connect(automaticActivationCooldownSpinBox_, qOverload<double>(&QDoubleSpinBox::valueChanged),
-            this, [this](double seconds) { emit cooldownChanged(seconds); });
-
-    automaticActivationMouseQuietPeriodSpinBox_ = new QDoubleSpinBox;
-    automaticActivationMouseQuietPeriodSpinBox_->setObjectName(
-        QStringLiteral("automaticActivationMouseQuietPeriod"));
-    automaticActivationMouseQuietPeriodSpinBox_->setRange(
-        kAutomaticActivationMouseQuietPeriodMinimumMs / 1000.0,
-        kAutomaticActivationMouseQuietPeriodMaximumMs / 1000.0);
-    automaticActivationMouseQuietPeriodSpinBox_->setSingleStep(
-        kAutomaticActivationMouseQuietPeriodStepMs / 1000.0);
-    automaticActivationMouseQuietPeriodSpinBox_->setDecimals(1);
-    automaticActivationMouseQuietPeriodSpinBox_->setSuffix(QStringLiteral(" s"));
-    automaticActivationMouseQuietPeriodSpinBox_->setValue(
-        kDefaultAutomaticActivationMouseQuietPeriodMs / 1000.0);
-    automaticActivationMouseQuietPeriodSpinBox_->setToolTip(QStringLiteral(
-        "任意位置的鼠标或键盘按键松开后，在此时间内不因图色触发而自动切换窗口；按住期间始终抑制，再次点击或按键会重新计时"));
-    connect(automaticActivationMouseQuietPeriodSpinBox_,
-            qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-            [this](double seconds) { emit mouseQuietPeriodChanged(seconds); });
-
-    cooldownLayout->addWidget(cooldownLabel, 0, 0);
-    cooldownLayout->addWidget(automaticActivationCooldownSpinBox_, 0, 1);
-    cooldownLayout->addWidget(new QLabel(QStringLiteral("操作后暂停切换")), 1, 0);
-    cooldownLayout->addWidget(automaticActivationMouseQuietPeriodSpinBox_, 1, 1);
-    cooldownLayout->setColumnStretch(2, 1);
-
-    optionsGrid->addWidget(keepInTrayCheckBox_, 0, 0);
-    optionsGrid->addWidget(restoreWindowsWithGameCheckBox_, 1, 0);
-    optionsGrid->addWidget(raiseReplicaOnClickCheckBox_, 2, 0);
-    optionsGrid->addWidget(activateSourceOnColorLogicTriggerCheckBox_, 0, 1);
-    optionsGrid->addWidget(activationTimingControl, 1, 1, 2, 1);
+    options->addWidget(keepInTrayCheckBox_);
+    options->addWidget(restoreWindowsWithGameCheckBox_);
+    options->addWidget(raiseReplicaOnClickCheckBox_);
     auto *captureRow = new QHBoxLayout;
     auto *captureLabel = new QLabel(QStringLiteral("监测截图方式"));
     captureBackend_ = new QComboBox;
@@ -172,14 +110,12 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
     captureRow->addWidget(captureLabel);
     captureRow->addWidget(captureBackend_);
     captureRow->addWidget(captureStatus_, 1);
-    optionsGrid->addLayout(captureRow, 3, 0, 1, 2);
+    options->addLayout(captureRow);
     connect(captureBackend_, &QComboBox::currentIndexChanged, this, [this] {
         const bool useWgc = captureBackend_->currentData().toBool();
         setCaptureStatus(useWgc ? QStringLiteral("等待下一次采样") : QString{});
         emit graphicsCaptureChanged(useWgc);
     });
-    optionsGrid->setColumnStretch(0, 1);
-    optionsGrid->setColumnStretch(1, 1);
 
     auto *presetTitle = new QLabel(QStringLiteral("小窗布局预设"));
     presetTitle->setObjectName(QStringLiteral("presetSectionTitle"));
@@ -302,24 +238,6 @@ void HomePage::setConfig(const AppConfig &config)
         const QSignalBlocker blocker(raiseReplicaOnClickCheckBox_);
         raiseReplicaOnClickCheckBox_->setChecked(config.raiseReplicaOnClick);
     }
-    {
-        const QSignalBlocker blocker(activateSourceOnColorLogicTriggerCheckBox_);
-        activateSourceOnColorLogicTriggerCheckBox_->setChecked(
-            config.activateSourceOnColorLogicTrigger);
-    }
-    {
-        const QSignalBlocker blocker(automaticActivationCooldownSpinBox_);
-        automaticActivationCooldownSpinBox_->setValue(config.automaticActivationCooldownMs /
-                                                      1000.0);
-    }
-    {
-        const QSignalBlocker blocker(automaticActivationMouseQuietPeriodSpinBox_);
-        automaticActivationMouseQuietPeriodSpinBox_->setValue(
-            config.automaticActivationMouseQuietPeriodMs / 1000.0);
-    }
-    automaticActivationCooldownSpinBox_->setEnabled(config.activateSourceOnColorLogicTrigger);
-    automaticActivationMouseQuietPeriodSpinBox_->setEnabled(
-        config.activateSourceOnColorLogicTrigger);
     setPresets(config);
 }
 void HomePage::setReplicaCount(int count)

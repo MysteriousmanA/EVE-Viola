@@ -1,8 +1,12 @@
 #include "ui/pages/quick_switch/quick_function_keys_page.h"
+#include "config/config_types.h"
 #include "features/quick_switch/quick_switch_keys.h"
 #include "ui/common/page_widgets.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
 
+#include <QCheckBox>
+#include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QLabel>
@@ -13,6 +17,19 @@
 
 using namespace PageWidgets;
 
+namespace {
+QDoubleSpinBox *makeSecondsInput(const QString &name, int minimumMs, int maximumMs, int stepMs)
+{
+    auto *input = new ReplicaRowUi::ScrollPassthroughDoubleSpinBox;
+    input->setObjectName(name);
+    input->setDecimals(1);
+    input->setRange(minimumMs / 1000.0, maximumMs / 1000.0);
+    input->setSingleStep(stepMs / 1000.0);
+    input->setSuffix(QStringLiteral(" s"));
+    return input;
+}
+} // namespace
+
 QuickFunctionKeysPage::QuickFunctionKeysPage(QWidget *parent) : KeyCapturePage(parent)
 {
     setObjectName(QStringLiteral("quickFunctionKeysPage"));
@@ -21,7 +38,42 @@ QuickFunctionKeysPage::QuickFunctionKeysPage(QWidget *parent) : KeyCapturePage(p
     layout->setSpacing(10);
     layout->addWidget(makeHeading(QStringLiteral("快捷功能键")));
 
-    auto *group = new QGroupBox(QStringLiteral("长按切换到图色触发账号"), this);
+    auto *panel = addCollapsibleSection(layout, QStringLiteral("自动切屏"),
+                                        QStringLiteral("automaticSwitchToggle"),
+                                        QStringLiteral("automaticSwitchPanel"), true);
+    auto *section = new QVBoxLayout(panel);
+    section->setContentsMargins(16, 14, 16, 14);
+    section->setSpacing(12);
+    activateSource_ = new QCheckBox(QStringLiteral("图色逻辑触发时切换到源窗口"), panel);
+    activateSource_->setObjectName(QStringLiteral("activateSourceOnColorLogicTrigger"));
+    activateSource_->setToolTip(QStringLiteral("关闭后仍执行图色反馈和状态切换，也可使用长按快捷键切换。"));
+    section->addWidget(activateSource_);
+
+    cooldown_ = makeSecondsInput(QStringLiteral("automaticActivationCooldown"),
+                                 kAutomaticActivationCooldownMinimumMs,
+                                 kAutomaticActivationCooldownMaximumMs,
+                                 kAutomaticActivationCooldownStepMs);
+    cooldown_->setToolTip(QStringLiteral("图色逻辑触发后，自动切换到源窗口的最短间隔"));
+    mouseQuietPeriod_ = makeSecondsInput(QStringLiteral("automaticActivationMouseQuietPeriod"),
+                                         kAutomaticActivationMouseQuietPeriodMinimumMs,
+                                         kAutomaticActivationMouseQuietPeriodMaximumMs,
+                                         kAutomaticActivationMouseQuietPeriodStepMs);
+    mouseQuietPeriod_->setToolTip(QStringLiteral(
+        "按住鼠标或键盘按键时暂停自动切换。松开后等待指定时长，再次操作会重新计时。"));
+    auto *timing = new QFormLayout;
+    timing->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    timing->addRow(QStringLiteral("自动切换冷却"), cooldown_);
+    timing->addRow(QStringLiteral("操作后暂停切换"), mouseQuietPeriod_);
+    section->addLayout(timing);
+    connect(activateSource_, &QCheckBox::toggled, cooldown_, &QWidget::setEnabled);
+    connect(activateSource_, &QCheckBox::toggled, mouseQuietPeriod_, &QWidget::setEnabled);
+    connect(activateSource_, &QCheckBox::toggled, this, &QuickFunctionKeysPage::activateSourceChanged);
+    connect(cooldown_, &QDoubleSpinBox::valueChanged, this,
+            [this](double seconds) { emit cooldownChanged(qRound(seconds * 1000.0)); });
+    connect(mouseQuietPeriod_, &QDoubleSpinBox::valueChanged, this,
+            [this](double seconds) { emit mouseQuietPeriodChanged(qRound(seconds * 1000.0)); });
+
+    auto *group = new QGroupBox(QStringLiteral("长按切换到图色触发账号"), panel);
     auto *settings = new QGridLayout(group);
     settings->addWidget(makeDescription(QStringLiteral(
         "默认使用空格键，短按保留原操作。长按 300 毫秒后，按账号名在全部账号中循环查找最近 10 秒内"
@@ -49,9 +101,8 @@ QuickFunctionKeysPage::QuickFunctionKeysPage(QWidget *parent) : KeyCapturePage(p
     connect(triggerRecentSeconds_, &QSpinBox::valueChanged,
             this, &QuickFunctionKeysPage::triggerSwitchRecentSecondsChanged);
 
-    layout->addWidget(group);
+    section->addWidget(group);
     layout->addStretch(1);
-    setTriggerSwitchKey(kDefaultTriggerSwitchKey);
 }
 
 bool QuickFunctionKeysPage::applyCapturedKey(QPushButton *button, const QString &key)
@@ -73,8 +124,14 @@ void QuickFunctionKeysPage::setTriggerSwitchKey(const QString &key)
     triggerKeyLabel_->setText(binding == kDefaultTriggerSwitchKey ? QStringLiteral("空格") : keyLabel(binding));
 }
 
-void QuickFunctionKeysPage::setTriggerSwitchRecentSeconds(int seconds)
+void QuickFunctionKeysPage::setConfig(const AppConfig &config)
 {
-    const QSignalBlocker blocker(triggerRecentSeconds_);
-    triggerRecentSeconds_->setValue(qBound(1, seconds, 3600));
+    const QSignalBlocker blocker(this);
+    activateSource_->setChecked(config.activateSourceOnColorLogicTrigger);
+    cooldown_->setEnabled(activateSource_->isChecked());
+    mouseQuietPeriod_->setEnabled(activateSource_->isChecked());
+    cooldown_->setValue(config.automaticActivationCooldownMs / 1000.0);
+    mouseQuietPeriod_->setValue(config.automaticActivationMouseQuietPeriodMs / 1000.0);
+    setTriggerSwitchKey(config.quickSwitch.triggerSwitchKey);
+    triggerRecentSeconds_->setValue(config.quickSwitch.triggerSwitchRecentSeconds);
 }

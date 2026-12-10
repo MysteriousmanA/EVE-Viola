@@ -12,6 +12,7 @@
 #include <QSlider>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include "ui/common/page_widgets.h"
 #include "ui/desktop_pet/avatar_crop_widget.h"
 #include "ui/desktop_pet/avatar_preview_widget.h"
 
@@ -19,6 +20,7 @@
 #include "ui/replica_row/scroll_passthrough_controls.h"
 
 using namespace DesktopPetUi;
+using PageWidgets::addCollapsibleSection;
 
 namespace {
 
@@ -35,26 +37,6 @@ QLabel* makeMutedText(const QString& text, QWidget* parent)
     label->setObjectName(QStringLiteral("muted"));
     label->setWordWrap(true);
     return label;
-}
-
-QFrame* addCollapsibleSection(QVBoxLayout* layout, const QString& title,
-                              const QString& toggleName, const QString& panelName)
-{
-    auto* toggle = new QPushButton(layout->parentWidget());
-    toggle->setObjectName(toggleName);
-    toggle->setCheckable(true);
-    layout->addWidget(toggle);
-
-    auto* panel = new QFrame(layout->parentWidget());
-    panel->setObjectName(panelName);
-    layout->addWidget(panel);
-    const auto setExpanded = [toggle, panel, title](bool expanded) {
-        toggle->setText((expanded ? QStringLiteral("▼  ") : QStringLiteral("▶  ")) + title);
-        panel->setVisible(expanded);
-    };
-    QObject::connect(toggle, &QPushButton::toggled, panel, setExpanded);
-    setExpanded(false);
-    return panel;
 }
 
 } // namespace

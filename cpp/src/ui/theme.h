@@ -95,7 +95,7 @@ QFrame#softwareOptionsPanel {
     border-left: 3px solid #35A5D0;
     border-radius: 7px;
 }
-QFrame#softwareOptionsPanel QDoubleSpinBox {
+QFrame#automaticSwitchPanel QDoubleSpinBox {
     background: #0B171F;
     color: #F4F8FA;
     border: 1px solid #36505D;
@@ -103,8 +103,8 @@ QFrame#softwareOptionsPanel QDoubleSpinBox {
     padding: 5px 7px;
     min-width: 68px;
 }
-QFrame#softwareOptionsPanel QDoubleSpinBox:focus { border-color: #5AB6D9; }
-QFrame#softwareOptionsPanel QDoubleSpinBox:disabled {
+QFrame#automaticSwitchPanel QDoubleSpinBox:focus { border-color: #5AB6D9; }
+QFrame#automaticSwitchPanel QDoubleSpinBox:disabled {
     color: #60747F;
     background: #0E1820;
     border-color: #263944;
@@ -121,14 +121,12 @@ QWidget#quickFunctionKeysPage QGroupBox {
     margin-top: 10px;
     padding-top: 4px;
 }
-QPushButton#desktopPetModeToggle, QPushButton#desktopPetAppearanceToggle,
-QPushButton#desktopPetAstrBotToggle, QPushButton#desktopPetRulesToggle {
+QPushButton[sectionToggle="true"] {
     text-align: left;
     color: #8DD5F2;
     font-weight: 650;
 }
-QFrame#desktopPetModePanel, QFrame#desktopPetEditorPanel,
-QFrame#desktopPetAstrBotPanel, QFrame#desktopPetRulesPanel {
+QFrame[sectionPanel="true"] {
     background: #101E27;
     border: 1px solid #2B4654;
     border-radius: 8px;

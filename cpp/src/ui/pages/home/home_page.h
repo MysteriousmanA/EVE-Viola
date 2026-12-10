@@ -6,7 +6,6 @@ class QButtonGroup;
 class QRadioButton;
 class QCheckBox;
 class QComboBox;
-class QDoubleSpinBox;
 class QVBoxLayout;
 class HomePage final : public QWidget
 {
@@ -21,13 +20,10 @@ class HomePage final : public QWidget
   signals:
     void createRequested();
     void closeAllRequested();
-    void activateSourceChanged(bool checked);
     void keepInTrayChanged(bool checked);
     void graphicsCaptureChanged(bool enabled);
     void restoreWithGameChanged(bool checked);
     void raiseOnClickChanged(bool checked);
-    void cooldownChanged(double seconds);
-    void mouseQuietPeriodChanged(double seconds);
     void renamePresetRequested(int slot);
     void savePresetRequested(int slot);
     void loadPresetRequested(int slot);
@@ -45,7 +41,4 @@ class HomePage final : public QWidget
     QLabel *captureStatus_{};
     QCheckBox *restoreWindowsWithGameCheckBox_{};
     QCheckBox *raiseReplicaOnClickCheckBox_{};
-    QCheckBox *activateSourceOnColorLogicTriggerCheckBox_{};
-    QDoubleSpinBox *automaticActivationCooldownSpinBox_{};
-    QDoubleSpinBox *automaticActivationMouseQuietPeriodSpinBox_{};
 };

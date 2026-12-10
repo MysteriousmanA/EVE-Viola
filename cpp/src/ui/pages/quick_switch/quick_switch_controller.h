@@ -1,6 +1,6 @@
 #pragma once
 #include <QObject>
-#include "features/quick_switch/quick_switch_config.h"
+struct AppConfig;
 class QuickSwitchPage;
 class QuickFunctionKeysPage;
 class QuickSwitchService;
@@ -11,17 +11,20 @@ class QuickSwitchController final : public QObject
     Q_OBJECT
   public:
     QuickSwitchController(QuickSwitchPage &page, QuickFunctionKeysPage &functions,
-                          QuickSwitchConfig &config, QuickSwitchService &service,
+                          AppConfig &config, QuickSwitchService &service,
                           WindowCatalog &catalog, AccountSwitchController &accounts);
     void refresh();
   signals:
     void persistRequested();
+    void automaticActivationChanged();
+    void cooldownChanged(int milliseconds);
+    void mouseQuietPeriodChanged(int milliseconds);
 
   private:
     void refreshAccounts(bool force);
     QuickSwitchPage *quickSwitchPage_;
     QuickFunctionKeysPage *functionKeysPage_;
-    QuickSwitchConfig &config_;
+    AppConfig &config_;
     QuickSwitchService *quickSwitchService_;
     WindowCatalog *windowCatalog_;
 };

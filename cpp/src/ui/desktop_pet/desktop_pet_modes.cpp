@@ -87,7 +87,7 @@ void DesktopPetPage::buildModeSettings(QWidget* panel)
     triggerLogic_->setToolTip(QStringLiteral("执行规则动作和槽位跳转。关闭后仍可检测条件并发送提醒。"));
     allowJump_ = new QCheckBox(QStringLiteral("允许自动切换游戏窗口"), panel);
     allowJump_->setObjectName(QStringLiteral("desktopPetAllowJump"));
-    allowJump_->setToolTip(QStringLiteral("还需开启首页的“图色逻辑触发时切换到源窗口”。此选项不影响手动切窗和规则槽位跳转。"));
+    allowJump_->setToolTip(QStringLiteral("还需开启“快捷功能键”→“自动切屏”中的“图色逻辑触发时切换到源窗口”。此选项不影响手动切窗和规则槽位跳转。"));
     notifyAstrBot_ = new QCheckBox(QStringLiteral("发送 AstrBot 通知"), panel);
     notifyAstrBot_->setObjectName(QStringLiteral("desktopPetNotifyAstrBot"));
     options->addWidget(triggerLogic_);
@@ -240,7 +240,7 @@ void DesktopPetPage::refreshModeControls()
         astrBotStatus_->setText(QStringLiteral("请先开启图色逻辑监控，再发送测试消息。"));
     } else {
         modeDescription_->setText(current.executesRules()
-            ? QStringLiteral("按规则执行动作。自动切窗还需开启首页的“图色逻辑触发时切换到源窗口”。")
+            ? QStringLiteral("按规则执行动作。自动切窗还需开启“快捷功能键”→“自动切屏”中的“图色逻辑触发时切换到源窗口”。")
             : QStringLiteral("只监控条件并按设置提醒，不执行规则动作、自动切窗或槽位跳转。"));
         if (astrBotStatus_->text().isEmpty()) {
             astrBotStatus_->setText(QStringLiteral("配置完成后可发送测试消息，无需开启自动推送。"));

@@ -1,12 +1,14 @@
 #include "ui/main_window.h"
 
 #include <QJsonObject>
+#include "app/activation_coordinator.h"
 #include "runtime/runtime_logger.h"
 #include "features/quick_switch/quick_switch_service.h"
 #include "platform/window_catalog.h"
 #include "ui/account_switch_controller.h"
 #include "runtime/window_color_logic_runtime.h"
 #include "ui/pages/quick_switch/quick_switch_controller.h"
+#include "ui/replica_window.h"
 
 void MainWindow::initializeAccountSwitchController()
 {
@@ -50,6 +52,17 @@ void MainWindow::startQuickSwitch()
 void MainWindow::connectQuickSwitchPages(QuickSwitchPage& switching, QuickFunctionKeysPage& functions)
 {
     quickSwitchController_ = new QuickSwitchController(
-        switching, functions, config_.quickSwitch, *quickSwitchService_, *windowCatalog_, *accountSwitchController_);
+        switching, functions, config_, *quickSwitchService_, *windowCatalog_, *accountSwitchController_);
     connect(quickSwitchController_, &QuickSwitchController::persistRequested, this, &MainWindow::persistConfiguration);
+    connect(quickSwitchController_, &QuickSwitchController::automaticActivationChanged,
+        this, &MainWindow::applyRuntimePolicy);
+    connect(quickSwitchController_, &QuickSwitchController::cooldownChanged, this, [this](int milliseconds) {
+        for (auto* window : windows_) {
+            window->setAutomaticActivationCooldownMs(milliseconds);
+        }
+        applyRuntimePolicy();
+    });
+    connect(quickSwitchController_, &QuickSwitchController::mouseQuietPeriodChanged, this, [this](int milliseconds) {
+        activation_->setAutomaticActivationMouseQuietPeriodMs(milliseconds);
+    });
 }

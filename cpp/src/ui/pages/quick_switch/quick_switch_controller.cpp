@@ -2,6 +2,8 @@
 #include "ui/pages/quick_switch/quick_switch_page.h"
 #include "ui/pages/quick_switch/quick_function_keys_page.h"
 #include "ui/account_switch_controller.h"
+#include "config/config_types.h"
+#include "config/config_validation.h"
 #include "features/quick_switch/quick_switch_service.h"
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
@@ -9,7 +11,7 @@
 #include <QJsonObject>
 
 QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctionKeysPage &functions,
-                                             QuickSwitchConfig &config, QuickSwitchService &service,
+                                             AppConfig &config, QuickSwitchService &service,
                                              WindowCatalog &catalog, AccountSwitchController &accounts)
     : QObject(&page), quickSwitchPage_(&page), functionKeysPage_(&functions), config_(config),
       quickSwitchService_(&service), windowCatalog_(&catalog)
@@ -28,41 +30,62 @@ QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctio
     }
     connect(quickSwitchPage_, &QuickSwitchPage::keysChanged, this,
             [this](const QStringList &previousKeys, const QStringList &nextKeys) {
-                if (previousKeys == config_.previousClientKeys &&
-                    nextKeys == config_.nextClientKeys) {
+                if (previousKeys == config_.quickSwitch.previousClientKeys &&
+                    nextKeys == config_.quickSwitch.nextClientKeys) {
                     return;
                 }
-                config_.previousClientKeys = previousKeys;
-                config_.nextClientKeys = nextKeys;
+                config_.quickSwitch.previousClientKeys = previousKeys;
+                config_.quickSwitch.nextClientKeys = nextKeys;
                 quickSwitchService_->updateKeys(previousKeys, nextKeys);
                 emit persistRequested();
             });
+    connect(&functions, &QuickFunctionKeysPage::activateSourceChanged, this, [this](bool enabled) {
+        config_.activateSourceOnColorLogicTrigger = enabled;
+        emit automaticActivationChanged();
+        emit persistRequested();
+    });
+    connect(&functions, &QuickFunctionKeysPage::cooldownChanged, this, [this](int milliseconds) {
+        if (!isValidAutomaticActivationCooldownMs(milliseconds)) {
+            return;
+        }
+        config_.automaticActivationCooldownMs = milliseconds;
+        emit cooldownChanged(milliseconds);
+        emit persistRequested();
+    });
+    connect(&functions, &QuickFunctionKeysPage::mouseQuietPeriodChanged, this, [this](int milliseconds) {
+        if (!isValidAutomaticActivationMouseQuietPeriodMs(milliseconds)) {
+            return;
+        }
+        config_.automaticActivationMouseQuietPeriodMs = milliseconds;
+        emit mouseQuietPeriodChanged(milliseconds);
+        emit persistRequested();
+    });
     connect(functionKeysPage_, &QuickFunctionKeysPage::triggerSwitchKeyChanged, this,
             [this](const QString &key) {
-                if (key == config_.triggerSwitchKey) {
+                if (key == config_.quickSwitch.triggerSwitchKey) {
                     return;
                 }
-                config_.triggerSwitchKey = key;
+                config_.quickSwitch.triggerSwitchKey = key;
                 quickSwitchService_->updateTriggerSwitchKey(key);
                 emit persistRequested();
             });
     connect(functionKeysPage_, &QuickFunctionKeysPage::triggerSwitchRecentSecondsChanged, this,
             [this](int seconds) {
-                config_.triggerSwitchRecentSeconds = seconds;
+                config_.quickSwitch.triggerSwitchRecentSeconds = seconds;
                 emit persistRequested();
             });
     connect(&page, &QuickSwitchPage::accountsChanged, this,
             [this](const QList<AccountConfig> &updated) {
-                config_.accounts = updated;
+                config_.quickSwitch.accounts = updated;
                 emit persistRequested();
             });
     connect(&page, &QuickSwitchPage::cycleGroupChanged, this,
             [this](int index, const CycleGroup &group) {
-                config_.cycleGroups.at(index) = group;
+                config_.quickSwitch.cycleGroups.at(index) = group;
                 emit persistRequested();
             });
     connect(&page, &QuickSwitchPage::activeCycleGroupChanged, this, [this](int index) {
-        config_.activeCycleGroup = index;
+        config_.quickSwitch.activeCycleGroup = index;
         emit persistRequested();
     });
     connect(&page, &QuickSwitchPage::accountsRefreshRequested, this, [this] { refreshAccounts(true); });
@@ -70,9 +93,8 @@ QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctio
 
 void QuickSwitchController::refresh()
 {
-    quickSwitchPage_->setKeys(config_.previousClientKeys, config_.nextClientKeys);
-    functionKeysPage_->setTriggerSwitchKey(config_.triggerSwitchKey);
-    functionKeysPage_->setTriggerSwitchRecentSeconds(config_.triggerSwitchRecentSeconds);
+    quickSwitchPage_->setKeys(config_.quickSwitch.previousClientKeys, config_.quickSwitch.nextClientKeys);
+    functionKeysPage_->setConfig(config_);
     refreshAccounts(false);
 }
 
@@ -91,5 +113,5 @@ void QuickSwitchController::refreshAccounts(bool force)
             return;
         }
     }
-    quickSwitchPage_->setAccounts(titles, config_);
+    quickSwitchPage_->setAccounts(titles, config_.quickSwitch);
 }

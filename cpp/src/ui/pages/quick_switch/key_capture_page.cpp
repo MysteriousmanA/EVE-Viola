@@ -82,7 +82,7 @@ bool KeyCapturePage::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() == QEvent::ApplicationDeactivate ||
         (watched == window() && event->type() == QEvent::WindowDeactivate) ||
-        (watched == this && event->type() == QEvent::Hide)) {
+        ((watched == this || watched == activeListenButton_) && event->type() == QEvent::Hide)) {
         finishListening();
     }
     return QWidget::eventFilter(watched, event);

@@ -1,9 +1,7 @@
 #include "ui/common/editor_dialogs.h"
 #include "ui/pages/home/home_controller.h"
-#include "config/config_validation.h"
 #include "ui/pages/home/home_page.h"
 #include "features/region_preset/preset_service.h"
-#include <cmath>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QLineEdit>
@@ -20,11 +18,6 @@ HomeController::HomeController(HomePage &page, AppConfig &config, QWidget *host)
             emit closeAllRequested();
         }
     });
-    connect(&page_, &HomePage::activateSourceChanged, this, [this](bool checked) {
-        config_.activateSourceOnColorLogicTrigger = checked;
-        emit activateSourceChanged(checked);
-        emit persistRequested();
-    });
     connect(&page_, &HomePage::keepInTrayChanged, this, [this](bool checked) {
         config_.keepInTray = checked;
         emit keepInTrayChanged(checked);
@@ -38,24 +31,6 @@ HomeController::HomeController(HomePage &page, AppConfig &config, QWidget *host)
     connect(&page_, &HomePage::raiseOnClickChanged, this, [this](bool checked) {
         config_.raiseReplicaOnClick = checked;
         emit raiseOnClickChanged(checked);
-        emit persistRequested();
-    });
-    connect(&page_, &HomePage::cooldownChanged, this, [this](double seconds) {
-        const int milliseconds = static_cast<int>(std::lround(seconds * 1000.0));
-        if (!isValidAutomaticActivationCooldownMs(milliseconds)) {
-            return;
-        }
-        config_.automaticActivationCooldownMs = milliseconds;
-        emit cooldownChanged(milliseconds);
-        emit persistRequested();
-    });
-    connect(&page_, &HomePage::mouseQuietPeriodChanged, this, [this](double seconds) {
-        const int milliseconds = static_cast<int>(std::lround(seconds * 1000.0));
-        if (!isValidAutomaticActivationMouseQuietPeriodMs(milliseconds)) {
-            return;
-        }
-        config_.automaticActivationMouseQuietPeriodMs = milliseconds;
-        emit mouseQuietPeriodChanged(milliseconds);
         emit persistRequested();
     });
     connect(&page_, &HomePage::renamePresetRequested, this, &HomeController::renamePresetAt);

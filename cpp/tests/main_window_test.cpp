@@ -2411,7 +2411,7 @@ private slots:
         }
     }
 
-    void homePageOffersConfigurableAutomaticActivationCooldown()
+    void quickFunctionKeysGroupsAutomaticSwitchSettings()
     {
         NativeGateway gateway(functions());
         MainWindow manager(gateway, freshConfigPath());
@@ -2431,7 +2431,6 @@ private slots:
         QVERIFY(presetTitle->geometry().bottom() < optionsTitle->geometry().top());
 
         for (const auto& objectName : {
-                 QStringLiteral("activateSourceOnColorLogicTrigger"),
                  QStringLiteral("raiseReplicaOnClick"),
                  QStringLiteral("restoreWindowsWithGame"),
                  QStringLiteral("keepInTray")}) {
@@ -2440,10 +2439,33 @@ private slots:
             QVERIFY(optionsPanel->isAncestorOf(option));
         }
 
-        auto* cooldown = manager.findChild<QDoubleSpinBox*>(
+        auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+        QVERIFY(tabs);
+        tabs->setCurrentIndex(6);
+        auto* page = tabs->currentWidget();
+        auto* toggle = page->findChild<QPushButton*>(QStringLiteral("automaticSwitchToggle"));
+        auto* panel = page->findChild<QFrame*>(QStringLiteral("automaticSwitchPanel"));
+        QVERIFY(toggle && panel);
+        QVERIFY(toggle->text().contains(QStringLiteral("自动切屏")));
+        QVERIFY(panel->isVisible());
+        for (const auto& name : {QStringLiteral("activateSourceOnColorLogicTrigger"),
+                                 QStringLiteral("automaticActivationCooldown"),
+                                 QStringLiteral("automaticActivationMouseQuietPeriod"),
+                                 QStringLiteral("triggerSwitchKeyValue"),
+                                 QStringLiteral("listenTriggerSwitchKey"),
+                                 QStringLiteral("triggerSwitchRecentSeconds")}) {
+            QVERIFY(!tabs->widget(0)->findChild<QWidget*>(name));
+            auto* control = panel->findChild<QWidget*>(name);
+            QVERIFY(control && control->isVisible());
+        }
+        toggle->click();
+        QVERIFY(!panel->isVisible());
+        toggle->click();
+        QVERIFY(panel->isVisible());
+
+        auto* cooldown = panel->findChild<QDoubleSpinBox*>(
             QStringLiteral("automaticActivationCooldown"));
         QVERIFY(cooldown != nullptr);
-        QVERIFY(optionsPanel->isAncestorOf(cooldown));
         QCOMPARE(cooldown->minimum(), 1.0);
         QCOMPARE(cooldown->maximum(), 10.0);
         QCOMPARE(cooldown->singleStep(), 0.5);
@@ -2465,8 +2487,12 @@ private slots:
         manager.show();
         QCoreApplication::processEvents();
 
-        auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("homeScroll"));
-        QVERIFY(scroll);
+        auto* tabs = manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+        auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("quickFunctionKeysPageScroll"));
+        QVERIFY(tabs && scroll);
+        tabs->setCurrentWidget(scroll);
+        scroll->setMaximumHeight(200);
+        QCoreApplication::processEvents();
         for (const auto& name : {QStringLiteral("automaticActivationCooldown"),
                                  QStringLiteral("automaticActivationMouseQuietPeriod")}) {
             auto* input = manager.findChild<QDoubleSpinBox*>(name);
@@ -2545,6 +2571,8 @@ private slots:
         JsonConfigStore store(path);
         AppConfig config;
         config.activateSourceOnColorLogicTrigger = false;
+        config.automaticActivationCooldownMs = 3000;
+        config.automaticActivationMouseQuietPeriodMs = 6000;
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
 
@@ -2558,17 +2586,29 @@ private slots:
         QVERIFY(cooldown != nullptr);
         QVERIFY(!activation->isChecked());
         QVERIFY(!cooldown->isEnabled());
+        auto* quiet = manager.findChild<QDoubleSpinBox*>(QStringLiteral("automaticActivationMouseQuietPeriod"));
+        auto* listen = manager.findChild<QPushButton*>(QStringLiteral("listenTriggerSwitchKey"));
+        QVERIFY(quiet && listen);
+        QVERIFY(!quiet->isEnabled());
+        QVERIFY(listen->isEnabled());
+        QCOMPARE(cooldown->value(), 3.0);
+        QCOMPARE(quiet->value(), 6.0);
 
         auto* window = manager.createReplica();
         QVERIFY(!window->property("automaticActivationEnabled").toBool());
 
         activation->setChecked(true);
         QVERIFY(cooldown->isEnabled());
+        QVERIFY(quiet->isEnabled());
+        cooldown->setValue(7.5);
+        quiet->setValue(2.3);
         QVERIFY(window->property("automaticActivationEnabled").toBool());
 
         AppConfig persisted;
         QVERIFY2(store.load(persisted, &error), qPrintable(error));
         QVERIFY(persisted.activateSourceOnColorLogicTrigger);
+        QCOMPARE(persisted.automaticActivationCooldownMs, 7500);
+        QCOMPARE(persisted.automaticActivationMouseQuietPeriodMs, 2300);
     }
 
     void replicaRowOffersIndependentVisibilitySwitch()
@@ -3699,6 +3739,13 @@ private slots:
         emit manager.quickSwitchService_->inputCaptured(QStringLiteral("Mouse4"));
         QVERIFY(trigger->isChecked() && accounts->quickSwitchCaptureActive_);
         QCOMPARE(label->text(), spaceLabel);
+        auto* toggle = functionsPage->findChild<QPushButton*>(QStringLiteral("automaticSwitchToggle"));
+        QVERIFY(toggle);
+        toggle->click();
+        QVERIFY(!trigger->isChecked() && !accounts->quickSwitchCaptureActive_);
+        toggle->click();
+        trigger->click();
+        QVERIFY(trigger->isChecked() && accounts->quickSwitchCaptureActive_);
         tabs->setCurrentIndex(5);
         QVERIFY(!trigger->isChecked() && !accounts->quickSwitchCaptureActive_);
 
