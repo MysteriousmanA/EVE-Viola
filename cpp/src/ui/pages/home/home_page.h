@@ -7,13 +7,22 @@ class QRadioButton;
 class QCheckBox;
 class QComboBox;
 class QVBoxLayout;
+
+struct HomeOptions
+{
+    bool useGraphicsCapture;
+    bool keepInTray;
+    bool restoreWindowsWithGame;
+    bool raiseReplicaOnClick;
+};
+
 class HomePage final : public QWidget
 {
     Q_OBJECT
   public:
     explicit HomePage(QWidget *parent = nullptr);
-    void setConfig(const AppConfig &config);
-    void setPresets(const AppConfig &config);
+    void setOptions(HomeOptions options);
+    void setPresets(const std::array<PresetConfig, kPresetCount> &presets, int defaultPresetSlot);
     QLabel *countLabel() const noexcept { return countLabel_; }
     void setReplicaCount(int count);
     void setSamplingActive(bool active);

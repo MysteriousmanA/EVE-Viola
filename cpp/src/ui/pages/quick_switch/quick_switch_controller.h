@@ -1,17 +1,30 @@
 #pragma once
+#include <QList>
 #include <QObject>
-struct AppConfig;
+
+struct ColorRule;
+struct QuickSwitchConfig;
 class QuickSwitchPage;
 class QuickFunctionKeysPage;
 class QuickSwitchService;
 class WindowCatalog;
 class AccountSwitchController;
+
+struct QuickSwitchSettings
+{
+    QuickSwitchConfig &quickSwitch;
+    const QList<ColorRule> &colorRules;
+    bool &activateSourceOnColorLogicTrigger;
+    int &automaticActivationCooldownMs;
+    int &automaticActivationMouseQuietPeriodMs;
+};
+
 class QuickSwitchController final : public QObject
 {
     Q_OBJECT
   public:
     QuickSwitchController(QuickSwitchPage &page, QuickFunctionKeysPage &functions,
-                          AppConfig &config, QuickSwitchService &service,
+                          QuickSwitchSettings config, QuickSwitchService &service,
                           WindowCatalog &catalog, AccountSwitchController &accounts);
     void refresh();
     void refreshLogicRules();
@@ -26,7 +39,7 @@ class QuickSwitchController final : public QObject
     void updateLogicShortcuts();
     QuickSwitchPage *quickSwitchPage_;
     QuickFunctionKeysPage *functionKeysPage_;
-    AppConfig &config_;
+    QuickSwitchSettings config_;
     QuickSwitchService *quickSwitchService_;
     WindowCatalog *windowCatalog_;
 };

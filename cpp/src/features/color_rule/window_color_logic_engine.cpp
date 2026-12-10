@@ -1,4 +1,5 @@
 #include "features/color_rule/window_color_logic_engine.h"
+#include "features/color_rule/color_rule_transition.h"
 #include "features/replica/pixel_statistics.h"
 #include <utility>
 
@@ -119,13 +120,13 @@ QList<WindowLogicTrigger> WindowColorLogicEngine::observe(const QString& id,
             continue;
         }
         const bool trigger = !state.pending && (state.match == Match::None || state.replay);
-        if (state.match == Match::None) { state.match = Match::Matched; }
+        if (state.match != Match::Triggered) { state.match = Match::Matched; }
         if (trigger) {
             if (!state.tryRecordTrigger(now)) {
                 // Edge-only alerts are dropped. Loops and jumps may act on a
                 // fresh matching sample once capacity returns, without a timer.
-                state.replay = !notificationOnly
-                    && state.rule.postTriggerAction != PostTriggerAction::ReverseWait;
+                state.replay = !notificationOnly && colorRuleTransition(
+                    state.rule.postTriggerAction, ColorRuleOutcome::RateLimited).replay;
                 continue;
             }
             state.match = Match::Triggered;
@@ -168,26 +169,38 @@ void WindowColorLogicEngine::resetObservations()
     }
 }
 
-void WindowColorLogicEngine::complete(quint64 token, bool succeeded)
+WindowLogicCompletion WindowColorLogicEngine::complete(quint64 token, bool succeeded)
 {
-    int jump = 0;
+    if (!token) { return {}; }
     for (auto& state : states_) {
-        if (!token || state.pending != token) { continue; }
+        if (state.pending != token) { continue; }
         state.pending = 0;
-        if (!succeeded || state.match == Match::None) { state.replay = false; return; }
-        if (state.rule.postTriggerAction == PostTriggerAction::Loop) { state.replay = true; }
-        if (state.rule.postTriggerAction == PostTriggerAction::Jump) {
-            jump = state.rule.jumpToRule;
-            state.active = false;
+        if (state.match == Match::None) { return {}; }
+        const auto transition = colorRuleTransition(state.rule.postTriggerAction,
+            succeeded ? ColorRuleOutcome::Completed : ColorRuleOutcome::Failed);
+        const WindowLogicCompletion completion{
+            .clearFlash = transition.clearFlash, .syncSampling = transition.jump};
+        if (state.match == Match::Rearmed) {
             state.match = Match::None;
+            return completion;
         }
-        break;
-    }
-    if (jump > 0) {
-        for (auto& state : states_) {
-            if (state.rule.number == jump) { state.active = true; state.match = Match::None; state.replay = false; }
+        state.replay = transition.replay;
+        if (!transition.jump) { return completion; }
+
+        const int jump = state.rule.jumpToRule;
+        state.setActive(false);
+        if (jump > 0) {
+            for (auto& target : states_) {
+                if (target.rule.number != jump) { continue; }
+                // Reset the edge but preserve feedback already running on the target.
+                target.active = true;
+                target.match = target.pending ? Match::Rearmed : Match::None;
+                target.replay = false;
+            }
         }
+        return completion;
     }
+    return {};
 }
 void WindowColorLogicEngine::suppress(quint64 token) { complete(token, false); }
 void WindowColorLogicEngine::State::setActive(bool enabled)

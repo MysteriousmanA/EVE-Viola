@@ -31,11 +31,12 @@ QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets)
     return result;
 }
 
-QList<ReplicaConfig> logicRegionTemplates(const AppConfig& config)
+QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& regions,
+    const QList<PixelColorTarget>& defaults)
 {
-    auto presets = config.regionPresets;
+    auto presets = regions;
     for (auto& preset : presets) {
-        preset.colorTolerances = regionColorTolerances(config, preset.name);
+        preset.colorTolerances = regionColorTolerances(regions, defaults, preset.name);
     }
     return logicRegionTemplates(presets);
 }

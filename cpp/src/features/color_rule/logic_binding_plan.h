@@ -12,5 +12,6 @@ void migrateLogicBindings(AppConfig& config);
 QString logicRegionPresetId(const QString& name);
 QHash<QString, QString> logicRegionPresetNames(const QList<RegionPreset>& presets);
 QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets);
-QList<ReplicaConfig> logicRegionTemplates(const AppConfig& config);
+QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets,
+    const QList<PixelColorTarget>& defaults);
 void migrateLogicRegionReferences(AppConfig& config);

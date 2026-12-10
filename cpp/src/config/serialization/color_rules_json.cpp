@@ -1,5 +1,5 @@
 #include "config/serialization/color_rules_json.h"
-#include "features/color_rule/color_rule_config.h"
+#include "features/color_rule/color_rule_actions.h"
 #include <QSet>
 
 namespace ConfigSerialization
@@ -41,11 +41,11 @@ QJsonObject colorRuleToJson(const ColorRule& rule)
         {QStringLiteral("triggerConditionRelation"),
          rule.triggerConditionRelation == TriggerConditionRelation::Or
              ? QStringLiteral("or") : QStringLiteral("and")},
-        {QStringLiteral("triggerFeedbackType"), triggerFeedbackName(rule.triggerFeedback)},
+        {QStringLiteral("triggerFeedbackType"), triggerFeedbackId(rule.triggerFeedback)},
         {QStringLiteral("triggerFeedbackAudio"), rule.triggerFeedbackAudio},
         {QStringLiteral("triggerLimitSeconds"), rule.triggerLimitSeconds},
         {QStringLiteral("triggerLimitCount"), rule.triggerLimitCount},
-        {QStringLiteral("postTriggerAction"), postTriggerActionName(rule.postTriggerAction)},
+        {QStringLiteral("postTriggerAction"), postTriggerActionId(rule.postTriggerAction)},
     };
 }
 

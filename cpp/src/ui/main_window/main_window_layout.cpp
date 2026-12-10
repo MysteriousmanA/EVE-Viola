@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -226,8 +227,8 @@ void MainWindow::buildWindowLayout()
     tabs->addTab(buildHomePage(), QStringLiteral("首页"));
     tabs->addTab(buildReplicaListPage(), QStringLiteral("小窗列表"));
     tabs->addTab(buildRegionPresetPage(), QStringLiteral("区域预设"));
-    tabs->addTab(buildColorRulePage(), QStringLiteral("图色逻辑"));
-    tabs->addTab(buildLogicListPage(), QStringLiteral("逻辑列表"));
+    tabs->addTab(colorLogic_->buildRulePage(this), QStringLiteral("图色逻辑"));
+    tabs->addTab(colorLogic_->buildLogicListPage(), QStringLiteral("逻辑列表"));
     auto* switching = new QuickSwitchPage;
     auto* functions = new QuickFunctionKeysPage;
     connectQuickSwitchPages(*switching, *functions);

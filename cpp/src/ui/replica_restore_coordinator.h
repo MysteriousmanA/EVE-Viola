@@ -6,17 +6,15 @@
 #include <QList>
 #include <QObject>
 
+#include "config/config_types.h"
 #include "features/replica/replica_manager.h"
 
-class QTimer;
 class QWidget;
 class ReplicaController;
 class ReplicaRow;
 class ReplicaWindow;
 class StatisticsCoordinator;
 class WindowCatalog;
-struct AppConfig;
-struct ReplicaConfig;
 struct WindowInfo;
 
 class ReplicaRestoreCoordinator final : public QObject {
@@ -25,31 +23,43 @@ class ReplicaRestoreCoordinator final : public QObject {
 public:
     using CreateReplica = std::function<ReplicaWindow*(const QList<WindowInfo>&)>;
 
-    ReplicaRestoreCoordinator(WindowCatalog& catalog, AppConfig& config,
+    struct Settings {
+        QList<ReplicaConfig>& replicas;
+        QList<LogicBindingConfig>& logicBindings;
+        const QList<ColorRule>& colorRules;
+        const QList<RegionPreset>& regionPresets;
+        const QList<PixelColorTarget>& colorTolerances;
+        const QSet<QString>& lockedReplicaSizeIds;
+        const bool& restoreWindowsWithGame;
+    };
+
+    ReplicaRestoreCoordinator(WindowCatalog& catalog, Settings config,
         ReplicaController& replicaController, const QHash<ReplicaId, ReplicaWindow*>& windows,
         const QHash<ReplicaId, ReplicaRow*>& rows, const QWidget& host, CreateReplica createReplica);
 
-    void restoreWorkspace(QTimer* persistTimer, StatisticsCoordinator& statistics, bool rebuild = false);
+    void restoreWorkspace(StatisticsCoordinator& statistics, bool rebuild = false);
     void restorePending();
     ReplicaWindow* restoreReplica(const ReplicaConfig& config,
         const QList<WindowInfo>& availableWindows, const WindowInfo* sourceOverride = nullptr,
         bool useDefaultPosition = false);
-    [[nodiscard]] QList<ReplicaConfig> synchronizeBindings(
-        const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing = true);
+    void synchronizeLiveBindings(bool createMissing);
     [[nodiscard]] bool inProgress() const noexcept { return restoring_; }
     void stop() noexcept { stopped_ = true; }
 
 signals:
+    void aboutToRestoreReplicas();
     void replicasRestored();
     void workspaceRestored();
     void bindingsApplied();
 
 private:
+    [[nodiscard]] QList<ReplicaConfig> synchronizeBindings(
+        const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing = true);
     void restoreConfigured();
     void retryReplicaRegionRestore(ReplicaId id, int remainingAttempts);
 
     WindowCatalog& catalog_;
-    AppConfig& config_;
+    Settings config_;
     ReplicaController& replicaController_;
     const QHash<ReplicaId, ReplicaWindow*>& windows_;
     const QHash<ReplicaId, ReplicaRow*>& rows_;

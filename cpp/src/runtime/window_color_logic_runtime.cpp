@@ -266,11 +266,9 @@ void WindowColorLogicRuntime::finish(quint64 token, bool success)
         return;
     }
     const auto completed = pending_.take(token);
-    if (completed.rule.postTriggerAction == PostTriggerAction::ReverseWait) {
-        triggeredRules_.remove(completed.rule.number);
-    }
-    engine_.complete(token, success);
-    if (success && completed.rule.postTriggerAction == PostTriggerAction::Jump) { syncSampling(); }
+    const auto result = engine_.complete(token, success);
+    if (result.clearFlash) { triggeredRules_.remove(completed.rule.number); }
+    if (result.syncSampling) { syncSampling(); }
     refresh();
 }
 void WindowColorLogicRuntime::cancel(quint64 token)

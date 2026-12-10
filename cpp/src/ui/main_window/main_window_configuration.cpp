@@ -1,26 +1,25 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 #include "ui/replica_restore_coordinator.h"
 #include "app/activation_coordinator.h"
 
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QTimer>
-#include "ui/pages/home/home_page.h"
 #include "ui/pages/replica_list/replica_list_page.h"
 #include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/page_partition_page.h"
 #include "ui/replica_window.h"
 
-void MainWindow::initializePersistenceTimer()
+void MainWindow::connectPersistenceWarnings()
 {
-    persistTimer_ = new QTimer(this);
-    persistTimer_->setSingleShot(true);
-    persistTimer_->setInterval(500);
-    connect(persistTimer_, &QTimer::timeout, this, [this] {
-        if (!closing_) {
-            persistConfiguration();
-        }
+    connect(&persistence_, &ConfigurationPersistenceCoordinator::writeBlocked, this, [this] {
+        statusBar()->showMessage(QStringLiteral("配置加载失败，自动保存已暂停；修复配置后请重新启动。"));
     });
+    connect(&persistence_, &ConfigurationPersistenceCoordinator::saveFailed, this,
+        [this](const QString& error) {
+            QMessageBox::warning(this, QStringLiteral("配置未保存"), error);
+        });
 }
 
 void MainWindow::showConfigurationLoadWarning(const QString& loadError)
@@ -38,7 +37,7 @@ void MainWindow::refreshConfigurationPages()
     activation_->setAutomaticActivationMouseQuietPeriodMs(
         config_.automaticActivationMouseQuietPeriodMs);
     refreshRegionPresets();
-    refreshColorRules();
+    colorLogic_->refreshRules();
     quickSwitchController_->refresh();
     pagePartitionPage_->setPartitionConfig(config_.pagePartition);
     for (auto* window : windows_) {
@@ -47,22 +46,14 @@ void MainWindow::refreshConfigurationPages()
         window->setAutomaticActivationCooldownMs(
             config_.automaticActivationCooldownMs);
     }
-    homePage_->setConfig(config_);
+    refreshHomePage();
     refreshReplicaFilters();
     refreshReplicaGroups();
 }
 
 void MainWindow::persistConfiguration()
 {
-    if (!configurationWritable_) {
-        statusBar()->showMessage(QStringLiteral("配置加载失败，自动保存已暂停；修复配置后请重新启动。"));
-        return;
-    }
-    collectReplicaConfigs();
-    QString error;
-    if (!configStore_.save(config_, &error)) {
-        QMessageBox::warning(this, QStringLiteral("配置未保存"), error);
-    }
+    persistence_.saveNow();
 }
 
 ReplicaConfig MainWindow::replicaConfigFor(ReplicaId id, ReplicaConfig config) const
@@ -70,15 +61,7 @@ ReplicaConfig MainWindow::replicaConfigFor(ReplicaId id, ReplicaConfig config) c
     return replicaController_.contains(id) ? replicaController_.desiredConfig(id) : config;
 }
 
-void MainWindow::collectReplicaConfigs()
-{
-    config_.replicas = replicaController_.snapshot();
-}
-
 void MainWindow::schedulePersistReplicas()
 {
-    if (closing_ || replicaRestore_->inProgress()) {
-        return;
-    }
-    persistTimer_->start();
+    persistence_.schedule(replicaRestore_->inProgress());
 }

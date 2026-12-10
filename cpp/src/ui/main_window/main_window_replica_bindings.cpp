@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 
 #include "runtime/replica_color_logic_target.h"
 #include "ui/desktop_pet_page.h"
@@ -9,7 +10,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
 {
     connect(window, &ReplicaWindow::regionPresetApplied, row, &ReplicaRow::setCurrentRegionPresetName);
     connect(window, &ReplicaWindow::displaySourceSizeChanged, row, &ReplicaRow::setDisplaySourceSize);
-    connect(row, &ReplicaRow::regionPresetNameChanged, this, &MainWindow::refreshColorLogicWindows);
+    connect(row, &ReplicaRow::regionPresetNameChanged, colorLogic_.get(), &ColorLogicCoordinator::refreshWindows);
     connect(row, &ReplicaRow::regionPresetNameChanged, this, &MainWindow::schedulePersistReplicas);
     connect(
         row,
@@ -50,7 +51,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         [this](const QString&) {
             refreshReplicaFilters();
             refreshReplicaGroups();
-            refreshColorLogicWindows();
+            colorLogic_->refreshWindows();
         });
     connect(
         window,
@@ -87,7 +88,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
             row->setCurrentRegionPresetName(preset.name);
             refreshReplicaFilters();
             refreshReplicaGroups();
-            refreshColorLogicWindows();
+            colorLogic_->refreshWindows();
         });
     connect(
         window,
@@ -101,7 +102,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         [this](const QString&) {
             refreshReplicaFilters();
             refreshReplicaGroups();
-            refreshColorLogicWindows();
+            colorLogic_->refreshWindows();
         });
     connect(
         window,

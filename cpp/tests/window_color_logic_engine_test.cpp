@@ -346,7 +346,9 @@ private slots:
         e.observe("A", {10, 2, 0}, 0, 100);
         auto t = e.observe("B", {10, 0, 0}, 1, 100);
         QVERIFY(e.observe("A", {10, 2, 0}, 2, 100).isEmpty());
-        e.complete(t.first().token, true);
+        const auto completed = e.complete(t.first().token, true);
+        QVERIFY(!completed.clearFlash);
+        QVERIFY(!completed.syncSampling);
         QCOMPARE(e.observe("A", {10, 2, 0}, 3, 100).size(), 1);
     }
     void suppressedAndFailedFeedbackDoNotReplay() {
@@ -374,10 +376,91 @@ private slots:
         e.observe("A", {10, 2, 0}, 0, 100);
         auto t = e.observe("B", {10, 0, 0}, 1, 100);
         QCOMPARE(t.size(), 1); QCOMPARE(t.first().rule.number, 1);
-        e.complete(t.first().token, true);
+        const auto completed = e.complete(t.first().token, true);
+        QVERIFY(completed.syncSampling);
+        QVERIFY(!completed.clearFlash);
         QVERIFY(!e.ruleActive(1)); QVERIFY(e.ruleActive(2));
         t = e.observe("A", {10, 2, 0}, 2, 100);
         QCOMPARE(t.size(), 1); QCOMPARE(t.first().rule.number, 2);
+    }
+    void reverseWaitEndsTheFlashEvenOnFailureAndIgnoresDuplicateCompletion() {
+        for (bool success : {false, true}) {
+            WindowColorLogicEngine engine;
+            engine.configure({jointRule()});
+            engine.observe("A", {10, 2, 0}, 0, 100);
+            const auto trigger = engine.observe("B", {10, 0, 0}, 1, 100).first();
+            const auto completed = engine.complete(trigger.token, success);
+            QVERIFY(completed.clearFlash);
+            QVERIFY(!completed.syncSampling);
+            QVERIFY(engine.ruleTriggered(1, 2));
+            QVERIFY(engine.observe("A", {10, 2, 0}, 2, 100).isEmpty());
+            const auto duplicate = engine.complete(trigger.token, true);
+            QVERIFY(!duplicate.clearFlash);
+            QVERIFY(!duplicate.syncSampling);
+        }
+    }
+    void jumpWithoutDestinationStillStopsSamplingOnlyOnSuccess() {
+        for (int destination : {0, 99}) {
+            auto rule = jointRule();
+            rule.postTriggerAction = PostTriggerAction::Jump;
+            rule.jumpToRule = destination;
+            WindowColorLogicEngine engine;
+            engine.configure({rule});
+            engine.observe("A", {10, 2, 0}, 0, 100);
+            const auto first = engine.observe("B", {10, 0, 0}, 1, 100).first();
+            const auto failed = engine.complete(first.token, false);
+            QVERIFY(!failed.clearFlash);
+            QVERIFY(!failed.syncSampling);
+            QVERIFY(engine.ruleActive(1));
+            QVERIFY(engine.observe("A", {10, 2, 0}, 2, 100).isEmpty());
+            engine.observe("A", {10, 0, 0}, 3, 100);
+            const auto next = engine.observe("A", {10, 2, 0}, 4, 100).first();
+            QVERIFY(!engine.complete(first.token, true).syncSampling);
+            QVERIFY(engine.pending(next));
+            QVERIFY(engine.complete(next.token, true).syncSampling);
+            QVERIFY(!engine.ruleActive(1));
+            QVERIFY(engine.requiredColors("A").isEmpty());
+        }
+    }
+    void jumpingToAnAlreadyTriggeredRulePreservesItsFeedbackAndRearmsItsEdge() {
+        auto source = jointRule();
+        source.postTriggerAction = PostTriggerAction::Jump;
+        source.jumpToRule = 2;
+        auto target = jointRule();
+        target.number = 2;
+        WindowColorLogicEngine engine;
+        engine.configure({source, target});
+        engine.observe("A", {10, 2, 0}, 0, 100);
+        const auto triggers = engine.observe("B", {10, 0, 0}, 1, 100);
+        QCOMPARE(triggers.size(), 2);
+        QVERIFY(engine.complete(triggers.first().token, true).syncSampling);
+        QVERIFY(engine.pending(triggers.last()));
+        QVERIFY(engine.complete(triggers.last().token, true).clearFlash);
+        const auto next = engine.observe("A", {10, 2, 0}, 2, 100);
+        QCOMPARE(next.size(), 1);
+        QCOMPARE(next.first().rule.number, 2);
+    }
+    void pendingJumpTargetNeedsAFreshMatchBeforeItCanJumpAgain() {
+        for (bool freshMatch : {false, true}) {
+            auto source = jointRule();
+            source.postTriggerAction = PostTriggerAction::Jump;
+            source.jumpToRule = 2;
+            auto target = source;
+            target.number = 2;
+            target.jumpToRule = 1;
+            WindowColorLogicEngine engine;
+            engine.configure({source, target});
+            engine.observe("A", {10, 2, 0}, 0, 100);
+            const auto triggers = engine.observe("B", {10, 0, 0}, 1, 100);
+            QCOMPARE(triggers.size(), 2);
+            QVERIFY(engine.complete(triggers.first().token, true).syncSampling);
+            if (freshMatch) {
+                QVERIFY(engine.observe("A", {10, 2, 0}, 2, 100).isEmpty());
+            }
+            QVERIFY(engine.complete(triggers.last().token, true).syncSampling);
+            QCOMPARE(engine.ruleActive(1), freshMatch);
+            QCOMPARE(engine.ruleActive(2), !freshMatch);
+        }
     }
     void selectingRuleCancelsOldTriggerAndPreservesRepeatedTarget() {
         auto warning = jointRule();
@@ -445,7 +528,9 @@ private slots:
         e.observe("A", {10, 2, 0}, 0, 100);
         auto t = e.observe("B", {10, 0, 0}, 1, 100);
         e.expire(101);
-        e.complete(t.first().token, true);
+        const auto expired = e.complete(t.first().token, true);
+        QVERIFY(!expired.syncSampling);
+        QVERIFY(!expired.clearFlash);
         e.observe("A", {10, 2, 0}, 102, 100);
         t = e.observe("B", {10, 0, 0}, 103, 100);
         QCOMPARE(t.size(), 1);

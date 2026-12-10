@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <QObject>
 #include "config/config_types.h"
 class QWidget;
@@ -6,7 +7,8 @@ class RegionPresetController final : public QObject
 {
     Q_OBJECT
   public:
-    RegionPresetController(AppConfig &config, QWidget *host);
+    using RenamePreset = std::function<bool(int, const QString&)>;
+    RegionPresetController(QList<RegionPreset>& presets, RenamePreset rename, QWidget* host);
     void saveRegionPreset(const QRect &region, int statisticsIntervalMs,
                           QMargins displayMargins);
     void updateRegions(const RegionPreset &original, const QRect &monitor, const QMargins &margins);
@@ -24,6 +26,7 @@ class RegionPresetController final : public QObject
     void statusMessage(const QString &message, int timeout);
 
   private:
-    AppConfig &config_;
+    QList<RegionPreset>& presets_;
+    RenamePreset rename_;
     QWidget *host_;
 };

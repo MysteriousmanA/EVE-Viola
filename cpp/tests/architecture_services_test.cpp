@@ -316,12 +316,13 @@ private slots:
     void presetCollisionKeepsBindingAvailableForOtherPresets()
     {
         AppConfig config;
+        const auto workspace = presetWorkspace(config);
         LogicBindingConfig a; a.ruleNumber = 1; a.sourceTitle = "EVE - A";
         LogicBindingConfig b; b.ruleNumber = 1; b.sourceTitle = "EVE - B";
         config.logicBindings = {a, b};
-        QVERIFY(PresetService::save(config, 0, {}));
+        QVERIFY(PresetService::save(workspace, 0, {}));
         config.logicBindings[1].sourceTitle = a.sourceTitle;
-        QVERIFY(PresetService::save(config, 1, {}));
+        QVERIFY(PresetService::save(workspace, 1, {}));
         QTemporaryDir directory;
         JsonConfigStore store(directory.path());
         QString error;
@@ -329,11 +330,11 @@ private slots:
         QVERIFY2(store.load(config, &error), qPrintable(error));
         QCOMPARE(config.logicBindings.size(), 2);
         QVERIFY(config.logicBindings[1].sourceTitle.isEmpty());
-        QVERIFY(PresetService::load(config, 1));
+        QVERIFY(PresetService::load(workspace, 1));
         QCOMPARE(config.logicBindings[0].sourceTitle, a.sourceTitle);
         QVERIFY(config.logicBindings[1].sourceTitle.isEmpty());
         QVERIFY(!config.logicBindings[1].enabled);
-        QVERIFY(PresetService::load(config, 0));
+        QVERIFY(PresetService::load(workspace, 0));
         QCOMPARE(config.logicBindings[1].sourceTitle, b.sourceTitle);
     }
     void presetsRecordLogicWindowOwnership_data()
@@ -376,7 +377,7 @@ private slots:
             window.capturedRegion = QRect(0, 0, 1, 1); // Fine tuning does not change ownership.
             windows.append(window);
         }
-        QVERIFY(PresetService::save(config, 0, windows));
+        QVERIFY(PresetService::save(presetWorkspace(config), 0, windows));
         QVERIFY(config.presets[0].logicBindings);
         QCOMPARE(config.presets[0].logicBindings->first().enabled, expectedEnabled);
         // Later rebinding must not change the saved association or enabled state.
@@ -388,7 +389,8 @@ private slots:
         QVERIFY2(store.save(config, &error), qPrintable(error));
         AppConfig restored; QVERIFY2(store.load(restored, &error), qPrintable(error));
         QCOMPARE(restored.presets[0], config.presets[0]);
-        QVERIFY(PresetService::load(restored, 0));
+        const auto workspace = presetWorkspace(restored);
+        QVERIFY(PresetService::load(workspace, 0));
         QCOMPARE(restored.replicas, windows);
         QCOMPARE(restored.logicBindings.first().enabled, expectedEnabled);
         QCOMPARE(restored.logicBindings.first().windowIds, binding.windowIds);
@@ -397,7 +399,7 @@ private slots:
         restored.regionPresets.append({QStringLiteral("third"), QRect(4, 0, 2, 1)});
         restored.colorRules.first().windowConditions.append(
             {QStringLiteral("红色"), QStringLiteral(">=1"), -1, logicRegionPresetId(QStringLiteral("third"))});
-        QVERIFY(PresetService::load(restored, 0));
+        QVERIFY(PresetService::load(workspace, 0));
         QVERIFY(!restored.logicBindings.first().enabled);
         QCOMPARE(restored.replicas, windows);
     }
@@ -425,39 +427,41 @@ private slots:
         config.presets[0].hasConfig = true;
         config.presets[1].hasConfig = true;
         config.presets[1].replicas = {window};
+        const auto workspace = presetWorkspace(config);
         for (int cycle = 0; cycle < 3; ++cycle) {
-            QVERIFY(PresetService::load(config, 0));
+            QVERIFY(PresetService::load(workspace, 0));
             QVERIFY(!config.logicBindings.first().enabled);
-            QVERIFY(PresetService::load(config, 1));
+            QVERIFY(PresetService::load(workspace, 1));
             QVERIFY(config.logicBindings.first().enabled);
             QCOMPARE(config.logicBindings.first().windowIds.value(regionId), window.id);
             QCOMPARE(config.replicas.size(), 1);
         }
         // A same-sized window on another account does not keep this logic alive.
         config.presets[1].replicas.first().sourceTitle = QStringLiteral("EVE - B");
-        QVERIFY(PresetService::load(config, 1));
+        QVERIFY(PresetService::load(workspace, 1));
         QVERIFY(!config.logicBindings.first().enabled);
         // Multiple possible owners are ambiguous and must not enable logic.
         config.presets[1].replicas = {window, window};
         config.presets[1].replicas.last().id = QStringLiteral("duplicate-region");
         config.logicBindings.first().windowIds[regionId] = QStringLiteral("stale-again");
-        QVERIFY(PresetService::load(config, 1));
+        QVERIFY(PresetService::load(workspace, 1));
         QVERIFY(!config.logicBindings.first().enabled);
     }
     void presetsKeepSnapshotsIndependentOfLaterEdits()
     {
         AppConfig config;
+        const auto workspace = presetWorkspace(config);
         ReplicaConfig replica;
         replica.position = QPoint(42, -100);
-        QVERIFY(PresetService::save(config, 0, {replica}));
+        QVERIFY(PresetService::save(workspace, 0, {replica}));
         config.replicas = {ReplicaConfig{}};
-        QVERIFY(PresetService::load(config, 0));
+        QVERIFY(PresetService::load(workspace, 0));
         QCOMPARE(config.replicas.first(), replica);
         config.defaultPresetSlot = 1;
-        QVERIFY(PresetService::remove(config, 0));
+        QVERIFY(PresetService::remove(workspace, 0));
         QCOMPARE(config.defaultPresetSlot, 0);
-        QVERIFY(!PresetService::load(config, 0));
-        QVERIFY(!PresetService::save(config, 3, {}));
+        QVERIFY(!PresetService::load(workspace, 0));
+        QVERIFY(!PresetService::save(workspace, 3, {}));
     }
     void activationPolicyUsesInjectedClockAndInputQuietPeriod()
     {

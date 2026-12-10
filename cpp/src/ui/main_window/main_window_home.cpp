@@ -1,6 +1,7 @@
 #include "ui/main_window.h"
 
 #include <QLabel>
+#include "features/region_preset/preset_service.h"
 #include "ui/pages/home/home_page.h"
 #include "ui/pages/home/home_controller.h"
 #include "ui/replica_window.h"
@@ -17,12 +18,21 @@ void MainWindow::refreshSummary()
     homeController_->setReplicaCount(count);
 }
 
-void MainWindow::refreshPresetBars() { homePage_->setPresets(config_); }
+void MainWindow::refreshHomePage()
+{
+    homePage_->setOptions({
+        .useGraphicsCapture = config_.useGraphicsCapture,
+        .keepInTray = config_.keepInTray,
+        .restoreWindowsWithGame = config_.restoreWindowsWithGame,
+        .raiseReplicaOnClick = config_.raiseReplicaOnClick,
+    });
+    homeController_->refreshPresets();
+}
 
 QWidget* MainWindow::buildHomePage()
 {
     homePage_ = new HomePage;
-    homeController_ = new HomeController(*homePage_, config_, this);
+    homeController_ = new HomeController(*homePage_, presetWorkspace(config_), this);
     const auto refreshSampling = [this] {
         homePage_->setSamplingActive(statisticsCoordinator_->hasActiveSampling());
     };
@@ -43,14 +53,25 @@ QWidget* MainWindow::buildHomePage()
         }, Qt::QueuedConnection);
     connect(homePage_, &HomePage::createRequested, this, [this] { static_cast<void>(createReplica()); });
     connect(homeController_, &HomeController::closeAllRequested, this, &MainWindow::closeAllReplicas);
-    connect(homeController_, &HomeController::snapshotRequested, this, &MainWindow::collectReplicaConfigs);
+    connect(homeController_, &HomeController::snapshotRequested,
+        &persistence_, &ConfigurationPersistenceCoordinator::collectReplicaConfigs);
     connect(homeController_, &HomeController::rebuildRequested, this, &MainWindow::rebuildReplicas);
     connect(homeController_, &HomeController::persistRequested, this, &MainWindow::persistConfiguration);
-    connect(homeController_, &HomeController::keepInTrayChanged, this, &MainWindow::setupTray);
-    connect(homeController_, &HomeController::restoreWithGameChanged, this, &MainWindow::setupGameRestoreMonitoring);
-    connect(homeController_, &HomeController::raiseOnClickChanged, this, [this](bool enabled) {
+    connect(homePage_, &HomePage::keepInTrayChanged, this, [this](bool enabled) {
+        config_.keepInTray = enabled;
+        setupTray();
+        persistConfiguration();
+    });
+    connect(homePage_, &HomePage::restoreWithGameChanged, this, [this](bool enabled) {
+        config_.restoreWindowsWithGame = enabled;
+        setupGameRestoreMonitoring();
+        persistConfiguration();
+    });
+    connect(homePage_, &HomePage::raiseOnClickChanged, this, [this](bool enabled) {
+        config_.raiseReplicaOnClick = enabled;
         for (auto* window : windows_) { window->setRaiseOnClickEnabled(enabled); }
         applyRuntimePolicy();
+        persistConfiguration();
     });
     return homePage_;
 }

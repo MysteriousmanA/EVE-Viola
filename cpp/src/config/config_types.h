@@ -265,14 +265,15 @@ struct AppConfig {
     QuickSwitchConfig quickSwitch;
 };
 
-inline QList<PixelColorTarget> regionColorTolerances(const AppConfig& config, const QString& name)
+inline QList<PixelColorTarget> regionColorTolerances(const QList<RegionPreset>& presets,
+    const QList<PixelColorTarget>& defaults, const QString& name)
 {
-    for (const auto& preset : config.regionPresets) {
+    for (const auto& preset : presets) {
         if (preset.name == name && !preset.colorTolerances.isEmpty()) {
             return preset.colorTolerances;
         }
     }
-    return config.colorTolerances;
+    return defaults;
 }
 
 inline int colorToleranceFor(const QList<PixelColorTarget>& settings, const QString& color)

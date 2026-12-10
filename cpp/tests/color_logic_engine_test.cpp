@@ -393,6 +393,26 @@ private slots:
         QCOMPARE(engine.activeSlot(), 2);
         QCOMPARE(triggerCount(engine.observe(2, 2)), 1);
     }
+
+    void slotJumpUsesTheOtherSlotEvenWhenEmptyAndTheMatchHasDropped()
+    {
+        auto rule = audioRule(PostTriggerAction::Jump);
+        rule.jumpToRule = 99;
+        ColorLogicEngine engine({rule});
+        engine.setSlotRule(1, 1);
+        engine.setEnabled(true);
+
+        const auto failed = engine.observe(2, 0).first();
+        QVERIFY(engine.feedbackFailed(failed.feedbackId).isEmpty());
+        QCOMPARE(engine.activeSlot(), 1);
+        QCOMPARE(triggerCount(engine.observe(2, 0)), 0);
+        static_cast<void>(engine.observe(0, 0));
+        const auto next = engine.observe(2, 0).first();
+        static_cast<void>(engine.observe(0, 0));
+        QVERIFY(hasEffect(engine.feedbackCompleted(next.feedbackId), ColorLogicEffectKind::SwitchActiveSlot));
+        QCOMPARE(engine.activeSlot(), 2);
+        QCOMPARE(engine.ruleNumberForSlot(2), 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(ColorLogicEngineTest)

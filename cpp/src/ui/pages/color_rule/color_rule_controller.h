@@ -1,16 +1,13 @@
 #pragma once
 #include <QObject>
-#include <functional>
-#include <QHash>
 #include "config/config_types.h"
 class QWidget;
 class ColorRuleController final : public QObject
 {
     Q_OBJECT
   public:
-    ColorRuleController(AppConfig &config, QWidget *host);
-    void setReplicaProvider(std::function<QList<ReplicaConfig>()> provider) { replicaProvider_ = std::move(provider); }
-    void setRegionPresetNameProvider(std::function<QHash<QString, QString>()> provider) { presetNameProvider_ = std::move(provider); }
+    ColorRuleController(QList<ColorRule>& rules, int& nextNumber,
+        const QList<RegionPreset>& presets, const QList<PixelColorTarget>& defaults, QWidget* host);
     void createColorRule();
     void editColorRuleNumber(int number);
     void deleteColorRuleNumber(int number);
@@ -19,8 +16,9 @@ class ColorRuleController final : public QObject
     void persistRequested();
 
   private:
-    AppConfig &config_;
+    QList<ColorRule>& rules_;
+    int& nextNumber_;
+    const QList<RegionPreset>& presets_;
+    const QList<PixelColorTarget>& defaults_;
     QWidget *host_;
-    std::function<QList<ReplicaConfig>()> replicaProvider_;
-    std::function<QHash<QString, QString>()> presetNameProvider_;
 };

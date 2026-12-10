@@ -2,17 +2,17 @@
 #include "config/logic_binding_keys.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include <QSet>
+#include <utility>
 
 namespace {
 
-LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const AppConfig& config,
-    const QList<ReplicaConfig>& replicas, bool inferLegacyState = false)
+LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const QList<ColorRule>& colorRules,
+    const QList<RegionPreset>& regionPresets, const QList<ReplicaConfig>& replicas, bool inferLegacyState = false)
 {
     // A legacy preset has no saved enabled flag. Re-evaluate its own windows,
     // rather than inheriting the flag or stale associations of the last preset.
     if (inferLegacyState) { binding.enabled = true; }
-    const auto plan = planLogicBinding(binding, config.colorRules,
-        logicRegionTemplates(config.regionPresets), 1);
+    const auto plan = planLogicBinding(binding, colorRules, logicRegionTemplates(regionPresets), 1);
     bool complete = plan.error.isEmpty() && !plan.windows.isEmpty() && !binding.sourceTitle.isEmpty();
     QSet<QString> matchedIds;
     for (const auto& required : plan.windows) {
@@ -25,7 +25,7 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const AppConfi
         }
         // Old presets may predate explicit template-to-window associations.
         const auto templateId = [&] {
-            for (const auto& preset : config.regionPresets) {
+            for (const auto& preset : regionPresets) {
                 const auto id = logicRegionPresetId(preset.name);
                 if (binding.windowIds.value(id, QStringLiteral("logic:%1:%2").arg(binding.id, id)) == required.id) {
                     return id;
@@ -55,25 +55,27 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const AppConfi
 
 } // namespace
 
-bool PresetService::save(AppConfig& config, int slot, const QList<ReplicaConfig>& replicas)
+bool PresetService::save(PresetWorkspace workspace, int slot, const QList<ReplicaConfig>& replicas)
 {
     if (slot < 0 || slot >= kPresetCount) { return false; }
-    auto& preset = config.presets[slot];
+    auto& preset = workspace.presets[slot];
     if (preset.name.isEmpty()) { preset.name = QStringLiteral("预设 %1").arg(slot + 1); }
     preset.hasConfig = true;
     preset.replicas = replicas;
     preset.logicBindings = QList<LogicBindingConfig>{};
-    for (const auto& binding : config.logicBindings) {
-        preset.logicBindings->append(bindingForSnapshot(binding, config, replicas));
+    for (const auto& binding : std::as_const(workspace.logicBindings)) {
+        preset.logicBindings->append(bindingForSnapshot(
+            binding, workspace.colorRules, workspace.regionPresets, replicas));
     }
     return true;
 }
-bool PresetService::load(AppConfig& config, int slot)
+
+bool PresetService::load(PresetWorkspace workspace, int slot)
 {
-    if (slot < 0 || slot >= kPresetCount || !config.presets[slot].hasConfig) { return false; }
-    config.replicas = config.presets[slot].replicas;
-    const auto& savedBindings = config.presets[slot].logicBindings;
-    for (auto& binding : config.logicBindings) {
+    if (slot < 0 || slot >= kPresetCount || !workspace.presets[slot].hasConfig) { return false; }
+    workspace.replicas = workspace.presets[slot].replicas;
+    const auto& savedBindings = workspace.presets[slot].logicBindings;
+    for (auto& binding : workspace.logicBindings) {
         if (savedBindings) {
             const LogicBindingConfig* saved = nullptr;
             for (const auto& candidate : *savedBindings) {
@@ -82,15 +84,17 @@ bool PresetService::load(AppConfig& config, int slot)
             if (!saved) { binding.enabled = false; continue; }
             binding = *saved;
         }
-        binding = bindingForSnapshot(binding, config, config.replicas, !savedBindings.has_value());
+        binding = bindingForSnapshot(binding, workspace.colorRules, workspace.regionPresets,
+            workspace.replicas, !savedBindings.has_value());
     }
-    normalizeLogicBindings(config);
+    normalizeLogicBindings(workspace.logicBindings, workspace.presets);
     return true;
 }
-bool PresetService::remove(AppConfig& config, int slot)
+
+bool PresetService::remove(PresetWorkspace workspace, int slot)
 {
     if (slot < 0 || slot >= kPresetCount) { return false; }
-    config.presets[slot] = PresetConfig{};
-    if (config.defaultPresetSlot == slot + 1) { config.defaultPresetSlot = 0; }
+    workspace.presets[slot] = PresetConfig{};
+    if (workspace.defaultPresetSlot == slot + 1) { workspace.defaultPresetSlot = 0; }
     return true;
 }

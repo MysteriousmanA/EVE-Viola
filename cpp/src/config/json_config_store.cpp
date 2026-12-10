@@ -127,7 +127,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
             }
         }
     }
-    normalizeLogicBindings(loaded);
+    normalizeLogicBindings(loaded.logicBindings, loaded.presets);
     config = std::move(loaded);
     return true;
 }

@@ -3,7 +3,7 @@
 #include "features/quick_switch/quick_switch_config.h"
 #include "ui/pages/quick_switch/key_capture_page.h"
 
-struct AppConfig;
+struct ColorRule;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -19,8 +19,9 @@ class QuickFunctionKeysPage final : public KeyCapturePage
 
   public:
     explicit QuickFunctionKeysPage(QWidget *parent = nullptr);
-    void setConfig(const AppConfig &config);
-    void setLogicRules(const AppConfig &config);
+    void setAutomaticActivation(bool enabled, int cooldownMs, int mouseQuietPeriodMs);
+    void setTriggerSwitch(const QString &key, int recentSeconds);
+    void setLogicRules(const QList<ColorRule> &rules, const QList<LogicShortcut> &shortcuts);
 
   signals:
     void activateSourceChanged(bool enabled);

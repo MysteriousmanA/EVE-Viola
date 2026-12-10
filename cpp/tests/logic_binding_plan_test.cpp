@@ -42,7 +42,7 @@ private slots:
 
         const auto names = boundPresetNamesByWindow({first, second}, logicRegionPresetNames(config.regionPresets));
         const auto colors = [&](const QString& windowId) {
-            return regionColorTolerances(config, names.value(windowId, rowName));
+            return regionColorTolerances(config.regionPresets, config.colorTolerances, names.value(windowId, rowName));
         };
         QCOMPARE(colors(QStringLiteral("bound")), config.regionPresets[0].colorTolerances);
         QCOMPARE(colors(QStringLiteral("unbound")), config.regionPresets[1].colorTolerances);
@@ -75,17 +75,21 @@ private slots:
         config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 20, 10)},
                                 {QStringLiteral("本地"), QRect(20, 0, 20, 10)}};
         config.regionPresets[1].colorTolerances = {{QStringLiteral("红色"), 0}};
-        QCOMPARE(regionColorTolerances(config, QStringLiteral("护盾")), config.colorTolerances);
-        QCOMPARE(colorToleranceFor(regionColorTolerances(config, QStringLiteral("本地")), QStringLiteral("红色")), 0);
-        auto presets = config.regionPresets;
-        for (auto& preset : presets) { preset.colorTolerances = regionColorTolerances(config, preset.name); }
+        const auto redTolerance = [](const AppConfig& settings, const QString& name) {
+            return colorToleranceFor(regionColorTolerances(settings.regionPresets,
+                settings.colorTolerances, name), QStringLiteral("红色"));
+        };
+        QCOMPARE(regionColorTolerances(config.regionPresets, config.colorTolerances,
+            QStringLiteral("护盾")), config.colorTolerances);
+        QCOMPARE(redTolerance(config, QStringLiteral("本地")), 0);
         auto definition = rule();
         definition.windowConditions[0].replicaId = logicRegionPresetId(QStringLiteral("护盾"));
         definition.windowConditions[0].tolerance = 200; // Old per-condition overrides must not win.
         definition.windowConditions[1] = {QStringLiteral("红色"), QStringLiteral(">0"), 200,
             logicRegionPresetId(QStringLiteral("本地"))};
         LogicBindingConfig binding; binding.ruleNumber = 7; binding.sourceTitle = "EVE - A";
-        const auto templates = logicRegionTemplates(presets);
+        const auto templates = logicRegionTemplates(config.regionPresets, config.colorTolerances);
+        QVERIFY(config.regionPresets.first().colorTolerances.isEmpty());
         auto plan = planLogicBinding(binding, {definition}, templates, 1);
         QVERIFY(plan.error.isEmpty());
         QCOMPARE(plan.rules.first().windowConditions[0].tolerance, 12);
@@ -98,10 +102,10 @@ private slots:
         QCOMPARE(loaded.colorTolerances, config.colorTolerances);
         QCOMPARE(loaded.regionPresets, config.regionPresets);
         loaded.colorTolerances[0].tolerance = 30;
-        QCOMPARE(colorToleranceFor(regionColorTolerances(loaded, QStringLiteral("护盾")), QStringLiteral("红色")), 30);
-        QCOMPARE(colorToleranceFor(regionColorTolerances(loaded, QStringLiteral("本地")), QStringLiteral("红色")), 0);
+        QCOMPARE(redTolerance(loaded, QStringLiteral("护盾")), 30);
+        QCOMPARE(redTolerance(loaded, QStringLiteral("本地")), 0);
         QVERIFY(renameRegionPreset(loaded, 1, QStringLiteral("新本地")));
-        QCOMPARE(colorToleranceFor(regionColorTolerances(loaded, QStringLiteral("新本地")), QStringLiteral("红色")), 0);
+        QCOMPARE(redTolerance(loaded, QStringLiteral("新本地")), 0);
     }
     void regionPresetReferencesSurviveMigrationRenameAndSave()
     {

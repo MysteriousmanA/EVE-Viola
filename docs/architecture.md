@@ -12,6 +12,8 @@
 `MainWindow` 组装这些服务，负责标签导航、应用生命周期和跨页面呈现协调。区域截取会话由
 `RegionCaptureController` 管理，账号切屏与长按会话由 `AccountSwitchController`
 管理。`PresetService` 负责预设快照、源窗口唯一匹配和暂缺窗口的恢复计划。
+`ConfigurationPersistenceCoordinator` 管理主配置的读写和保存时机。
+`ColorLogicCoordinator` 协调图色页面、账号绑定、快捷键切换与小窗状态。
 
 ## 源码目录归属
 
@@ -39,13 +41,12 @@
 | `layout.cpp` | 主窗口布局、标签导航和远征计时页刷新接线 |
 | `home.cpp` | 首页接线、软件选项广播、预设栏和数量摘要 |
 | `region_presets.cpp` | 区域预设页接线、预设更新广播和从小窗保存区域 |
-| `color_rules.cpp` | 图色页接线、向小窗/行/桌宠广播规则 |
 | `page_partition.cpp` | 分区页接线和各屏幕最前方游戏窗口监控 |
 | `desktop_pet.cpp` | 桌宠页与账号图色开关、自定义运行模式接线 |
 | `quick_switch.cpp` | 账号控制器创建、多开管理与快捷功能键两页的服务接线、钩子启动 |
 | `region_capture.cpp` | 截图控制器创建和跨页面回调 |
 | `window_catalog.cpp` | 共享窗口目录的刷新/失败事件接线 |
-| `configuration.cpp` | 配置加载、默认预设选择、配置刷新、快照保存与延迟保存定时器 |
+| `configuration.cpp` | 配置读写提示、页面刷新和保存请求转发 |
 | `replica_lifecycle.cpp` | 小窗创建、复制、所有权、关闭回调和有序查询 |
 | `replica_restore.cpp` | 预设重建入口和游戏窗口恢复监控接线 |
 | `replica_sync.cpp` | 跨源小窗同步对话框与副本生成 |
@@ -73,7 +74,8 @@
 | 首页 | `ui/pages/home/HomePage`、`HomeController` | 通用 `PresetService`、配置值类型 |
 | 小窗列表 | `ui/pages/replica_list/ReplicaListPage`，拥有筛选、分组、折叠与列表布局 | `features/replica_list` 统计负载估算；通用 `ReplicaController` 拥有小窗身份与顺序 |
 | 区域预设 | `ui/pages/region_preset/RegionPresetPage`、`RegionPresetController` | 配置中的预设值类型与增删改函数 |
-| 图色逻辑 | `ui/pages/color_rule/ColorRulePage`、`ColorRuleController`、规则编辑对话框 | 通用图色状态机与规则配置 |
+| 图色逻辑 | `ui/pages/color_rule/ColorRulePage`、`ColorRuleController`、规则和颜色容差编辑对话框 | 通用图色状态机与规则配置 |
+| 逻辑列表 | `ui/pages/logic_list/LogicListPage`、`ColorLogicCoordinator` | 账号绑定计划、`LogicBindingRuntime` 与共享图色运行时 |
 | 多开管理 | `ui/pages/quick_switch/QuickSwitchPage`、`QuickSwitchController` | 前后切换按键、账号昵称、循环组及顺序 |
 | 快捷功能键 | `ui/pages/quick_switch/QuickFunctionKeysPage`、`QuickSwitchController` | “自动切屏”管理自动激活和长按切号。“图色逻辑控制快捷键”按起始和目标规则控制前台账号的逻辑 |
 | 页面分区 | `ui/page_partition_page.*`，拥有输入、屏幕覆盖层与显示 | `features/page_partition/PagePartitionModel` 拥有线条状态和撤销历史 |
@@ -246,20 +248,28 @@ Win+D 会同时最小化源游戏，单纯重建缩略图无法让暂停渲染�
 | `features/quick_switch/quick_switch_keys.*` | 按键编码/解码、规范化、去重和冲突排除 |
 | `features/quick_switch/account_order.*` | 计算循环组顺序、前后切换目标和长按切号的账号名顺序 |
 | `features/color_rule/trigger_condition.*` | 图色条件文本解析、边界计算与条件判断 |
-| `features/color_rule/color_rule_config.*` | 图色规则增删改、反馈和后续动作名称映射 |
+| `features/color_rule/color_rule_config.*` | 图色规则增删改、旧小窗规则迁移 |
+| `features/color_rule/color_rule_actions.*` | 反馈和动作的配置标识、历史名称、界面顺序、显示文字与帮助 |
+| `features/color_rule/color_rule_transition.h` | 两套引擎共用的完成、失败和限次处理 |
 | `features/region_preset/region_preset_config.*` | 区域预设增删改与重名验证 |
 
 序列化模块只转换值数据和 `QJsonObject`/`QJsonArray`，不读写文件；快捷键与
 图色条件工具不依赖 JSON 或配置存储。存储层通过这些模块组装章节，保留原文件名、
 JSON 字段和迁移顺序。软件选项与快捷键仍写入 `replicas.json`，由对应序列化模块
 生成字段，再由小窗章节序列化器组合；预设文件继续只保存其名称、启用标志和小窗。
-`AppConfig` 汇总各章节数据。多开管理和快捷功能键共用 `QuickSwitchConfig`。
+`AppConfig` 汇总各章节数据。UI 中由主窗口持有，配置保存协调器按整份配置读写。
+页面和协调器只接收所需字段。长期持有的引用指向配置成员，避免保留列表元素的引用，
+这样整体重新赋值或加载预设后仍能看到最新数据。引用的生命周期必须短于主配置。
+`PresetWorkspace` 允许修改预设、默认栏、小窗和绑定，仅读取规则与区域。
+区域预设改名通过回调更新跨章节引用。颜色容差对话框仅复制通用颜色和区域列表，
+确认后按区域名称写回容差，保留编辑期间发生的其他变化。
+多开管理和快捷功能键共用 `QuickSwitchConfig`。
 读取旧配置时保留昵称、长按键和排除秒数，忽略旧位置。两页通过 `KeyCapturePage`
 监听按键，离开当前页时取消监听。
 
 `logicShortcuts` 保存主键、修饰键掩码、起始编号 `fromRule` 和目标编号 `toRule`，默认空列表。起始为 0 表示开始，目标为 0 表示结束。两端不能相同。旧版仅有 `ruleNumber` 的条目迁移为起始编号 -1，只在已有的关联逻辑内选择目标。Windows 键盘钩子在主键首次按下时精确匹配修饰键，记录当时的前台 EVE 窗口并放行按键。匹配的组合优先于同主键的切号和长按操作。录入按键、注入事件和自动重复不会触发切换。投递前再次核对绑定，已删除的规则只在配置页保留失效提示。
 
-`RuntimeColorRuleCompiler` 为每条已就绪的绑定保留定义编号到运行编号的映射。`LogicBindingRuntime` 核对源窗口、关联小窗和实际运行状态。指定的起始规则未运行时忽略按键。目标尚未就绪时，主窗口复用或添加账号绑定，准备成功后才结束起始规则。桌宠暂停的账号保持暂停。`WindowColorLogicRuntime` 取消退出规则的反馈并同步采样和边框。重复启动已运行的规则会保留反馈、触发边沿和限次记录。同一绑定内切换保留原入口。结束最后一个运行规则时停用该绑定，绑定的增减和启停沿用逻辑列表的保存流程。
+`RuntimeColorRuleCompiler` 为每条已就绪的绑定保留定义编号到运行编号的映射。`LogicBindingRuntime` 核对源窗口、关联小窗和实际运行状态。指定的起始规则未运行时忽略按键。目标尚未就绪时，`ColorLogicCoordinator` 复用或添加账号绑定，准备成功后才结束起始规则。桌宠暂停的账号保持暂停。`WindowColorLogicRuntime` 取消退出规则的反馈并同步采样和边框。重复启动已运行的规则会保留反馈、触发边沿和限次记录。同一绑定内切换保留原入口。结束最后一个运行规则时停用该绑定，绑定的增减和启停沿用逻辑列表的保存流程。
 
 `activeCycleGroup` 为 -1 时按窗口目录的原顺序前后切换，0 到 3 分别对应四个循环组。
 编辑组与启用组独立。组员按窗口标题保存，离线时保留。默认按昵称排序，空昵称回退
@@ -269,6 +279,11 @@ JSON 字段和迁移顺序。软件选项与快捷键仍写入 `replicas.json`�
 达到长按阈值后，触发集合变化或排除期到期会重新选取。激活前结束本次会话，持续按住和
 松键都不会再次切换。若界面计时器尚未执行就收到松键通知，则依据钩子记录的实际按住时长判断。
 
+`ui/configuration_persistence_coordinator.*` 持有主配置存储及单次定时器。立即保存和
+延迟保存都在写入前从 `ReplicaController` 获取快照。连续的小窗变更会重新开始
+500 毫秒等待。重建工作区时取消待保存请求，恢复期间忽略新的延迟请求。正常退出时
+在关闭小窗前保存最后一次快照。主窗口负责显示读写错误。
+
 保存与界面刷新分离。位置、尺寸和全局选项保存不会重新下发规则，也不会取消
 正在等待的自动激活。区域预设和图色规则通过各自的变更路径更新受影响对象。
 重复设置相同规则或槽位是无副作用的操作。
@@ -277,8 +292,18 @@ JSON 字段和迁移顺序。软件选项与快捷键仍写入 `replicas.json`�
 加载失败时本次运行暂停保存；修复文件后需重启。桌宠配置采用同样的加载失败
 保护，且保留原有头像与消息功能。
 
-JSON 内容未变的章节不重写。变更章节继续使用 `QSaveFile` 原子替换，保持现有
-文件格式和旧版本迁移。原子性目前覆盖单文件，不是跨文件事务。
+JSON 内容未变的章节不重写。变更章节继续使用 `QSaveFile` 逐文件原子替换。
+
+图色规则保留原 JSON 键，写入值与界面文案分开维护。
+
+| 字段 | 保存标识（按界面顺序） | 中文显示 |
+| --- | --- | --- |
+| `triggerFeedbackType` | `none`、`popup`、`audio` | 无、弹窗、播放音频 |
+| `postTriggerAction` | `loop`、`reverse_wait`、`jump` | 正向循环、反向等待、切换至另一状态 |
+
+读取时接受固定标识、原中文名称及“恢复原状态”“跳转至另一状态”“跳转至状态”等历史名称。
+只有主字段为空时才读取旧字段 `triggerFeedback` 或 `conditionLimit`。未知值沿用无反馈和正向循环。
+下一次保存会写入固定标识。只识别中文名称的旧程序需要配合升级前的配置备份使用。
 
 ## 快捷切换服务实现归属
 
@@ -475,7 +500,11 @@ Windows x64 Release、Qt 6.11.2，使用同一版测量工具和 DIB 捕获后�
 `logicRegionTemplates` 将预设的区域和统计间隔转换为运行时采样配置；这些配置不会保存到普通小窗列表。
 预设重命名同步更新定义引用，删除后保留缺失引用以便用户修复。旧小窗引用在加载时按保存区域迁移。
 
-`LogicListPage` 管理 `LogicBindingConfig`，每份实例只选一个源窗口。
+`LogicListPage` 展示 `LogicBindingConfig`，每份实例只选一个源窗口。
+`ui/color_logic_coordinator.cpp` 负责规则广播、区域设置和小窗状态同步。
+`ui/color_logic_bindings.cpp` 负责同一协调器的绑定编辑、快捷键切换与刷新防重入。
+桌宠临时停用的账号只影响传给运行时的绑定副本。编辑绑定时先同步采样，再通知主窗口
+安排保存并更新游戏窗口恢复监控。
 `planLogicBinding` 展开入口逻辑及跳转链，为所有区域生成实例专属窗口标识，并重映射跳转编号。
 `planLogicReplicas` 用配置与实时窗口快照计算绑定关联、复用和所需窗口。
 `planLogicReplicaRestore` 根据活动及暂缺的小窗计算恢复动作。恢复协调器成批应用计划，
@@ -486,7 +515,11 @@ Windows x64 Release、Qt 6.11.2，使用同一版测量工具和 DIB 捕获后�
 每个运行时规则实例独立执行滚动限次。`triggerLimitCount` 为 0 时不限次，否则只保留最近 `triggerLimitSeconds` 秒内发出触发令牌的时间，反馈失败或取消也不返还次数。
 常驻和摸鱼提醒共用限次记录，摸鱼提醒仍不增加常驻触发计数。采样失效、条件解除和中键切换均保留限次记录。实例重建或程序重启后重新计数。
 达到上限时不发令牌，不排队，也不增加定时器。反向等待和摸鱼提醒只响应新的条件边沿，循环和跳转在后续采样仍满足且有剩余次数时可再次触发。
+`colorRuleTransition` 根据后续动作和执行结果决定是否等待新样本重试、跳转或结束闪烁。
+本地槽位引擎切换到另一槽，共享窗口引擎按规则编号切换。目标仍有未完成反馈时保留令牌，
+在收到新的匹配样本前，该反馈不能再次推进规则。过期和重复令牌不会触发跳转。
 `WindowColorLogicRuntime` 连接采样与反馈，反馈完成前重新检查有效条件，并处理模式切换、音频和弹窗完成回调。
+完成后按引擎返回的 `WindowLogicCompletion` 清除闪烁或同步采样。
 引擎按小窗索引关联规则和所需颜色，保留规则顺序及暂未启用的跳转目标。
 无关小窗的样本不触发刷新。新样本到达时先处理过期状态，再判断是否重新满足条件。
 运行时仅为最近到期的样本或账号提示设置单次定时器，两者都没有时停表。

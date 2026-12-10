@@ -284,21 +284,21 @@ void QuickFunctionKeysPage::refreshShortcutList()
     updateShortcutEditor();
 }
 
-void QuickFunctionKeysPage::setLogicRules(const AppConfig &config)
+void QuickFunctionKeysPage::setLogicRules(const QList<ColorRule> &rules, const QList<LogicShortcut> &shortcuts)
 {
     for (auto *choice : {fromRule_, toRule_}) {
         const QSignalBlocker blocker(choice);
         const QVariant selected = choice->count() ? choice->currentData() : QVariant(0);
         choice->clear();
         choice->addItem(QStringLiteral("无"), 0);
-        for (const auto &rule : config.colorRules) {
+        for (const auto &rule : rules) {
             if (rule.number <= 0) { continue; }
             choice->addItem(QStringLiteral("#%1 %2").arg(rule.number).arg(rule.note).trimmed(), rule.number);
         }
         // A removed selection must not silently become a start or stop command.
         choice->setCurrentIndex(choice->findData(selected));
     }
-    shortcuts_ = normalizeLogicShortcuts(config.quickSwitch.logicShortcuts);
+    shortcuts_ = normalizeLogicShortcuts(shortcuts);
     refreshShortcutList();
 }
 
@@ -330,15 +330,19 @@ void QuickFunctionKeysPage::setTriggerSwitchKey(const QString &key)
     triggerKeyLabel_->setText(binding == kDefaultTriggerSwitchKey ? QStringLiteral("空格") : keyLabel(binding));
 }
 
-void QuickFunctionKeysPage::setConfig(const AppConfig &config)
+void QuickFunctionKeysPage::setAutomaticActivation(bool enabled, int cooldownMs, int mouseQuietPeriodMs)
 {
     const QSignalBlocker blocker(this);
-    activateSource_->setChecked(config.activateSourceOnColorLogicTrigger);
-    cooldown_->setEnabled(activateSource_->isChecked());
-    mouseQuietPeriod_->setEnabled(activateSource_->isChecked());
-    cooldown_->setValue(config.automaticActivationCooldownMs / 1000.0);
-    mouseQuietPeriod_->setValue(config.automaticActivationMouseQuietPeriodMs / 1000.0);
-    setTriggerSwitchKey(config.quickSwitch.triggerSwitchKey);
-    triggerRecentSeconds_->setValue(config.quickSwitch.triggerSwitchRecentSeconds);
-    setLogicRules(config);
+    activateSource_->setChecked(enabled);
+    cooldown_->setEnabled(enabled);
+    mouseQuietPeriod_->setEnabled(enabled);
+    cooldown_->setValue(cooldownMs / 1000.0);
+    mouseQuietPeriod_->setValue(mouseQuietPeriodMs / 1000.0);
+}
+
+void QuickFunctionKeysPage::setTriggerSwitch(const QString &key, int recentSeconds)
+{
+    const QSignalBlocker blocker(this);
+    setTriggerSwitchKey(key);
+    triggerRecentSeconds_->setValue(recentSeconds);
 }

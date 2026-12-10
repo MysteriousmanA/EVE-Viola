@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 #include "ui/replica_restore_coordinator.h"
 
 #include <memory>
@@ -136,7 +137,7 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     updateFlashAggregate();
     schedulePersistReplicas();
     refreshReplicaListSize();
-    if (!replicaRestore_->inProgress()) { refreshColorLogicWindows(); }
+    if (!replicaRestore_->inProgress()) { colorLogic_->refreshWindows(); }
     return createdWindow;
 }
 
@@ -205,7 +206,7 @@ void MainWindow::onReplicaClosed(ReplicaId id)
     scheduleReplicaOverlapOrder();
     schedulePersistReplicas();
     refreshReplicaListSize();
-    if (!closing_) { refreshColorLogicWindows(); }
+    if (!closing_) { colorLogic_->refreshWindows(); }
 }
 
 void MainWindow::closeAllReplicas()

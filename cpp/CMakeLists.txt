@@ -47,6 +47,9 @@ add_library(eve_viola_domain STATIC
     src/features/color_rule/compiled_color_condition.h
     src/features/color_rule/color_rule_config.h
     src/features/color_rule/color_rule_config.cpp
+    src/features/color_rule/color_rule_actions.h
+    src/features/color_rule/color_rule_actions.cpp
+    src/features/color_rule/color_rule_transition.h
     src/features/region_preset/region_preset_config.h
     src/features/region_preset/region_preset_config.cpp
     src/features/region_preset/preset_service.cpp
@@ -364,6 +367,8 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/pages/color_rule/replica_choice_label.h
     src/ui/pages/color_rule/color_rule_dialog.h
     src/ui/pages/color_rule/color_rule_dialog.cpp
+    src/ui/pages/color_rule/color_tolerance_dialog.h
+    src/ui/pages/color_rule/color_tolerance_dialog.cpp
     src/ui/pages/color_rule/color_rule_controller.h
     src/ui/pages/color_rule/color_rule_controller.cpp
     src/ui/pages/home/home_page.h
@@ -380,7 +385,11 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/logic_binding_runtime.cpp
     src/ui/pages/logic_list/logic_list_page.h
     src/ui/pages/logic_list/logic_list_page.cpp
-    src/ui/main_window/main_window_logic_list.cpp
+    src/ui/color_logic_coordinator.h
+    src/ui/color_logic_coordinator.cpp
+    src/ui/color_logic_bindings.cpp
+    src/ui/configuration_persistence_coordinator.h
+    src/ui/configuration_persistence_coordinator.cpp
     src/ui/replica_binding.cpp
     src/ui/replica_binding.h
     src/platform/qt_audio_channel.cpp
@@ -412,7 +421,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/main_window.cpp
     src/ui/main_window/main_window_home.cpp
     src/ui/main_window/main_window_region_presets.cpp
-    src/ui/main_window/main_window_color_rules.cpp
     src/ui/main_window/main_window_page_partition.cpp
     src/ui/main_window/main_window_desktop_pet.cpp
     src/ui/main_window/main_window_quick_switch.cpp

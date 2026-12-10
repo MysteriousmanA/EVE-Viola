@@ -53,8 +53,11 @@
 #include "runtime/audio_feedback_manager.h"
 #include "features/replica/statistics_coordinator.h"
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
+#include "ui/replica_restore_coordinator.h"
 #include "app/activation_coordinator.h"
 #include "ui/account_switch_controller.h"
+#include "ui/configuration_persistence_coordinator.h"
 #include "features/quick_switch/account_order.h"
 #include "platform/window_catalog.h"
 #include "runtime/window_color_logic_runtime.h"
@@ -63,6 +66,7 @@
 #include "features/color_rule/logic_binding_plan.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/pages/quick_switch/quick_function_keys_page.h"
+#include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/pages/quick_switch/quick_switch_page.h"
 #include "ui/pages/home/home_page.h"
 #include "features/quick_switch/quick_switch_service.h"
@@ -357,7 +361,9 @@ private slots:
             };
             const auto before = readCache();
             QVERIFY(!before.isEmpty());
+            QSignalSpy edits(manager.colorLogic_.get(), &ColorLogicCoordinator::bindingsEdited);
             action->trigger();
+            QCOMPARE(edits.size(), 0);
             QCOMPARE(readCache(), before);
             QVERIFY(runtime->windowsForBinding("pet-a1").isEmpty());
             QVERIFY(runtime->windowsForBinding("pet-a2").isEmpty());
@@ -699,7 +705,8 @@ private slots:
         } else {
             AppConfig config;
             config.regionPresets = {{QStringLiteral("Original"), QRect(0, 0, 10, 10)}};
-            RegionPresetController controller(config, &manager);
+            RegionPresetController controller(config.regionPresets,
+                [&](int row, const QString& name) { return renameRegionPreset(config, row, name); }, &manager);
             controller.renameRegionPresetAt(0);
             QCOMPARE(config.regionPresets.first().name, QStringLiteral("Original"));
         }
@@ -816,8 +823,11 @@ private slots:
         {
             MainWindow manager(gateway, directory.path());
             auto* page = manager.findChild<LogicListPage*>(); QVERIFY(page);
+            QSignalSpy edits(manager.colorLogic_.get(), &ColorLogicCoordinator::bindingsEdited);
             emit page->addForSourcesRequested(1, {{123, "EVE - A"}, {456, "EVE - B"}, {789, "EVE - A", "EXEFILE.EXE"}});
+            QCOMPARE(edits.size(), 1);
             emit page->addForSourcesRequested(1, {{123, "EVE - A"}});
+            QCOMPARE(edits.size(), 1);
             QCoreApplication::processEvents();
             auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
             QCOMPARE(table->rowCount(), 4);
@@ -825,6 +835,7 @@ private slots:
             QVERIFY(firstSource);
             const auto id = firstSource->objectName().mid(QStringLiteral("logicBindingSource_").size());
             emit page->sourceChanged(id, {456, "EVE - B"});
+            QCOMPARE(edits.size(), 1);
             QCoreApplication::processEvents();
             QCOMPARE(table->rowCount(), 4);
             auto* remove = qobject_cast<QPushButton*>(table->cellWidget(logicDataRow(table, 1), 4));
@@ -833,6 +844,7 @@ private slots:
             QCoreApplication::processEvents();
             QCOMPARE(table->rowCount(), 2);
             emit page->addForSourcesRequested(1, {{456, "EVE - B"}});
+            QCOMPARE(edits.size(), 3);
             QCoreApplication::processEvents();
             QCOMPARE(table->rowCount(), 4);
             for (int row = 0; row < 2; ++row) {
@@ -1310,7 +1322,9 @@ private slots:
         };
         QCOMPARE(active(123), (QSet<int>{41, 99}));
         QCOMPARE(active(456), QSet<int>{41});
-        const auto windows = manager.logicBindingRuntime_->windowsForBinding(a.id);
+        auto* bindingRuntime = manager.findChild<LogicBindingRuntime*>();
+        QVERIFY(bindingRuntime);
+        const auto windows = bindingRuntime->windowsForBinding(a.id);
         QCOMPARE(windows.size(), 1);
         // A popup only waits for acknowledgement when it reveals a hidden window.
         windows.first()->hide();
@@ -1337,7 +1351,7 @@ private slots:
         QCOMPARE(active(123), (QSet<int>{41, 99}));
         QCOMPARE(active(456), QSet<int>{72});
         manager.config_.logicBindings[0].enabled = false;
-        manager.refreshLogicBindings(true);
+        manager.colorLogic_->refreshBindings(true);
         emit manager.quickSwitchService_->logicShortcutPressed(41, 72, 123);
         QCOMPARE(active(123), QSet<int>{99});
         QCOMPARE(active(456), QSet<int>{72});
@@ -1378,10 +1392,10 @@ private slots:
         press(10, 20); // A missing source must not create or start the target.
         press(0, 0);
         QVERIFY(bindings.isEmpty());
-        manager.disabledColorLogicAccounts_.append("EVE - A");
+        manager.colorLogic_->setAccountEnabled("EVE - A", false);
         press(0, 10);
         QVERIFY(bindings.isEmpty());
-        manager.disabledColorLogicAccounts_.clear();
+        manager.colorLogic_->setAccountEnabled("EVE - A", true);
         press(0, 10);
         press(0, 10);
         QCOMPARE(bindings.size(), 1);
@@ -1430,7 +1444,9 @@ private slots:
             emit manager.quickSwitchService_->logicShortcutPressed(from, to, 123, true);
         };
         const auto& bindings = manager.config_.logicBindings;
-        const auto windows = manager.logicBindingRuntime_->windowsForBinding(binding.id);
+        auto* bindingRuntime = manager.findChild<LogicBindingRuntime*>();
+        QVERIFY(bindingRuntime);
+        const auto windows = bindingRuntime->windowsForBinding(binding.id);
         QCOMPARE(windows.size(), 1);
         auto* window = windows.first();
         press(10, 20);
@@ -2609,6 +2625,98 @@ private slots:
         QTRY_COMPARE(mockActivationCount.load(), before + 1);
     }
 
+    void persistenceUsesLatestSnapshotAndFlushesOnceOnClose()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        AppConfig config;
+        ReplicaController replicas;
+        ConfigurationPersistenceCoordinator persistence(directory.path(), config, replicas);
+        QString error;
+        QVERIFY2(persistence.load(&error), qPrintable(error));
+        auto* timer = persistence.findChild<QTimer*>();
+        QVERIFY(timer);
+        QCOMPARE(timer->interval(), 500);
+        QVERIFY(timer->isSingleShot());
+        persistence.schedule(true);
+        QVERIFY(!timer->isActive());
+
+        persistence.schedule(false);
+        const auto firstTimer = timer->id();
+        persistence.schedule(false);
+        QVERIFY(timer->isActive());
+        QVERIFY(timer->id() != firstTimer);
+        ReplicaConfig pending;
+        pending.sourceTitle = QStringLiteral("EVE - Offline");
+        replicas.appendDormant(pending);
+        QTRY_VERIFY(!timer->isActive());
+        JsonConfigStore store(directory.path());
+        AppConfig saved;
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        QCOMPARE(saved.replicas.size(), 1);
+        QCOMPARE(saved.replicas.first().sourceTitle, pending.sourceTitle);
+
+        persistence.schedule(false);
+        config.keepInTray = true;
+        persistence.saveNow();
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        QVERIFY(saved.keepInTray);
+        QVERIFY(timer->isActive());
+        config.keepInTray = false;
+        persistence.saveOnClose();
+        QVERIFY(!timer->isActive());
+        replicas.clearDormant();
+        persistence.schedule(false);
+        persistence.saveOnClose();
+        QVERIFY(!timer->isActive());
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        QVERIFY(!saved.keepInTray);
+        QCOMPARE(saved.replicas.size(), 1);
+    }
+
+    void rebuildCancelsPendingSaveAndSchedulesTheRestoredSnapshot()
+    {
+        QTemporaryDir directory;
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* timer = manager.persistence_.findChild<QTimer*>();
+        QVERIFY(timer);
+        timer->setInterval(60000);
+        static_cast<void>(manager.createReplica());
+        QVERIFY(timer->isActive());
+        bool cancelledDuringRestore = false;
+        connect(manager.replicaRestore_.get(), &ReplicaRestoreCoordinator::workspaceRestored,
+            &manager, [&] { cancelledDuringRestore = !timer->isActive(); });
+        manager.config_.replicas = {ReplicaConfig{}};
+        manager.rebuildReplicas();
+        QVERIFY(cancelledDuringRestore);
+        QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
+        QVERIFY(timer->isActive());
+    }
+
+    void failedLoadBlocksAllWritesEvenAfterFileRepair()
+    {
+        QTemporaryDir directory;
+        QFile file(directory.filePath(QStringLiteral("replicas.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("{broken") > 0);
+        file.close();
+        AppConfig config;
+        ReplicaController replicas;
+        ConfigurationPersistenceCoordinator persistence(directory.path(), config, replicas);
+        QString error;
+        QVERIFY(!persistence.load(&error));
+        QVERIFY(file.remove());
+        QSignalSpy blocked(&persistence, &ConfigurationPersistenceCoordinator::writeBlocked);
+        persistence.saveNow();
+        QCOMPARE(blocked.size(), 1);
+        persistence.schedule(false);
+        QTRY_COMPARE(blocked.size(), 2);
+        persistence.saveOnClose();
+        QCOMPARE(blocked.size(), 3);
+        QVERIFY(!file.exists());
+    }
+
     void closingAfterFailedLoadPreservesTheCorruptConfiguration()
     {
         QTemporaryDir directory;
@@ -3108,7 +3216,8 @@ private slots:
         AppConfig config;
         const QRect monitor(200, 120, 204, 80);
         config.regionPresets = {{QStringLiteral("速度"), monitor}};
-        RegionPresetController presets(config, &host);
+        RegionPresetController presets(config.regionPresets,
+            [&](int row, const QString& name) { return renameRegionPreset(config, row, name); }, &host);
         connect(&controller, &RegionCaptureController::regionsAccepted,
                 &presets, &RegionPresetController::updateRegions);
         QSignalSpy saved(&presets, &RegionPresetController::persistRequested);
@@ -3956,6 +4065,45 @@ private slots:
         QVERIFY(button->isVisible());
     }
 
+    void quickSwitchTracksReplacedConfigurationWithoutSavingOnRefresh()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* controller = manager.quickSwitchController_;
+        QSignalSpy saves(controller, &QuickSwitchController::persistRequested);
+        auto* activation = manager.findChild<QCheckBox*>("activateSourceOnColorLogicTrigger");
+        auto* cooldown = manager.findChild<QDoubleSpinBox*>("automaticActivationCooldown");
+        auto* quiet = manager.findChild<QDoubleSpinBox*>("automaticActivationMouseQuietPeriod");
+        auto* recent = manager.findChild<QSpinBox*>("triggerSwitchRecentSeconds");
+        auto* from = manager.findChild<QComboBox*>("logicShortcutFromRule");
+        QVERIFY(activation && cooldown && quiet && recent && from);
+
+        AppConfig replacement;
+        replacement.activateSourceOnColorLogicTrigger = false;
+        replacement.automaticActivationCooldownMs = 3000;
+        replacement.automaticActivationMouseQuietPeriodMs = 2300;
+        replacement.quickSwitch.triggerSwitchRecentSeconds = 23;
+        ColorRule rule;
+        rule.number = 72;
+        replacement.colorRules = {rule};
+        manager.config_ = replacement;
+        controller->refresh();
+        QCOMPARE(saves.count(), 0);
+        QVERIFY(!activation->isChecked());
+        QCOMPARE(cooldown->value(), 3.0);
+        QCOMPARE(quiet->value(), 2.3);
+        QCOMPARE(recent->value(), 23);
+        QVERIFY(from->findData(72) >= 0);
+
+        activation->setChecked(true);
+        recent->setValue(35);
+        QCOMPARE(saves.count(), 2);
+        QVERIFY(manager.config_.activateSourceOnColorLogicTrigger);
+        QCOMPARE(manager.config_.quickSwitch.triggerSwitchRecentSeconds, 35);
+    }
+
     void logicShortcutEditorPersistsAndRefreshesTargets()
     {
         QTemporaryDir directory;
@@ -3981,7 +4129,7 @@ private slots:
         ColorRule rule; rule.number = 72; rule.note = QStringLiteral("反预警");
         ColorRule warning; warning.number = 41; warning.note = QStringLiteral("本地预警");
         manager.config_.colorRules = {warning, rule};
-        manager.refreshColorRules();
+        manager.colorLogic_->refreshRules();
         QCOMPARE(from->currentText(), QStringLiteral("无"));
         QCOMPARE(to->currentText(), QStringLiteral("无"));
         QCOMPARE(requireTriggered->text(), QStringLiteral("需要触发状态"));
@@ -4037,7 +4185,7 @@ private slots:
             {"KeyboardVK:53:0", Qt::ShiftModifier, 0, 72},
             {"KeyboardVK:54:0", Qt::ShiftModifier, 72, 0, true}}));
         manager.config_.colorRules = {warning};
-        manager.refreshColorRules();
+        manager.colorLogic_->refreshRules();
         QCOMPARE(from->currentIndex(), -1);
         QVERIFY(!requireTriggered->isEnabled());
         QVERIFY(!requireTriggered->isChecked());
@@ -4049,7 +4197,7 @@ private slots:
         QVERIFY(store.load(saved));
         QCOMPARE(saved.quickSwitch.logicShortcuts.size(), 2);
         saved.quickSwitch.logicShortcuts = {{"KeyboardVK:52:0", Qt::ShiftModifier, kLegacyAnyLogicRule, 41}};
-        page->setConfig(saved);
+        page->setLogicRules(saved.colorRules, saved.quickSwitch.logicShortcuts);
         QVERIFY(list->item(0)->text().contains(QStringLiteral("旧设置")));
     }
 
@@ -6020,11 +6168,13 @@ private slots:
         QVERIFY(forceQuit->isVisible());
         QVERIFY(forceQuit->height() > 0);
 
-        manager.persistTimer_->setInterval(60000);
+        auto* persistTimer = manager.persistence_.findChild<QTimer*>();
+        QVERIFY(persistTimer);
+        persistTimer->setInterval(60000);
         static_cast<void>(manager.createReplica());
         static_cast<void>(manager.createReplica());
         QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
-        QVERIFY(manager.persistTimer_->isActive());
+        QVERIFY(persistTimer->isActive());
         QVERIFY(manager.statisticsCoordinator_->requestFrame(1, 123) != 0);
         QVERIFY(capturing.tryAcquire(1, 3000));
         if (startNormalQuit) {
@@ -6303,6 +6453,10 @@ private slots:
         QVERIFY(checkBox != nullptr);
         QVERIFY(checkBox->isChecked());
         QVERIFY(manager.isVisible());
+
+        checkBox->setChecked(false);
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QVERIFY(!config.keepInTray);
     }
 
     void homeCaptureStatusTracksSamplingAndBackendChanges()
@@ -6334,7 +6488,7 @@ private slots:
         QCOMPARE(status->text(), inactive);
         scheduler.upsert(1, 123, std::nullopt, 3000);
         QCOMPARE(status->text(), recent);
-        manager.homePage_->setConfig(manager.config_);
+        manager.refreshHomePage();
         QCOMPARE(status->text(), recent);
 
         emit readback.statusChanged(readback.generation(), recent);

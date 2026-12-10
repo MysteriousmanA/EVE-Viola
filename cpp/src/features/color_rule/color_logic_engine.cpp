@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "features/color_rule/color_rule_transition.h"
 #include "features/replica/pixel_statistics.h"
 
 ColorLogicEngine::ColorLogicEngine(QList<ColorRule> rules)
@@ -338,32 +339,25 @@ QList<ColorLogicEffect> ColorLogicEngine::completeSlot(int slotIndex)
     if (rule == nullptr) {
         return {};
     }
-    switch (rule->postTriggerAction) {
-    case PostTriggerAction::Loop:
+    const auto transition = colorRuleTransition(rule->postTriggerAction, ColorRuleOutcome::Completed);
+    if (transition.replay) {
         slots_[slotIndex].replayRequested = !slots_[slotIndex].replayBlocked;
-        return {};
-    case PostTriggerAction::Jump: {
-        const int other = activeSlot_ == 1 ? 2 : 1;
-        if (enabled_ && other != activeSlot_) {
-            activeSlot_ = other;
-            slots_[0].condition = false;
-            slots_[1].condition = false;
-            slots_[0].replayRequested = false;
-            slots_[1].replayRequested = false;
-            return {ColorLogicEffect{
-                ColorLogicEffectKind::SwitchActiveSlot,
-                slotIndex + 1,
-                0,
-                TriggerFeedback::None,
-                {},
-                activeSlot_}};
-        }
+    }
+    if (!transition.jump || !enabled_) {
         return {};
     }
-    case PostTriggerAction::ReverseWait:
-        return {};
+    activeSlot_ = activeSlot_ == 1 ? 2 : 1;
+    for (auto& slot : slots_) {
+        slot.condition = false;
+        slot.replayRequested = false;
     }
-    return {};
+    return {ColorLogicEffect{
+        ColorLogicEffectKind::SwitchActiveSlot,
+        slotIndex + 1,
+        0,
+        TriggerFeedback::None,
+        {},
+        activeSlot_}};
 }
 
 void ColorLogicEngine::failSlot(int slotIndex)

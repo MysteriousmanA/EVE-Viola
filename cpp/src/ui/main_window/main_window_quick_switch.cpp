@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 
 #include <QJsonObject>
 #include "app/activation_coordinator.h"
@@ -24,7 +25,7 @@ void MainWindow::initializeAccountSwitchController()
 void MainWindow::connectQuickSwitchSignals()
 {
     connect(quickSwitchService_.get(), &QuickSwitchService::logicShortcutPressed,
-        this, &MainWindow::applyLogicShortcut);
+        colorLogic_.get(), &ColorLogicCoordinator::applyShortcut);
     connect(
         quickSwitchService_.get(), &QuickSwitchService::switchRequested,
         accountSwitchController_, &AccountSwitchController::switchEveClient);
@@ -54,7 +55,10 @@ void MainWindow::startQuickSwitch()
 void MainWindow::connectQuickSwitchPages(QuickSwitchPage& switching, QuickFunctionKeysPage& functions)
 {
     quickSwitchController_ = new QuickSwitchController(
-        switching, functions, config_, *quickSwitchService_, *windowCatalog_, *accountSwitchController_);
+        switching, functions,
+        QuickSwitchSettings{config_.quickSwitch, config_.colorRules, config_.activateSourceOnColorLogicTrigger,
+                            config_.automaticActivationCooldownMs, config_.automaticActivationMouseQuietPeriodMs},
+        *quickSwitchService_, *windowCatalog_, *accountSwitchController_);
     connect(quickSwitchController_, &QuickSwitchController::persistRequested, this, &MainWindow::persistConfiguration);
     connect(quickSwitchController_, &QuickSwitchController::automaticActivationChanged,
         this, &MainWindow::applyRuntimePolicy);

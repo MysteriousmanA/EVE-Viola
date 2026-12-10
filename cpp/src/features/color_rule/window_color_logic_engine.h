@@ -10,6 +10,11 @@ struct WindowLogicTrigger {
     quint64 token{};
 };
 
+struct WindowLogicCompletion {
+    bool clearFlash{};
+    bool syncSampling{};
+};
+
 // All timestamps are caller-supplied monotonic milliseconds.
 class WindowColorLogicEngine final {
 public:
@@ -20,7 +25,7 @@ public:
     void expire(qint64 now);
     [[nodiscard]] std::optional<qint64> nextExpiry() const;
     void resetObservations();
-    void complete(quint64 token, bool succeeded);
+    WindowLogicCompletion complete(quint64 token, bool succeeded);
     void suppress(quint64 token);
     bool toggleRules(int firstRule, int secondRule);
     [[nodiscard]] QSet<int> transitionRules(const QSet<int>& stop, const QSet<int>& start);
@@ -40,7 +45,9 @@ private:
     };
     // A continuous match may have been rate-limited, or its feedback may
     // already have finished. Only an actual trigger qualifies a shortcut.
-    enum class Match { None, Matched, Triggered };
+    // Jumping to a rule with pending feedback rearms its edge. That feedback
+    // can still finish, but cannot advance the rule without a fresh match.
+    enum class Match { None, Matched, Triggered, Rearmed };
     struct State {
         ColorRule rule;
         bool active{};

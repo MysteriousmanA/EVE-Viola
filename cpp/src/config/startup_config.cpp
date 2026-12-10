@@ -23,6 +23,6 @@ void prepareStartupConfig(AppConfig& config)
     migrateLogicBindings(config);
     migrateLogicRegionReferences(config);
     if (hasStartupPreset) {
-        static_cast<void>(PresetService::load(config, slot - 1));
+        static_cast<void>(PresetService::load(presetWorkspace(config), slot - 1));
     }
 }

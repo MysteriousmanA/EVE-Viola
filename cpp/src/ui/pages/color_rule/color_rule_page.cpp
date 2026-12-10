@@ -137,7 +137,7 @@ void ColorRulePage::setRules(const QList<ColorRule> &rules)
         QString feedbackText = triggerFeedbackName(rule.triggerFeedback);
         if (rule.triggerFeedback == TriggerFeedback::Audio &&
             !rule.triggerFeedbackAudio.isEmpty()) {
-            feedbackText = QStringLiteral("播放音频：%1").arg(rule.triggerFeedbackAudio);
+            feedbackText += QStringLiteral("：") + rule.triggerFeedbackAudio;
         }
         if (rule.triggerLimitCount > 0) {
             feedbackText += QStringLiteral("\n%1 秒内最多 %2 次")

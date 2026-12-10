@@ -30,7 +30,7 @@ constexpr int kRegionRestoreRetryCount = 5;
 } // namespace
 
 ReplicaRestoreCoordinator::ReplicaRestoreCoordinator(
-    WindowCatalog& catalog, AppConfig& config, ReplicaController& replicaController,
+    WindowCatalog& catalog, Settings config, ReplicaController& replicaController,
     const QHash<ReplicaId, ReplicaWindow*>& windows, const QHash<ReplicaId, ReplicaRow*>& rows,
     const QWidget& host, CreateReplica createReplica)
     : catalog_(catalog)
@@ -43,8 +43,7 @@ ReplicaRestoreCoordinator::ReplicaRestoreCoordinator(
 {
 }
 
-void ReplicaRestoreCoordinator::restoreWorkspace(
-    QTimer* persistTimer, StatisticsCoordinator& statistics, bool rebuild)
+void ReplicaRestoreCoordinator::restoreWorkspace(StatisticsCoordinator& statistics, bool rebuild)
 {
     // Closing old windows pumps queued callbacks. Keep them from seeing a
     // partially rebuilt workspace when they try to synchronize bindings.
@@ -61,16 +60,20 @@ void ReplicaRestoreCoordinator::restoreWorkspace(
     config_.replicas = synchronizeBindings(config_.replicas, false);
     {
         const QScopedValueRollback applying(restoring_, true);
-        if (persistTimer != nullptr) {
-            persistTimer->stop();
-        }
+        emit aboutToRestoreReplicas();
         statistics.stop();
         restoreConfigured();
         statistics.start();
     }
     emit replicasRestored();
     emit workspaceRestored();
-    config_.replicas = synchronizeBindings(replicaController_.snapshot(), true);
+    synchronizeLiveBindings(true);
+}
+
+void ReplicaRestoreCoordinator::synchronizeLiveBindings(bool createMissing)
+{
+    auto synchronized = synchronizeBindings(replicaController_.snapshot(), true, createMissing);
+    if (createMissing) { config_.replicas = std::move(synchronized); }
 }
 
 QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
@@ -92,7 +95,7 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         }
     }
     auto plan = planLogicReplicas(configurations, config_.logicBindings, config_.colorRules,
-        logicRegionTemplates(config_), sources, activeSources,
+        logicRegionTemplates(config_.regionPresets, config_.colorTolerances), sources, activeSources,
         QPoint(host_.x() + host_.width() + 18, host_.y() + 40),
         createMissing);
     config_.logicBindings = std::move(plan.bindings);

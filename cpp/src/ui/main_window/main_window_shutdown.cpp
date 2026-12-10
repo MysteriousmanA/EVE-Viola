@@ -1,8 +1,7 @@
 #include "ui/main_window.h"
 #include "ui/replica_restore_coordinator.h"
 #include "app/activation_coordinator.h"
-#include "runtime/window_color_logic_runtime.h"
-#include "ui/logic_binding_runtime.h"
+#include "ui/color_logic_coordinator.h"
 
 #include <cstdlib>
 #include <QCloseEvent>
@@ -29,9 +28,9 @@ void MainWindow::connectStatisticsShutdown()
 MainWindow::~MainWindow()
 {
     windowCatalog_->setMonitoring(false);
-    logicBindingRuntime_->stop();
-    windowColorLogicRuntime_->stop();
+    colorLogic_->stop();
     closing_ = true;
+    persistence_.stop();
     replicaRestore_->stop();
     regionCaptureController_->cancelScreenRegionCapture();
     accountSwitchController_->stop();
@@ -53,12 +52,11 @@ void MainWindow::closeEvent(QCloseEvent* event)
         return;
     }
     if (!closing_) {
-        logicBindingRuntime_->stop();
-        windowColorLogicRuntime_->stop();
+        colorLogic_->stop();
         closing_ = true;
         replicaRestore_->stop();
         mainTabs_->setEnabled(false);
-        persistConfiguration();
+        persistence_.saveOnClose();
         accountSwitchController_->stop();
         quickSwitchService_->stop();
         windowCatalog_->setMonitoring(false);

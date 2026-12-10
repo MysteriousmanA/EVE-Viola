@@ -383,6 +383,63 @@ private slots:
         QVERIFY(!evaluateTriggerCondition(*condition, 19));
     }
 
+    void colorRuleActionsWriteStableIdsAndReadHistoricalLabels()
+    {
+        struct Case {
+            TriggerFeedback feedback;
+            PostTriggerAction action;
+            QString feedbackId;
+            QString actionId;
+            QString oldFeedback;
+            QString oldAction;
+        };
+        const Case cases[]{
+            {TriggerFeedback::None, PostTriggerAction::Loop, QStringLiteral("none"),
+             QStringLiteral("loop"), QStringLiteral("无"), QStringLiteral("正向循环")},
+            {TriggerFeedback::Audio, PostTriggerAction::ReverseWait, QStringLiteral("audio"),
+             QStringLiteral("reverse_wait"), QStringLiteral("播放音频"), QStringLiteral("反向等待")},
+            {TriggerFeedback::Popup, PostTriggerAction::Jump, QStringLiteral("popup"),
+             QStringLiteral("jump"), QStringLiteral("弹窗"), QStringLiteral("切换至另一状态")},
+        };
+        for (const auto& entry : cases) {
+            ColorRule rule;
+            rule.number = 1;
+            rule.triggerFeedback = entry.feedback;
+            rule.triggerFeedbackAudio = QStringLiteral("alarm.wav");
+            rule.postTriggerAction = entry.action;
+            rule.jumpToRule = 2;
+            auto json = colorRuleToJson(rule);
+            QCOMPARE(json.value(QStringLiteral("triggerFeedbackType")).toString(), entry.feedbackId);
+            QCOMPARE(json.value(QStringLiteral("postTriggerAction")).toString(), entry.actionId);
+            QCOMPARE(parseColorRules(QJsonArray{json}, nullptr), QList<ColorRule>{rule});
+
+            json.insert(QStringLiteral("triggerFeedbackType"), entry.oldFeedback);
+            json.insert(QStringLiteral("postTriggerAction"), entry.oldAction);
+            QCOMPARE(parseColorRules(QJsonArray{json}, nullptr), QList<ColorRule>{rule});
+        }
+    }
+
+    void colorRuleActionFieldsKeepLegacyPrecedenceAndUnknownDefaults()
+    {
+        QJsonObject json{{QStringLiteral("number"), 1},
+                         {QStringLiteral("triggerFeedback"), QStringLiteral("弹窗")},
+                         {QStringLiteral("conditionLimit"), QStringLiteral("跳转至另一状态")}};
+        const auto check = [&json](const QString& feedback, const QString& action,
+                                    TriggerFeedback expectedFeedback, PostTriggerAction expectedAction) {
+            json.insert(QStringLiteral("triggerFeedbackType"), feedback);
+            json.insert(QStringLiteral("postTriggerAction"), action);
+            const auto rules = parseColorRules(QJsonArray{json}, nullptr);
+            QCOMPARE(rules.size(), 1);
+            QCOMPARE(rules.first().triggerFeedback, expectedFeedback);
+            QCOMPARE(rules.first().postTriggerAction, expectedAction);
+        };
+        check({}, {}, TriggerFeedback::Popup, PostTriggerAction::Jump);
+        check(QStringLiteral("audio"), QStringLiteral("reverse_wait"),
+              TriggerFeedback::Audio, PostTriggerAction::ReverseWait);
+        check(QStringLiteral("unknown"), QStringLiteral("unknown"),
+              TriggerFeedback::None, PostTriggerAction::Loop);
+    }
+
     void colorRuleRelationRoundTripsAndDefaultsToAnd()
     {
         ColorRule rule;

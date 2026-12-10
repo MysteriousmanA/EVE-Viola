@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 
 #include "ui/desktop_pet_page.h"
 #include "ui/desktop_pet/floating_pet_window.h"
@@ -7,16 +8,13 @@
 
 QWidget* MainWindow::buildDesktopPetPage()
 {
-    desktopPetPage_ = new DesktopPetPage(configStore_.directoryPath());
+    desktopPetPage_ = new DesktopPetPage(persistence_.directoryPath());
     connect(desktopPetPage_, &DesktopPetPage::logicAccountsRequested,
             this, &MainWindow::refreshDesktopPetLogicAccounts);
-    connect(desktopPetPage_, &DesktopPetPage::accountLogicEnabledChanged, this,
-        [this](const QString& title, bool enabled) {
-            if (title.isEmpty()) { return; }
-            disabledColorLogicAccounts_.removeAll(title);
-            if (!enabled) { disabledColorLogicAccounts_.append(title); }
-            refreshLogicBindings();
-        });
+    connect(desktopPetPage_, &DesktopPetPage::accountLogicEnabledChanged,
+        colorLogic_.get(), &ColorLogicCoordinator::setAccountEnabled);
+    connect(colorLogic_.get(), &ColorLogicCoordinator::rulesChanged,
+        desktopPetPage_, &DesktopPetPage::setColorRules);
     connect(desktopPetPage_, &DesktopPetPage::modeChanged,
             this, &MainWindow::setDesktopPetMode);
     connect(desktopPetPage_, &DesktopPetPage::stopSoftwareRequested,
@@ -41,7 +39,7 @@ void MainWindow::refreshDesktopPetLogicAccounts()
         }
     } catch (const NativeException&) {
     }
-    titles.append(disabledColorLogicAccounts_);
+    titles.append(colorLogic_->disabledAccounts());
     titles.removeAll(QString{});
     titles.removeDuplicates();
     titles.sort(Qt::CaseInsensitive);
@@ -55,7 +53,7 @@ void MainWindow::refreshDesktopPetLogicAccounts()
         const auto nickname = nicknames.value(title);
         if (!nickname.isEmpty()) { name = QStringLiteral("%1（%2）").arg(nickname, name); }
         accounts.append({title, name.isEmpty() ? title : name,
-            !disabledColorLogicAccounts_.contains(title)});
+            !colorLogic_->disabledAccounts().contains(title)});
     }
     desktopPetPage_->setLogicAccounts(accounts);
 }

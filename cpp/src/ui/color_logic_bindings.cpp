@@ -1,8 +1,9 @@
-#include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 #include "config/logic_binding_keys.h"
 #include "features/color_rule/logic_binding_plan.h"
 #include "features/color_rule/logic_binding_source.h"
-#include "ui/logic_binding_runtime.h"
+#include "features/replica/replica_controller.h"
+#include "platform/native_window_resources.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/replica_restore_coordinator.h"
 #include "ui/replica_window.h"
@@ -12,14 +13,13 @@
 #include <algorithm>
 #include <utility>
 
-QWidget* MainWindow::buildLogicListPage()
+QWidget* ColorLogicCoordinator::buildLogicListPage()
 {
     logicListPage_ = new LogicListPage;
     const auto changed = [this] {
         // Withdraw sampling before the event loop can dispatch another batch.
-        refreshLogicBindings(false, true);
-        schedulePersistReplicas();
-        setupGameRestoreMonitoring();
+        refreshBindings(false, true);
+        emit bindingsEdited();
     };
     connect(logicListPage_, &LogicListPage::addForSourcesRequested, this,
         [this, changed](int number, const QList<WindowInfo>& sources) {
@@ -58,23 +58,31 @@ QWidget* MainWindow::buildLogicListPage()
             for (auto& binding : config_.logicBindings) { if (binding.id == id) { binding.enabled = enabled; break; } }
             changed();
         });
-    connect(logicListPage_, &LogicListPage::refreshRequested, this, [this] { refreshLogicBindings(true); });
+    connect(logicListPage_, &LogicListPage::refreshRequested, this, [this] { refreshBindings(true); });
     return logicListPage_;
 }
 
-void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source, bool requireTriggered)
+void ColorLogicCoordinator::setAccountEnabled(const QString& title, bool enabled)
 {
-    if (closing_ || refreshingLogicBindings_ || replicaRestore_->inProgress()) { return; }
+    if (title.isEmpty()) { return; }
+    disabledAccounts_.removeAll(title);
+    if (!enabled) { disabledAccounts_.append(title); }
+    refreshBindings();
+}
+
+void ColorLogicCoordinator::applyShortcut(int fromRule, int toRule, quintptr source, bool requireTriggered)
+{
+    if (stopped_ || refreshing_ || restore_.inProgress()) { return; }
     using Transition = LogicBindingRuntime::Transition;
     // Adding a target can change a shared window's sampled colors and invalidate
     // its last sample. Keep the matches from this press, but recheck live bindings.
     std::optional<QSet<int>> allowedSources;
     if (requireTriggered && fromRule > 0) {
-        allowedSources = logicBindingRuntime_->triggeredSources(fromRule, source);
+        allowedSources = bindings_.triggeredSources(fromRule, source);
         if (allowedSources->isEmpty()) { return; }
     }
     QSet<QString> ended;
-    auto result = logicBindingRuntime_->transition(fromRule, toRule, source, allowedSources, ended);
+    auto result = bindings_.transition(fromRule, toRule, source, allowedSources, ended);
     if (result == Transition::Ignored) { return; }
 
     bool bindingsChanged = false;
@@ -82,28 +90,28 @@ void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source, b
         // Starting an independent rule uses the same binding and window setup
         // as the logic list. Keep the source running until the target is ready.
         QList<WindowInfo> sources;
-        try { sources = windowCatalog_->windows(true); }
+        try { sources = catalog_.windows(true); }
         catch (const NativeException&) { return; }
         const auto account = std::ranges::find(sources, source, &WindowInfo::hwnd);
         if (account == sources.end() || account->title.isEmpty()
-            || disabledColorLogicAccounts_.contains(account->title)) { return; }
+            || disabledAccounts_.contains(account->title)) { return; }
         LogicBindingConfig target;
         target.ruleNumber = toRule;
         target.sourceTitle = account->title;
         target.sourceProcessName = account->processName;
         if (!resolveLogicBindingSource(target, sources)
-            || !planLogicBinding(target, config_.colorRules, colorLogicTemplates(), 1).error.isEmpty()) {
+            || !planLogicBinding(target, config_.colorRules, regionTemplates(), 1).error.isEmpty()) {
             return;
         }
         const auto previous = config_.logicBindings;
         const int existing = logicBindingOwners(previous).value(logicBindingKey(target), -1);
         if (existing >= 0) { config_.logicBindings[existing].enabled = true; }
         else { config_.logicBindings.append(target); }
-        refreshLogicBindings(false, true);
-        result = logicBindingRuntime_->transition(fromRule, toRule, source, allowedSources, ended);
+        refreshBindings(false, true);
+        result = bindings_.transition(fromRule, toRule, source, allowedSources, ended);
         if (result != Transition::Applied) {
             config_.logicBindings = previous;
-            refreshLogicBindings();
+            refreshBindings();
             return;
         }
         bindingsChanged = true;
@@ -115,35 +123,33 @@ void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source, b
         for (auto& binding : config_.logicBindings) {
             if (ended.contains(binding.id)) { binding.enabled = false; }
         }
-        refreshLogicBindings();
+        refreshBindings();
         bindingsChanged = true;
     }
     if (bindingsChanged) {
-        schedulePersistReplicas();
-        setupGameRestoreMonitoring();
+        emit bindingsEdited();
     }
 }
 
-void MainWindow::refreshLogicBindings(bool force, bool createMissing)
+void ColorLogicCoordinator::refreshBindings(bool force, bool createMissing)
 {
-    if (replicaRestore_->inProgress() || refreshingLogicBindings_ || closing_ || !logicListPage_ || !windowCatalog_) { return; }
-    const QScopedValueRollback guard(refreshingLogicBindings_, true);
+    if (restore_.inProgress() || refreshing_ || stopped_ || !logicListPage_) { return; }
+    const QScopedValueRollback guard(refreshing_, true);
     QList<WindowInfo> sources;
-    try { sources = windowCatalog_->windows(force); } catch (const NativeException&) {}
-    auto synchronized = replicaRestore_->synchronizeBindings(replicaController_.snapshot(), true, createMissing);
-    if (createMissing) { config_.replicas = std::move(synchronized); }
+    try { sources = catalog_.windows(force); } catch (const NativeException&) {}
+    restore_.synchronizeLiveBindings(createMissing);
     QHash<QString, ReplicaWindow*> replicas;
-    for (const auto id : replicaController_.ids()) {
+    for (const auto id : replicas_.ids()) {
         auto* window = windows_.value(id, nullptr);
-        const auto config = replicaController_.desiredConfig(id);
+        const auto config = replicas_.desiredConfig(id);
         if (window && !config.id.isEmpty()) { replicas.insert(config.id, window); }
     }
     auto effectiveBindings = config_.logicBindings;
     for (auto& binding : effectiveBindings) {
-        if (disabledColorLogicAccounts_.contains(binding.sourceTitle)) { binding.enabled = false; }
+        if (disabledAccounts_.contains(binding.sourceTitle)) { binding.enabled = false; }
     }
-    logicBindingRuntime_->configure(config_.colorRules, effectiveBindings,
-        colorLogicTemplates(), sources, replicas, force);
+    bindings_.configure(config_.colorRules, effectiveBindings,
+        regionTemplates(), sources, replicas, force);
     logicListPage_->setConfiguration(config_.colorRules, config_.logicBindings, sources,
-        logicBindingRuntime_->statuses());
+        bindings_.statuses());
 }

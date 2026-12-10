@@ -214,12 +214,9 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
 
     auto *feedback = new QComboBox;
     feedback->setObjectName(QStringLiteral("triggerFeedbackType"));
-    feedback->addItem(triggerFeedbackName(TriggerFeedback::None),
-                      QVariant::fromValue(static_cast<int>(TriggerFeedback::None)));
-    feedback->addItem(triggerFeedbackName(TriggerFeedback::Popup),
-                      QVariant::fromValue(static_cast<int>(TriggerFeedback::Popup)));
-    feedback->addItem(triggerFeedbackName(TriggerFeedback::Audio),
-                      QVariant::fromValue(static_cast<int>(TriggerFeedback::Audio)));
+    for (const auto& option : triggerFeedbackOptions()) {
+        feedback->addItem(option.label, static_cast<int>(option.value));
+    }
     feedback->setCurrentIndex(feedback->findData(static_cast<int>(initial.triggerFeedback)));
     auto *audioRow = new QWidget;
     auto *audioPath = new QLineEdit(initial.triggerFeedbackAudio);
@@ -248,12 +245,9 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
 
     auto *action = new QComboBox;
     action->setObjectName(QStringLiteral("postTriggerAction"));
-    action->addItem(postTriggerActionName(PostTriggerAction::Loop),
-                    QVariant::fromValue(static_cast<int>(PostTriggerAction::Loop)));
-    action->addItem(postTriggerActionName(PostTriggerAction::ReverseWait),
-                    QVariant::fromValue(static_cast<int>(PostTriggerAction::ReverseWait)));
-    action->addItem(postTriggerActionName(PostTriggerAction::Jump),
-                    QVariant::fromValue(static_cast<int>(PostTriggerAction::Jump)));
+    for (const auto& option : postTriggerActionOptions()) {
+        action->addItem(option.label, static_cast<int>(option.value));
+    }
     action->setCurrentIndex(action->findData(static_cast<int>(initial.postTriggerAction)));
 
     form->addRow(QStringLiteral("备注"), note);
@@ -299,14 +293,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     auto* actionHelp = new QLabel;
     actionHelp->setWordWrap(true);
     const auto refreshActionHelp = [=] {
-        switch (static_cast<PostTriggerAction>(action->currentData().toInt())) {
-        case PostTriggerAction::Loop:
-            actionHelp->setText(QStringLiteral("正向循环：条件持续满足时，在完成反馈后继续检测并触发。")); break;
-        case PostTriggerAction::ReverseWait:
-            actionHelp->setText(QStringLiteral("反向等待：本次反馈完成后停止闪烁，恢复常驻边框色；等待条件解除，再满足时重新触发。")); break;
-        case PostTriggerAction::Jump:
-            actionHelp->setText(QStringLiteral("切换至另一状态：触发并完成反馈后，停用当前逻辑，启用关联的图色逻辑。")); break;
-        }
+        actionHelp->setText(postTriggerActionHelp(
+            static_cast<PostTriggerAction>(action->currentData().toInt())));
     };
     QObject::connect(action, &QComboBox::currentIndexChanged, &dialog, refreshActionHelp);
     refreshActionHelp();
@@ -329,7 +317,8 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         jumpTarget->addItem(QStringLiteral("已删除逻辑 #%1").arg(associatedRule), associatedRule);
     }
     jumpTarget->setCurrentIndex(qMax(0, jumpTarget->findData(associatedRule)));
-    jumpTarget->setToolTip(QStringLiteral("中键强制切换的目标；触发后效果为“切换至另一状态”时，也进入该图色逻辑。"));
+    jumpTarget->setToolTip(QStringLiteral("中键强制切换的目标；触发后效果为“%1”时，也进入该图色逻辑。")
+        .arg(postTriggerActionName(PostTriggerAction::Jump)));
     switchForm->addRow(QStringLiteral("关联的图色逻辑"), jumpTarget);
     auto* switchError = new QLabel;
     switchError->setObjectName(QStringLiteral("stateSwitchError"));

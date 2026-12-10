@@ -198,16 +198,17 @@ void HomePage::buildPresetBar(int slot, QVBoxLayout *parent)
     bar->addWidget(deleteButton);
     parent->addLayout(bar);
 }
-void HomePage::setPresets(const AppConfig &config)
+
+void HomePage::setPresets(const std::array<PresetConfig, kPresetCount> &presets, int defaultPresetSlot)
 {
     for (int slot = 0; slot < kPresetCount; ++slot) {
-        const PresetConfig &preset = config.presets[slot];
+        const PresetConfig &preset = presets[slot];
         const QString name = preset.name.isEmpty() ? QStringLiteral("预设 %1").arg(slot + 1)
                                                     : preset.name;
         presetNameLabel_[slot]->setText(name);
         presetNameLabel_[slot]->setToolTip(name);
         presetRadio_[slot]->setAccessibleName(QStringLiteral("将“%1”设为启动预设").arg(name));
-        const bool isDefault = config.defaultPresetSlot == slot + 1;
+        const bool isDefault = defaultPresetSlot == slot + 1;
         const QSignalBlocker blocker(presetRadio_[slot]);
         presetRadio_[slot]->setChecked(isDefault);
     }
@@ -240,27 +241,27 @@ void HomePage::refreshCaptureStatus()
     }
 }
 
-void HomePage::setConfig(const AppConfig &config)
+void HomePage::setOptions(HomeOptions options)
 {
-    if (captureBackend_->currentData().toBool() != config.useGraphicsCapture) {
+    if (captureBackend_->currentData().toBool() != options.useGraphicsCapture) {
         const QSignalBlocker blocker(captureBackend_);
-        captureBackend_->setCurrentIndex(captureBackend_->findData(config.useGraphicsCapture));
+        captureBackend_->setCurrentIndex(captureBackend_->findData(options.useGraphicsCapture));
         setCaptureStatus({});
     }
     {
         const QSignalBlocker blocker(keepInTrayCheckBox_);
-        keepInTrayCheckBox_->setChecked(config.keepInTray);
+        keepInTrayCheckBox_->setChecked(options.keepInTray);
     }
     {
         const QSignalBlocker blocker(restoreWindowsWithGameCheckBox_);
-        restoreWindowsWithGameCheckBox_->setChecked(config.restoreWindowsWithGame);
+        restoreWindowsWithGameCheckBox_->setChecked(options.restoreWindowsWithGame);
     }
     {
         const QSignalBlocker blocker(raiseReplicaOnClickCheckBox_);
-        raiseReplicaOnClickCheckBox_->setChecked(config.raiseReplicaOnClick);
+        raiseReplicaOnClickCheckBox_->setChecked(options.raiseReplicaOnClick);
     }
-    setPresets(config);
 }
+
 void HomePage::setReplicaCount(int count)
 {
     countLabel_->setText(QStringLiteral("%1 个小窗").arg(count));

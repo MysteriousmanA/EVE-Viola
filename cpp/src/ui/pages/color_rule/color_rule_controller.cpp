@@ -1,29 +1,33 @@
 #include "ui/pages/color_rule/color_rule_controller.h"
 #include "features/color_rule/color_rule_config.h"
+#include "features/color_rule/logic_binding_plan.h"
 #include "ui/pages/color_rule/color_rule_dialog.h"
 #include <QMessageBox>
-ColorRuleController::ColorRuleController(AppConfig &config, QWidget *host)
-    : QObject(host), config_(config), host_(host)
+#include <utility>
+
+ColorRuleController::ColorRuleController(QList<ColorRule>& rules, int& nextNumber,
+    const QList<RegionPreset>& presets, const QList<PixelColorTarget>& defaults, QWidget* host)
+    : QObject(host), rules_(rules), nextNumber_(nextNumber), presets_(presets), defaults_(defaults), host_(host)
 {
 }
 void ColorRuleController::createColorRule()
 {
-    const auto rule = promptColorRule(host_, {}, replicaProvider_ ? replicaProvider_() : config_.replicas, config_.colorRules,
-        presetNameProvider_ ? presetNameProvider_() : QHash<QString, QString>{});
+    const auto rule = promptColorRule(host_, {}, logicRegionTemplates(presets_, defaults_),
+        rules_, logicRegionPresetNames(presets_));
     if (!rule.has_value()) {
         return;
     }
-    static_cast<void>(addColorRule(config_, *rule));
+    static_cast<void>(addColorRule(rules_, nextNumber_, *rule));
     emit rulesChanged();
     emit persistRequested();
 }
 void ColorRuleController::editColorRuleNumber(int number)
 {
-    for (const auto &current : config_.colorRules) {
+    for (const auto &current : std::as_const(rules_)) {
         if (current.number == number) {
-            const auto edited = promptColorRule(host_, current, replicaProvider_ ? replicaProvider_() : config_.replicas, config_.colorRules,
-                presetNameProvider_ ? presetNameProvider_() : QHash<QString, QString>{});
-            if (edited.has_value() && updateColorRule(config_, number, *edited)) {
+            const auto edited = promptColorRule(host_, current, logicRegionTemplates(presets_, defaults_),
+                rules_, logicRegionPresetNames(presets_));
+            if (edited.has_value() && updateColorRule(rules_, number, *edited)) {
                 emit rulesChanged();
                 emit persistRequested();
             }
@@ -38,7 +42,7 @@ void ColorRuleController::deleteColorRuleNumber(int number)
         QMessageBox::Yes) {
         return;
     }
-    if (removeColorRule(config_, number)) {
+    if (removeColorRule(rules_, number)) {
         emit rulesChanged();
         emit persistRequested();
     }

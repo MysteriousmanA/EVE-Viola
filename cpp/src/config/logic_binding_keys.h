@@ -30,19 +30,20 @@ inline QHash<LogicBindingKey, int> logicBindingOwners(const QList<LogicBindingCo
     return owners;
 }
 
-inline void normalizeLogicBindings(AppConfig& config)
+inline void normalizeLogicBindings(QList<LogicBindingConfig>& bindings,
+    const std::array<PresetConfig, kPresetCount>& presets)
 {
-    const auto owners = logicBindingOwners(config.logicBindings);
+    const auto owners = logicBindingOwners(bindings);
     QSet<QString> presetIds;
-    for (const auto& preset : config.presets) {
+    for (const auto& preset : presets) {
         if (!preset.logicBindings) { continue; }
         for (const auto& binding : *preset.logicBindings) { presetIds.insert(binding.id); }
     }
-    for (int i = config.logicBindings.size() - 1; i >= 0; --i) {
-        auto& binding = config.logicBindings[i];
+    for (int i = bindings.size() - 1; i >= 0; --i) {
+        auto& binding = bindings[i];
         if (binding.sourceTitle.isEmpty() || owners.value(logicBindingKey(binding)) == i) { continue; }
         if (!presetIds.contains(binding.id)) {
-            config.logicBindings.removeAt(i);
+            bindings.removeAt(i);
             continue;
         }
         // Presets restore assignments by ID. Keep the row available for other presets.

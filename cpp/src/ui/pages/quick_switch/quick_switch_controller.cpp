@@ -8,12 +8,11 @@
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
 #include <exception>
-#include <utility>
 #include <QJsonObject>
 #include <QSet>
 
 QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctionKeysPage &functions,
-                                             AppConfig &config, QuickSwitchService &service,
+                                             QuickSwitchSettings config, QuickSwitchService &service,
                                              WindowCatalog &catalog, AccountSwitchController &accounts)
     : QObject(&page), quickSwitchPage_(&page), functionKeysPage_(&functions), config_(config),
       quickSwitchService_(&service), windowCatalog_(&catalog)
@@ -102,14 +101,18 @@ QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctio
 void QuickSwitchController::refresh()
 {
     quickSwitchPage_->setKeys(config_.quickSwitch.previousClientKeys, config_.quickSwitch.nextClientKeys);
-    functionKeysPage_->setConfig(config_);
-    updateLogicShortcuts();
+    functionKeysPage_->setAutomaticActivation(config_.activateSourceOnColorLogicTrigger,
+                                              config_.automaticActivationCooldownMs,
+                                              config_.automaticActivationMouseQuietPeriodMs);
+    functionKeysPage_->setTriggerSwitch(config_.quickSwitch.triggerSwitchKey,
+                                        config_.quickSwitch.triggerSwitchRecentSeconds);
+    refreshLogicRules();
     refreshAccounts(false);
 }
 
 void QuickSwitchController::refreshLogicRules()
 {
-    functionKeysPage_->setLogicRules(config_);
+    functionKeysPage_->setLogicRules(config_.colorRules, config_.quickSwitch.logicShortcuts);
     updateLogicShortcuts();
 }
 
@@ -117,7 +120,7 @@ void QuickSwitchController::updateLogicShortcuts()
 {
     // Keep missing rules visible for removal, but do not reserve their keys in the hook.
     QSet<int> rules;
-    for (const auto &rule : std::as_const(config_.colorRules)) { rules.insert(rule.number); }
+    for (const auto &rule : config_.colorRules) { rules.insert(rule.number); }
     auto active = config_.quickSwitch.logicShortcuts;
     active.removeIf([&rules](const LogicShortcut &shortcut) {
         return (shortcut.fromRule > 0 && !rules.contains(shortcut.fromRule))

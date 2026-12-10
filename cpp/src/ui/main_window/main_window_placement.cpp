@@ -77,7 +77,7 @@ int remapOffset(int offset, int previousTravel, int currentTravel)
 
 void MainWindow::restoreWindowPlacement()
 {
-    const QString path = QDir(configStore_.directoryPath()).filePath(QLatin1String(kPlacementFile));
+    const QString path = QDir(persistence_.directoryPath()).filePath(QLatin1String(kPlacementFile));
     if (!ConfigDocumentIO::readJsonObject(path, &savedWindowPlacement_, nullptr)) {
         return;
     }
@@ -161,7 +161,7 @@ void MainWindow::saveWindowPlacement()
         return;
     }
 
-    QDir directory(configStore_.directoryPath());
+    QDir directory(persistence_.directoryPath());
     // Commit during the geometry event so forced termination can use the saved position.
     if ((directory.exists() || directory.mkpath(QStringLiteral(".")))
         && ConfigDocumentIO::writeJsonObjectAtomically(

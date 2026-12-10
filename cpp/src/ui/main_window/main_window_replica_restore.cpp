@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 
 #include <QTimer>
 
@@ -7,8 +8,8 @@
 
 void MainWindow::rebuildReplicas()
 {
-    replicaRestore_->restoreWorkspace(persistTimer_, *statisticsCoordinator_, true);
-    refreshLogicBindings();
+    replicaRestore_->restoreWorkspace(*statisticsCoordinator_, true);
+    colorLogic_->refreshBindings();
     schedulePersistReplicas();
     refreshReplicaFilters();
     refreshReplicaGroups();

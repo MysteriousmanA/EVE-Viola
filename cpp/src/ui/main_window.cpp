@@ -1,7 +1,8 @@
 #include "ui/main_window.h"
 #include "app/activation_coordinator.h"
 #include "runtime/window_color_logic_runtime.h"
-#include "ui/logic_binding_runtime.h"
+#include "ui/color_logic_coordinator.h"
+#include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/replica_row.h"
 #include "ui/replica_restore_coordinator.h"
 
@@ -9,13 +10,11 @@
 
 #include <QCoreApplication>
 
-#include "config/startup_config.h"
 #include "features/quick_switch/quick_switch_service.h"
 #include "features/desktop_pet/desktop_pet_settings_store.h"
 #include "platform/qt_audio_channel.h"
 #include "platform/window_catalog.h"
 #include "runtime/window_activation_diagnostics.h"
-#include "ui/pages/home/home_page.h"
 #include "ui/pages/replica_list/replica_list_page.h"
 
 namespace {
@@ -38,7 +37,7 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     , activation_(std::make_unique<ActivationCoordinator>(
         [&gateway](std::uintptr_t hwnd) { return gateway.activateWindow(hwnd); },
         ActivationCoordinator::Clock{}, windowActivationDiagnostics()))
-    , configStore_(std::move(configDirectory))
+    , persistence_(std::move(configDirectory), config_, replicaController_)
 {
     statisticsCoordinator_ = new StatisticsCoordinator(
         gateway_.statisticsCaptureFunction(), gateway_.frameCaptureFunction(), this);
@@ -48,28 +47,42 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
         });
     audioFeedbackManager_ = new AudioFeedbackManager(createQtAudioChannel, this);
     windowColorLogicRuntime_ = new WindowColorLogicRuntime(*audioFeedbackManager_, this);
-    logicBindingRuntime_ = new LogicBindingRuntime(*windowColorLogicRuntime_, this);
 
     QString loadError;
-    const bool loaded = configStore_.load(config_, &loadError);
-    configurationWritable_ = loaded;
-    if (loaded) {
-        prepareStartupConfig(config_);
-    }
-    const auto petSettings = DesktopPetSettingsStore(configStore_.directoryPath()).load();
+    connectPersistenceWarnings();
+    const bool loaded = persistence_.load(&loadError);
+    const auto petSettings = DesktopPetSettingsStore(persistence_.directoryPath()).load();
     runtimePolicy_.desktopPetMode = desktopPetModesFromSettings(petSettings.settings).activeMode();
     windowColorLogicRuntime_->setMode(runtimePolicy_.desktopPetMode);
     quickSwitchService_ = std::make_unique<QuickSwitchService>(*activation_, this);
     windowCatalog_ = &gateway_.windowCatalog();
     replicaRestore_ = std::make_unique<ReplicaRestoreCoordinator>(
-        *windowCatalog_, config_, replicaController_, windows_, rows_, *this,
+        *windowCatalog_, ReplicaRestoreCoordinator::Settings{
+            config_.replicas, config_.logicBindings, config_.colorRules, config_.regionPresets,
+            config_.colorTolerances, config_.lockedReplicaSizeIds, config_.restoreWindowsWithGame},
+        replicaController_, windows_, rows_, *this,
         [this](const QList<WindowInfo>& sources) { return createReplica(sources); });
+    colorLogic_ = std::make_unique<ColorLogicCoordinator>(
+        ColorLogicCoordinator::Settings{config_.colorRules, config_.nextColorRuleNumber,
+            config_.logicBindings, config_.regionPresets, config_.colorTolerances},
+        *windowCatalog_, replicaController_, *replicaRestore_, windows_, rows_,
+        *windowColorLogicRuntime_, this);
+    connect(colorLogic_.get(), &ColorLogicCoordinator::persistRequested,
+        this, &MainWindow::persistConfiguration);
+    connect(colorLogic_.get(), &ColorLogicCoordinator::bindingsEdited, this, [this] {
+        schedulePersistReplicas();
+        setupGameRestoreMonitoring();
+    });
+    connect(colorLogic_.get(), &ColorLogicCoordinator::rulesChanged, this,
+        [this] { quickSwitchController_->refreshLogicRules(); });
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::replicasRestored,
-        this, &MainWindow::refreshColorLogicWindows);
+        colorLogic_.get(), &ColorLogicCoordinator::refreshWindows);
+    connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::aboutToRestoreReplicas,
+        &persistence_, &ConfigurationPersistenceCoordinator::cancelPending);
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::workspaceRestored,
         this, &MainWindow::refreshSummary);
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::bindingsApplied, this, [this] {
-        refreshReplicaPresetSettings(false);
+        colorLogic_->refreshReplicaPresetSettings(false);
         refreshReplicaFilters();
         refreshReplicaGroups();
     });
@@ -80,19 +93,16 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     connectQuickSwitchSignals();
     buildWindowLayout();
     refreshConfigurationPages();
-    refreshPresetBars();
-    homePage_->setConfig(config_);
     replicaListPage_->setSizeLocked(config_.lockReplicaSize);
     setupTray();
 
-    initializePersistenceTimer();
     initializeReplicaOverlapOrder();
     setupGameRestoreMonitoring();
     setupPagePartitionEveMonitoring();
 
     const auto configuredReplicas = config_.replicas;
-    replicaRestore_->restoreWorkspace(persistTimer_, *statisticsCoordinator_);
-    refreshLogicBindings();
+    replicaRestore_->restoreWorkspace(*statisticsCoordinator_);
+    colorLogic_->refreshBindings();
     if (config_.replicas != configuredReplicas) { schedulePersistReplicas(); }
     applyRuntimePolicy();
     startQuickSwitch();

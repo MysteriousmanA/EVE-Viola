@@ -2,10 +2,13 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 
 #include "config/app_config.h"
+#include "features/color_rule/color_rule_actions.h"
 
 class AppConfigTest final : public QObject {
     Q_OBJECT
@@ -291,8 +294,25 @@ private slots:
         QCOMPARE(config.regionPresets.first().name, QStringLiteral("旧区域"));
         QCOMPARE(config.colorRules.size(), 1);
         QCOMPARE(config.colorRules.first().number, 7);
+        QCOMPARE(config.colorRules.first().triggerFeedback, TriggerFeedback::Popup);
+        QCOMPARE(config.colorRules.first().postTriggerAction, PostTriggerAction::Jump);
         QCOMPARE(config.nextColorRuleNumber, 8);
         QCOMPARE(config.presets[0].name, QStringLiteral("旧预设"));
+
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        QFile rulesFile(directory.filePath(QStringLiteral("colorRules.json")));
+        QVERIFY(rulesFile.open(QIODevice::ReadOnly));
+        const auto rules = QJsonDocument::fromJson(rulesFile.readAll()).object()
+            .value(QStringLiteral("colorRules")).toArray();
+        QCOMPARE(rules.size(), 1);
+        const auto saved = rules.first().toObject();
+        QCOMPARE(saved.value(QStringLiteral("triggerFeedbackType")).toString(), QStringLiteral("popup"));
+        QCOMPARE(saved.value(QStringLiteral("postTriggerAction")).toString(), QStringLiteral("jump"));
+        QVERIFY(!saved.contains(QStringLiteral("triggerFeedback")));
+        QVERIFY(!saved.contains(QStringLiteral("conditionLimit")));
+        AppConfig restored;
+        QVERIFY2(store.load(restored, &error), qPrintable(error));
+        QCOMPARE(restored.colorRules, config.colorRules);
     }
 
     void keepInTraySettingSurvivesJsonRoundTrip()
@@ -543,22 +563,23 @@ private slots:
     void regionPresetCrudRejectsDuplicateNames()
     {
         AppConfig config;
-        QVERIFY(addRegionPreset(config, {QStringLiteral("采矿"), QRect(1, 2, 30, 40)}));
-        QVERIFY(!addRegionPreset(config, {QStringLiteral("采矿"), QRect(5, 6, 70, 80)}));
-        QVERIFY(addRegionPreset(config, {QStringLiteral("战斗"), QRect(9, 10, 110, 120)}));
+        QVERIFY(addRegionPreset(config.regionPresets, {QStringLiteral("采矿"), QRect(1, 2, 30, 40)}));
+        QVERIFY(!addRegionPreset(config.regionPresets, {QStringLiteral("采矿"), QRect(5, 6, 70, 80)}));
+        QVERIFY(addRegionPreset(config.regionPresets, {QStringLiteral("战斗"), QRect(9, 10, 110, 120)}));
 
         QVERIFY(!renameRegionPreset(config, 1, QStringLiteral("采矿")));
         QVERIFY(renameRegionPreset(config, 1, QStringLiteral("PVP")));
         QCOMPARE(config.regionPresets[1].name, QStringLiteral("PVP"));
 
-        QVERIFY(removeRegionPreset(config, 0));
+        QVERIFY(removeRegionPreset(config.regionPresets, 0));
         QCOMPARE(config.regionPresets.size(), 1);
         QCOMPARE(config.regionPresets.first().name, QStringLiteral("PVP"));
     }
 
     void colorRuleCrudAssignsStableIncreasingNumbers()
     {
-        AppConfig config;
+        QList<ColorRule> rules;
+        int nextNumber = 1;
         ColorRule first{
             0, QStringLiteral("A"), QStringLiteral("红色"), QStringLiteral(">=10"),
             TriggerFeedback::Popup, QString{}, PostTriggerAction::Loop};
@@ -566,19 +587,20 @@ private slots:
             0, QStringLiteral("B"), QStringLiteral("白色"), QStringLiteral("<5"),
             TriggerFeedback::None, QString{}, PostTriggerAction::Jump};
 
-        QCOMPARE(addColorRule(config, first), 1);
-        QCOMPARE(addColorRule(config, second), 2);
-        QVERIFY(removeColorRule(config, 1));
-        QCOMPARE(addColorRule(config, first), 3);
+        QCOMPARE(addColorRule(rules, nextNumber, first), 1);
+        QCOMPARE(addColorRule(rules, nextNumber, second), 2);
+        QVERIFY(removeColorRule(rules, 1));
+        QCOMPARE(addColorRule(rules, nextNumber, first), 3);
 
         second.note = QStringLiteral("已编辑");
-        QVERIFY(updateColorRule(config, 2, second));
-        QCOMPARE(config.colorRules.first().number, 2);
-        QCOMPARE(config.colorRules.first().note, QStringLiteral("已编辑"));
-        QVERIFY(!updateColorRule(config, 99, second));
+        QVERIFY(updateColorRule(rules, 2, second));
+        QCOMPARE(rules.first().number, 2);
+        QCOMPARE(rules.first().note, QStringLiteral("已编辑"));
+        QVERIFY(!updateColorRule(rules, 99, second));
 
-        QVERIFY(removeColorRule(config, 3));
-        QCOMPARE(addColorRule(config, first), 4);
+        QVERIFY(removeColorRule(rules, 3));
+        QCOMPARE(addColorRule(rules, nextNumber, first), 4);
+        QCOMPARE(nextNumber, 5);
     }
 
     void nextColorRuleNumberSurvivesJsonRoundTrip()
@@ -588,14 +610,14 @@ private slots:
         JsonConfigStore store(directory.path());
         AppConfig config;
         ColorRule rule{0, QStringLiteral("A"), {}, {}, TriggerFeedback::None, {}, PostTriggerAction::Loop};
-        QCOMPARE(addColorRule(config, rule), 1);
-        QVERIFY(removeColorRule(config, 1));
+        QCOMPARE(addColorRule(config.colorRules, config.nextColorRuleNumber, rule), 1);
+        QVERIFY(removeColorRule(config.colorRules, 1));
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
 
         AppConfig loaded;
         QVERIFY2(store.load(loaded, &error), qPrintable(error));
-        QCOMPARE(addColorRule(loaded, rule), 2);
+        QCOMPARE(addColorRule(loaded.colorRules, loaded.nextColorRuleNumber, rule), 2);
     }
 
     void deletingMaximumColorRuleNumberIsNotReusedAfterJsonRoundTrip()
@@ -605,10 +627,10 @@ private slots:
         JsonConfigStore store(directory.path());
         AppConfig config;
         ColorRule rule{0, QStringLiteral("A"), {}, {}, TriggerFeedback::None, {}, PostTriggerAction::Loop};
-        QCOMPARE(addColorRule(config, rule), 1);
-        QCOMPARE(addColorRule(config, rule), 2);
-        QCOMPARE(addColorRule(config, rule), 3);
-        QVERIFY(removeColorRule(config, 3));
+        QCOMPARE(addColorRule(config.colorRules, config.nextColorRuleNumber, rule), 1);
+        QCOMPARE(addColorRule(config.colorRules, config.nextColorRuleNumber, rule), 2);
+        QCOMPARE(addColorRule(config.colorRules, config.nextColorRuleNumber, rule), 3);
+        QVERIFY(removeColorRule(config.colorRules, 3));
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
 
@@ -618,7 +640,7 @@ private slots:
 
         AppConfig loaded;
         QVERIFY2(store.load(loaded, &error), qPrintable(error));
-        QCOMPARE(addColorRule(loaded, rule), 4);
+        QCOMPARE(addColorRule(loaded.colorRules, loaded.nextColorRuleNumber, rule), 4);
     }
 
     void triggerConditionParsesSingleAndRangeBounds()
@@ -665,6 +687,26 @@ private slots:
 
     void feedbackAndActionNamesRoundTrip()
     {
+        const auto& feedback = triggerFeedbackOptions();
+        QCOMPARE(feedback.size(), 3);
+        QCOMPARE(feedback[0].value, TriggerFeedback::None);
+        QCOMPARE(feedback[1].value, TriggerFeedback::Popup);
+        QCOMPARE(feedback[2].value, TriggerFeedback::Audio);
+        const auto& actions = postTriggerActionOptions();
+        QCOMPARE(actions.size(), 3);
+        QCOMPARE(actions[0].value, PostTriggerAction::Loop);
+        QCOMPARE(actions[1].value, PostTriggerAction::ReverseWait);
+        QCOMPARE(actions[2].value, PostTriggerAction::Jump);
+        QCOMPARE(postTriggerActionHelp(PostTriggerAction::Loop),
+            QStringLiteral("正向循环：条件持续满足时，在完成反馈后继续检测并触发。"));
+        QCOMPARE(postTriggerActionHelp(PostTriggerAction::ReverseWait),
+            QStringLiteral("反向等待：本次反馈完成后停止闪烁，恢复常驻边框色；等待条件解除，再满足时重新触发。"));
+        QCOMPARE(postTriggerActionHelp(PostTriggerAction::Jump),
+            QStringLiteral("切换至另一状态：触发并完成反馈后，停用当前逻辑，启用关联的图色逻辑。"));
+        QVERIFY(triggerFeedbackFromName(QStringLiteral("none")) == TriggerFeedback::None);
+        QVERIFY(triggerFeedbackFromName(QStringLiteral("无")) == TriggerFeedback::None);
+        QVERIFY(postTriggerActionFromName(QStringLiteral("loop")) == PostTriggerAction::Loop);
+        QVERIFY(!postTriggerActionFromName(QStringLiteral("unknown")).has_value());
         QCOMPARE(triggerFeedbackName(TriggerFeedback::None), QStringLiteral("无"));
         QCOMPARE(triggerFeedbackName(TriggerFeedback::Popup), QStringLiteral("弹窗"));
         QCOMPARE(triggerFeedbackName(TriggerFeedback::Audio), QStringLiteral("播放音频"));

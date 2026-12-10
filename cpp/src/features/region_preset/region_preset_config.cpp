@@ -1,18 +1,18 @@
 #include "features/region_preset/region_preset_config.h"
 #include "features/color_rule/logic_binding_plan.h"
 
-bool addRegionPreset(AppConfig& config, RegionPreset preset)
+bool addRegionPreset(QList<RegionPreset>& presets, RegionPreset preset)
 {
     preset.name = preset.name.trimmed();
     if (preset.name.isEmpty() || preset.region.width() <= 0 || preset.region.height() <= 0) {
         return false;
     }
-    for (const auto& current : config.regionPresets) {
+    for (const auto& current : presets) {
         if (current.name.compare(preset.name, Qt::CaseInsensitive) == 0) {
             return false;
         }
     }
-    config.regionPresets.append(std::move(preset));
+    presets.append(std::move(preset));
     return true;
 }
 
@@ -57,11 +57,11 @@ bool renameRegionPreset(AppConfig& config, int index, const QString& name)
     return true;
 }
 
-bool removeRegionPreset(AppConfig& config, int index)
+bool removeRegionPreset(QList<RegionPreset>& presets, int index)
 {
-    if (index < 0 || index >= config.regionPresets.size()) {
+    if (index < 0 || index >= presets.size()) {
         return false;
     }
-    config.regionPresets.removeAt(index);
+    presets.removeAt(index);
     return true;
 }

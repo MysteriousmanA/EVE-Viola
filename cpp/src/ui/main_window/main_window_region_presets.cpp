@@ -1,8 +1,10 @@
 #include "ui/main_window.h"
+#include "ui/color_logic_coordinator.h"
 
 #include <QStatusBar>
 #include "features/color_rule/color_logic_window_index.h"
 #include "features/color_rule/logic_binding_plan.h"
+#include "features/region_preset/region_preset_config.h"
 #include "ui/pages/region_preset/region_preset_page.h"
 #include "ui/pages/region_preset/region_preset_controller.h"
 #include "ui/region_capture_controller.h"
@@ -12,7 +14,8 @@
 QWidget* MainWindow::buildRegionPresetPage()
 {
     regionPresetPage_ = new RegionPresetPage;
-    regionPresetController_ = new RegionPresetController(config_, this);
+    regionPresetController_ = new RegionPresetController(config_.regionPresets,
+        [this](int row, const QString& name) { return renameRegionPreset(config_, row, name); }, this);
     connect(regionPresetController_, &RegionPresetController::presetsChanged, this, &MainWindow::refreshRegionPresets);
     connect(regionPresetPage_, &RegionPresetPage::previewRequested, this,
         [this](const RegionPreset& preset) {
@@ -80,7 +83,7 @@ void MainWindow::updatePresetRegions(const RegionPreset& preset, const QRect& pr
     for (auto* window : windows_) { window->setRegionPresets(config_.regionPresets); }
     for (auto* row : rows_) { row->updateRegionPreset(preset); }
     if (previousMonitor == preset.region) {
-        refreshReplicaPresetSettings(false);
+        colorLogic_->refreshReplicaPresetSettings(false);
         return;
     }
 
@@ -110,7 +113,7 @@ void MainWindow::updatePresetRegions(const RegionPreset& preset, const QRect& pr
         updated.statisticsIntervalMs = window->statisticsIntervalMs();
         window->applyRegionPreset(updated);
     }
-    refreshReplicaPresetSettings(false);
+    colorLogic_->refreshReplicaPresetSettings(false);
 }
 
 void MainWindow::saveRegionPresetFromReplica(ReplicaId id)
@@ -134,5 +137,5 @@ void MainWindow::refreshRegionPresets()
     }
     refreshReplicaFilters();
     refreshReplicaGroups();
-    refreshColorLogicWindows();
+    colorLogic_->refreshWindows();
 }
