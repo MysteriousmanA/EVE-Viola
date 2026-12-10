@@ -275,7 +275,7 @@ QLineEdit {
 }
 QLineEdit:focus { border-color: #5AB6D9; }
 QLineEdit#whitelistSourceTitle { padding: 2px 7px; }
-QTableWidget {
+QTableWidget, QListWidget#logicShortcutList {
     background: #0F1B24;
     alternate-background-color: #11212B;
     border: 1px solid #263D49;
@@ -284,7 +284,7 @@ QTableWidget {
     selection-background-color: #1D5C76;
     selection-color: #F4F8FA;
 }
-QTableWidget::item { padding: 6px 8px; }
+QTableWidget::item, QListWidget#logicShortcutList::item { padding: 6px 8px; }
 QHeaderView::section {
     background: #162A36;
     color: #8DD5F2;

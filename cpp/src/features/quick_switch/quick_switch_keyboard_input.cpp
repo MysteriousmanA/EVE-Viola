@@ -2,7 +2,27 @@
 
 #include "app/activation_coordinator.h"
 
+#include <Qt>
+
 #ifdef Q_OS_WIN
+
+int QuickSwitchService::Impl::physicalModifiers() const
+{
+    int modifiers = 0;
+    if (physicalKeys[VK_SHIFT] || physicalKeys[VK_LSHIFT] || physicalKeys[VK_RSHIFT]) {
+        modifiers |= Qt::ShiftModifier;
+    }
+    if (physicalKeys[VK_CONTROL] || physicalKeys[VK_LCONTROL] || physicalKeys[VK_RCONTROL]) {
+        modifiers |= Qt::ControlModifier;
+    }
+    if (physicalKeys[VK_MENU] || physicalKeys[VK_LMENU] || physicalKeys[VK_RMENU]) {
+        modifiers |= Qt::AltModifier;
+    }
+    if (physicalKeys[VK_LWIN] || physicalKeys[VK_RWIN]) {
+        modifiers |= Qt::MetaModifier;
+    }
+    return modifiers;
+}
 
 LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM parameter)
 {
@@ -37,7 +57,7 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
         virtualKey * 2 + (keyExtended ? 1 : 0));
     KeyState& state = keyStates[index];
     const bool injected = (key->flags & LLKHF_INJECTED) != 0;
-    if (injected && state == KeyState::TriggerPending) {
+    if (injected && (state == KeyState::TriggerPending || state == KeyState::LogicPassedThrough)) {
         return callNext();
     }
     // Track every key before shortcut/capture handling can consume the event.
@@ -49,6 +69,27 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
     } else if (keyUp && pressed) {
         pressed = false;
         activation.noteInputReleased();
+    }
+
+    if (!injected && (keyDown || keyUp)) {
+        physicalKeys[virtualKey] = keyDown;
+    }
+    // Decide on the first down only. Preserve pass-through for repeats and up,
+    // even if modifiers, focus or bindings change while the key is held.
+    if (keyDown && !injected && state == KeyState::Up
+        && !captureArmed.load(std::memory_order_acquire)) {
+        const auto bindings = logicBindings.load(std::memory_order_acquire);
+        if (bindings && !bindings->isEmpty()) {
+            const LogicChord chord{static_cast<int>(index), physicalModifiers()};
+            const auto shortcut = bindings->constFind(chord);
+            if (shortcut != bindings->cend()) {
+                state = KeyState::LogicPassedThrough;
+                if (const HWND foreground = foregroundEveWindow()) {
+                    postLogicShortcut(chord, *shortcut, foreground);
+                }
+                return callNext();
+            }
+        }
     }
 
     if (const auto triggerResult = processTriggerKeyboardEvent(
@@ -73,6 +114,7 @@ LRESULT QuickSwitchService::Impl::handleKeyboardEvent(WPARAM message, LPARAM par
 
 void QuickSwitchService::Impl::releaseTrackedKeyboardKeys() noexcept
 {
+    physicalKeys.fill(false);
     for (bool& pressed : keyboardPressedStates) {
         if (pressed) {
             pressed = false;

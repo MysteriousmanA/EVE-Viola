@@ -154,6 +154,63 @@ private slots:
         QCOMPARE(decoded.triggerSwitchRecentSeconds, 3600);
     }
 
+    void logicShortcutsRoundTripAndRejectAmbiguousOrInvalidKeys()
+    {
+        QuickSwitchConfig config;
+        config.logicShortcuts = {
+            {"keyboardvk:52:0", Qt::ShiftModifier, 0, 8},
+            {"KeyboardVK:52:0", Qt::ShiftModifier, 3, 9},
+            {"KeyboardVK:52:0", Qt::ControlModifier | Qt::AltModifier, 8, 9},
+            {"PageDown", 0, 7, 0},
+            {"Mouse4", 0, 0, 2}, {"KeyboardVK:a0:0", 0, 0, 3},
+            {"KeyboardVK:5b:1", 0, 0, 3}, {"PageUp", -1, 0, 4},
+            {"PageUp", 0, 0, 0}, {"PageUp", 0, 4, 4},
+            {"PageUp", 0, -2, 4}, {"PageUp", 0, 4, -1},
+            {"PageUp", 0, kLegacyAnyLogicRule, 0}
+        };
+        const QList<LogicShortcut> expected{
+            {"KeyboardVK:52:0", Qt::ShiftModifier, 0, 8},
+            {"KeyboardVK:52:0", Qt::ControlModifier | Qt::AltModifier, 8, 9},
+            {"PageDown", 0, 7, 0}
+        };
+        const auto json = quickSwitchConfigToJson(config);
+        QCOMPARE(json.value("logicShortcuts").toArray().size(), expected.size());
+        QuickSwitchConfig decoded;
+        parseQuickSwitchConfig(json, decoded);
+        QCOMPARE(decoded.logicShortcuts, expected);
+        parseQuickSwitchConfig({}, decoded);
+        QVERIFY(decoded.logicShortcuts.isEmpty());
+    }
+
+    void logicShortcutsPreserveLegacySourceAndRejectIncompleteTransitions()
+    {
+        const QJsonArray shortcuts{
+            QJsonObject{{"key", "PageUp"}, {"modifiers", 0}, {"ruleNumber", 7}},
+            QJsonObject{{"key", "PageDown"}, {"modifiers", 0}, {"fromRule", 8}, {"ruleNumber", 7}},
+            QJsonObject{{"key", "PageDown"}, {"modifiers", 0}, {"toRule", 9}},
+            QJsonObject{{"key", "PageDown"}, {"modifiers", 0}, {"fromRule", "8"}, {"toRule", 9}},
+            QJsonObject{{"key", "PageDown"}, {"modifiers", 0}, {"fromRule", 8}, {"toRule", 1.5}},
+            QJsonObject{{"key", "PageDown"}, {"modifiers", 0}, {"ruleNumber", 0}},
+            QJsonObject{{"key", "PageDown"}, {"modifiers", 0}, {"fromRule", 8}, {"toRule", 9},
+                        {"ruleNumber", 7}}
+        };
+        QuickSwitchConfig config;
+        parseQuickSwitchConfig({{"logicShortcuts", shortcuts}}, config);
+        const QList<LogicShortcut> expected{
+            {"PageUp", 0, kLegacyAnyLogicRule, 7},
+            {"PageDown", 0, 8, 9}
+        };
+        QCOMPARE(config.logicShortcuts, expected);
+        const auto saved = quickSwitchConfigToJson(config);
+        const auto migrated = saved.value("logicShortcuts").toArray().first().toObject();
+        QCOMPARE(migrated.value("fromRule").toInt(), kLegacyAnyLogicRule);
+        QCOMPARE(migrated.value("toRule").toInt(), 7);
+        QVERIFY(!migrated.contains("ruleNumber"));
+        QuickSwitchConfig reloaded;
+        parseQuickSwitchConfig(saved, reloaded);
+        QCOMPARE(reloaded.logicShortcuts, expected);
+    }
+
     void cycleGroupsPreserveSlotsCustomOrderAndOfflineMembers()
     {
         QuickSwitchConfig config;

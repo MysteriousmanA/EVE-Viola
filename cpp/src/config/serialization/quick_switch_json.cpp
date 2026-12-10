@@ -86,6 +86,24 @@ void parseQuickSwitchConfig(const QJsonObject& object, QuickSwitchConfig& config
         migrated(QStringLiteral("triggerSwitchRecentSeconds"),
                  QStringLiteral("radialSwitchRecentSeconds")).toInt(10), 3600);
 
+    QList<LogicShortcut> shortcuts;
+    const auto savedShortcuts = object.value(QStringLiteral("logicShortcuts")).toArray();
+    for (const auto& value : savedShortcuts) {
+        const auto shortcut = value.toObject();
+        const auto from = shortcut.value(QStringLiteral("fromRule"));
+        const auto to = shortcut.value(QStringLiteral("toRule"));
+        const bool legacy = from.isUndefined() && to.isUndefined();
+        // Zero and the legacy source both have meaning. Keep malformed fields
+        // outside the valid range so normalization rejects incomplete bindings.
+        constexpr int invalidRule = kLegacyAnyLogicRule - 1;
+        shortcuts.append({shortcut.value(QStringLiteral("key")).toString(),
+                          shortcut.value(QStringLiteral("modifiers")).toInt(-1),
+                          legacy ? kLegacyAnyLogicRule : from.toInt(invalidRule),
+                          legacy ? shortcut.value(QStringLiteral("ruleNumber")).toInt(invalidRule)
+                                 : to.toInt(invalidRule)});
+    }
+    config.logicShortcuts = normalizeLogicShortcuts(shortcuts);
+
     QList<AccountConfig> accounts;
     const auto savedAccounts =
         migrated(QStringLiteral("accounts"), QStringLiteral("radialAccounts")).toArray();
@@ -120,6 +138,15 @@ QJsonObject quickSwitchConfigToJson(const QuickSwitchConfig& config)
     const QStringList previousClientKeys = normalizeQuickSwitchKeys(config.previousClientKeys);
     const QStringList nextClientKeys =
         normalizeQuickSwitchKeys(config.nextClientKeys, previousClientKeys);
+    QJsonArray shortcuts;
+    for (const auto& shortcut : normalizeLogicShortcuts(config.logicShortcuts)) {
+        shortcuts.append(QJsonObject{
+            {QStringLiteral("key"), shortcut.key},
+            {QStringLiteral("modifiers"), shortcut.modifiers},
+            {QStringLiteral("fromRule"), shortcut.fromRule},
+            {QStringLiteral("toRule"), shortcut.toRule},
+        });
+    }
     QJsonArray accounts;
     for (const auto& account : normalizedAccounts(config.accounts)) {
         accounts.append(QJsonObject{
@@ -140,6 +167,7 @@ QJsonObject quickSwitchConfigToJson(const QuickSwitchConfig& config)
         {QStringLiteral("nextClientKeys"), QJsonArray::fromStringList(nextClientKeys)},
         {QStringLiteral("triggerSwitchKey"), normalizedTriggerKey(config.triggerSwitchKey)},
         {QStringLiteral("triggerSwitchRecentSeconds"), qBound(1, config.triggerSwitchRecentSeconds, 3600)},
+        {QStringLiteral("logicShortcuts"), shortcuts},
         {QStringLiteral("accounts"), accounts},
         {QStringLiteral("cycleGroups"), groups},
         {QStringLiteral("activeCycleGroup"), validGroupIndex(config.activeCycleGroup)},

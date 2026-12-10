@@ -84,6 +84,12 @@ void QuickSwitchService::Impl::run()
         return;
     }
 
+    // Include modifiers already held when the hook starts. Subsequent updates
+    // come from physical hook events so injected modifiers cannot select a rule.
+    for (const int key : {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL,
+                          VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN}) {
+        physicalKeys[key] = (GetAsyncKeyState(key) & 0x8000) != 0;
+    }
     signalReady(true);
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         TranslateMessage(&message);

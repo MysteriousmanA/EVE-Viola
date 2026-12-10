@@ -372,6 +372,42 @@ private slots:
         t = e.observe("A", {10, 2, 0}, 2, 100);
         QCOMPARE(t.size(), 1); QCOMPARE(t.first().rule.number, 2);
     }
+    void selectingRuleCancelsOldTriggerAndPreservesRepeatedTarget() {
+        auto warning = jointRule();
+        warning.postTriggerAction = PostTriggerAction::Jump;
+        warning.jumpToRule = 3;
+        auto reverse = warning; reverse.number = 2; reverse.enabled = false;
+        auto other = reverse; other.number = 3;
+        WindowColorLogicEngine engine;
+        engine.configure({warning, reverse, other});
+        QVERIFY(engine.transitionRules({2}, {3}).isEmpty());
+        QVERIFY(engine.transitionRules({1}, {9}).isEmpty());
+        engine.observe("A", {10, 2, 0}, 0, 100);
+        const auto first = engine.observe("B", {10, 0, 0}, 1, 100);
+        QCOMPARE(first.size(), 1);
+        QCOMPARE(engine.transitionRules({1}, {2}), (QSet<int>{1, 2}));
+        QVERIFY(!engine.pending(first.first()));
+        engine.complete(first.first().token, true);
+        QVERIFY(!engine.ruleActive(3));
+        const auto second = engine.observe("A", {10, 2, 0}, 2, 100);
+        QCOMPARE(second.size(), 1);
+        QCOMPARE(second.first().rule.number, 2);
+        QVERIFY(engine.transitionRules({1}, {2}).isEmpty());
+        QVERIFY(engine.transitionRules({}, {2}).isEmpty());
+        QVERIFY(engine.pending(second.first()));
+        engine.expire(102);
+        engine.complete(second.first().token, true);
+        QVERIFY(engine.ruleActive(2));
+        QVERIFY(engine.observe("B", {10, 0, 0}, 103, 100).isEmpty());
+        QCOMPARE(engine.observe("A", {10, 2, 0}, 104, 100).size(), 1);
+        QCOMPARE(engine.transitionRules({2}, {}), QSet<int>{2});
+        QVERIFY(engine.requiredColors("A").isEmpty());
+        QCOMPARE(engine.transitionRules({}, {1}), QSet<int>{1});
+        QVERIFY(!engine.requiredColors("A").isEmpty());
+        QVERIFY(engine.ruleActive(1));
+        QVERIFY(!engine.ruleActive(2));
+    }
+
     void middleClickSwitchAlternatesActiveRules() {
         auto warning = jointRule();
         auto reverse = warning; reverse.number = 2; reverse.enabled = false;

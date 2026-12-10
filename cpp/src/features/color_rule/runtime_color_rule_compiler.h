@@ -10,6 +10,8 @@
 struct RuntimeColorRules {
     QList<ColorRule> rules;
     QHash<QString, QPair<int, int>> middleClickSwitches;
+    // One definition-to-runtime map per input binding, including shared rules.
+    QList<QHash<int, int>> chainNumbers;
 };
 
 class RuntimeColorRuleCompiler final {

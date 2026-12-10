@@ -4,16 +4,23 @@
 #include "ui/common/page_widgets.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
 
+#include <algorithm>
+#include <utility>
+#include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QVariant>
 
 using namespace PageWidgets;
 
@@ -102,11 +109,194 @@ QuickFunctionKeysPage::QuickFunctionKeysPage(QWidget *parent) : KeyCapturePage(p
             this, &QuickFunctionKeysPage::triggerSwitchRecentSecondsChanged);
 
     section->addWidget(group);
+    buildLogicShortcuts(layout);
     layout->addStretch(1);
+}
+
+void QuickFunctionKeysPage::buildLogicShortcuts(QVBoxLayout *layout)
+{
+    auto *panel = addCollapsibleSection(layout, QStringLiteral("图色逻辑控制快捷键"),
+                                        QStringLiteral("logicShortcutsToggle"),
+                                        QStringLiteral("logicShortcutsPanel"));
+    auto *section = new QVBoxLayout(panel);
+    section->setContentsMargins(16, 14, 16, 14);
+    section->setSpacing(12);
+    section->addWidget(makeDescription(QStringLiteral(
+        "快捷键只控制前台 EVE 账号。例如，勾选 Shift，监听主键 R，再选择“预警 → 反预警”。"
+        "只有预警正在运行时，按 Shift+R 才会切换，重复按不会切回。\n"
+        "选择“无 → 反预警”可开始反预警，选择“预警 → 无”可结束预警。"
+        "目标尚未绑定时，会在“逻辑列表”中为该账号添加并启用。\n"
+        "游戏仍会收到按键。请避免将修饰键本身设为切号键。")));
+
+    auto *form = new QFormLayout;
+    auto *checks = new QHBoxLayout;
+    modifiers_ = new QButtonGroup(this);
+    modifiers_->setExclusive(false);
+    const auto addModifier = [&](const QString &name, Qt::KeyboardModifier modifier) {
+        auto *check = new QCheckBox(name, panel);
+        check->setObjectName(QStringLiteral("logicShortcut") + name);
+        modifiers_->addButton(check, modifier);
+        checks->addWidget(check);
+    };
+    addModifier(QStringLiteral("Ctrl"), Qt::ControlModifier);
+    addModifier(QStringLiteral("Alt"), Qt::AltModifier);
+    addModifier(QStringLiteral("Shift"), Qt::ShiftModifier);
+    addModifier(QStringLiteral("Win"), Qt::MetaModifier);
+    checks->addStretch();
+    form->addRow(QStringLiteral("修饰键（可多选或留空）"), checks);
+
+    auto *keyRow = new QHBoxLayout;
+    logicKeyLabel_ = new QLabel(panel);
+    logicKeyLabel_->setObjectName(QStringLiteral("logicShortcutKeyValue"));
+    listenLogicKey_ = makeListenButton(QStringLiteral("listenLogicShortcutKey"),
+        QStringLiteral("只需按下主键。请在上方勾选需要的修饰键。再次点击可取消监听。"));
+    keyRow->addWidget(logicKeyLabel_);
+    keyRow->addWidget(listenLogicKey_);
+    keyRow->addStretch();
+    form->addRow(QStringLiteral("主键"), keyRow);
+
+    const auto addRuleChoice = [&](const QString &label, const QString &name) {
+        auto *choice = new ReplicaRowUi::ScrollPassthroughCombo(panel);
+        choice->setObjectName(name);
+        choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        choice->setPlaceholderText(QStringLiteral("请选择逻辑"));
+        form->addRow(label, choice);
+        connect(choice, &QComboBox::currentIndexChanged, this, &QuickFunctionKeysPage::updateShortcutEditor);
+        return choice;
+    };
+    fromRule_ = addRuleChoice(QStringLiteral("起始逻辑"), QStringLiteral("logicShortcutFromRule"));
+    toRule_ = addRuleChoice(QStringLiteral("切换至"), QStringLiteral("logicShortcutToRule"));
+    section->addLayout(form);
+
+    auto *actionsRow = new QWidget(panel);
+    auto *actions = new QHBoxLayout(actionsRow);
+    actions->setContentsMargins(0, 0, 0, 0);
+    addShortcut_ = new QPushButton(QStringLiteral("添加快捷键"), actionsRow);
+    addShortcut_->setObjectName(QStringLiteral("addLogicShortcut"));
+    shortcutHint_ = makeDescription({});
+    shortcutHint_->setObjectName(QStringLiteral("logicShortcutHint"));
+    actions->addWidget(addShortcut_);
+    actions->addWidget(shortcutHint_, 1);
+    section->addWidget(actionsRow);
+
+    shortcutList_ = new QListWidget(panel);
+    shortcutList_->setObjectName(QStringLiteral("logicShortcutList"));
+    shortcutList_->setAccessibleName(QStringLiteral("已绑定的图色逻辑控制快捷键"));
+    section->addWidget(shortcutList_);
+    removeShortcut_ = new QPushButton(QStringLiteral("删除所选快捷键"), panel);
+    removeShortcut_->setObjectName(QStringLiteral("removeLogicShortcut"));
+    section->addWidget(removeShortcut_, 0, Qt::AlignLeft);
+
+    connect(modifiers_, &QButtonGroup::idToggled, this, &QuickFunctionKeysPage::updateShortcutEditor);
+    connect(this, &KeyCapturePage::captureRequested, actionsRow, &QWidget::setDisabled);
+    connect(shortcutList_, &QListWidget::itemSelectionChanged, this, [this] {
+        removeShortcut_->setEnabled(!shortcutList_->selectedItems().isEmpty());
+    });
+    connect(addShortcut_, &QPushButton::clicked, this, [this] {
+        shortcuts_.append(pendingShortcut());
+        logicKey_.clear();
+        refreshShortcutList();
+        shortcutList_->setCurrentRow(shortcutList_->count() - 1);
+        emit logicShortcutsChanged(shortcuts_);
+    });
+    connect(removeShortcut_, &QPushButton::clicked, this, [this] {
+        const int row = shortcutList_->currentRow();
+        if (row < 0) { return; }
+        shortcuts_.removeAt(row);
+        refreshShortcutList();
+        emit logicShortcutsChanged(shortcuts_);
+    });
+    refreshShortcutList();
+}
+
+LogicShortcut QuickFunctionKeysPage::pendingShortcut() const
+{
+    int modifiers = 0;
+    for (auto *button : modifiers_->buttons()) {
+        if (button->isChecked()) { modifiers |= modifiers_->id(button); }
+    }
+    return {logicKey_, modifiers, fromRule_->currentData().toInt(), toRule_->currentData().toInt()};
+}
+
+void QuickFunctionKeysPage::updateShortcutEditor()
+{
+    const auto pending = pendingShortcut();
+    logicKeyLabel_->setText(pending.key.isEmpty() ? QStringLiteral("未选择") : keyLabel(pending.key));
+    const bool used = std::ranges::any_of(std::as_const(shortcuts_), [&pending](const LogicShortcut &shortcut) {
+        return shortcut.key == pending.key && shortcut.modifiers == pending.modifiers;
+    });
+    QString hint;
+    if (used) {
+        hint = QStringLiteral("此快捷键已绑定。请先删除原绑定或更换按键。");
+    } else if (fromRule_->count() <= 1) {
+        hint = QStringLiteral("请先在“图色逻辑”页创建逻辑。");
+    } else if (fromRule_->currentIndex() < 0 || toRule_->currentIndex() < 0) {
+        hint = QStringLiteral("请选择起始逻辑和目标逻辑。");
+    } else if (pending.fromRule == pending.toRule) {
+        hint = pending.fromRule == 0 ? QStringLiteral("起始逻辑和目标逻辑不能都为“无”。")
+                                     : QStringLiteral("请选择不同的起始逻辑和目标逻辑。");
+    }
+    shortcutHint_->setText(hint);
+    addShortcut_->setEnabled(!pending.key.isEmpty() && hint.isEmpty());
+}
+
+void QuickFunctionKeysPage::refreshShortcutList()
+{
+    const auto ruleLabel = [this](int number) {
+        if (number == kLegacyAnyLogicRule) { return QStringLiteral("任意关联逻辑（旧设置）"); }
+        const int index = fromRule_->findData(number);
+        return index >= 0 ? fromRule_->itemText(index)
+                          : QStringLiteral("#%1（逻辑不存在，快捷键已停用）").arg(number);
+    };
+    const int selected = shortcutList_->currentRow();
+    shortcutList_->clear();
+    for (const auto &shortcut : std::as_const(shortcuts_)) {
+        QStringList keys;
+        for (auto *button : modifiers_->buttons()) {
+            if (shortcut.modifiers & modifiers_->id(button)) { keys.append(button->text()); }
+        }
+        keys.append(keyLabel(shortcut.key));
+        const auto text = keys.join(QLatin1Char('+')) + QStringLiteral("    ")
+            + ruleLabel(shortcut.fromRule) + QStringLiteral("  →  ") + ruleLabel(shortcut.toRule);
+        auto *entry = new QListWidgetItem(text, shortcutList_);
+        entry->setToolTip(text);
+    }
+    shortcutList_->setCurrentRow(qMin(selected, shortcutList_->count() - 1));
+    shortcutList_->setVisible(!shortcuts_.isEmpty());
+    removeShortcut_->setVisible(!shortcuts_.isEmpty());
+    removeShortcut_->setEnabled(shortcutList_->currentRow() >= 0);
+    updateShortcutEditor();
+}
+
+void QuickFunctionKeysPage::setLogicRules(const AppConfig &config)
+{
+    for (auto *choice : {fromRule_, toRule_}) {
+        const QSignalBlocker blocker(choice);
+        const QVariant selected = choice->count() ? choice->currentData() : QVariant(0);
+        choice->clear();
+        choice->addItem(QStringLiteral("无"), 0);
+        for (const auto &rule : config.colorRules) {
+            if (rule.number <= 0) { continue; }
+            choice->addItem(QStringLiteral("#%1 %2").arg(rule.number).arg(rule.note).trimmed(), rule.number);
+        }
+        // A removed selection must not silently become a start or stop command.
+        choice->setCurrentIndex(choice->findData(selected));
+    }
+    shortcuts_ = normalizeLogicShortcuts(config.quickSwitch.logicShortcuts);
+    refreshShortcutList();
 }
 
 bool QuickFunctionKeysPage::applyCapturedKey(QPushButton *button, const QString &key)
 {
+    if (button == listenLogicKey_) {
+        if (!isLogicShortcutKey(key)) {
+            button->setText(QStringLiteral("请按非修饰键，继续监听…"));
+            return false;
+        }
+        logicKey_ = key;
+        updateShortcutEditor();
+        return true;
+    }
     if (!quickSwitchKeyboardInput(key).has_value()) {
         button->setText(QStringLiteral("请按键盘键，继续监听…"));
         return false;
@@ -134,4 +324,5 @@ void QuickFunctionKeysPage::setConfig(const AppConfig &config)
     mouseQuietPeriod_->setValue(config.automaticActivationMouseQuietPeriodMs / 1000.0);
     setTriggerSwitchKey(config.quickSwitch.triggerSwitchKey);
     triggerRecentSeconds_->setValue(config.quickSwitch.triggerSwitchRecentSeconds);
+    setLogicRules(config);
 }

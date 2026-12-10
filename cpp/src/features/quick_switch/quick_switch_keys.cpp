@@ -1,4 +1,6 @@
 #include "features/quick_switch/quick_switch_keys.h"
+#include <QSet>
+#include <Qt>
 
 QString quickSwitchKeyboardKey(int virtualKey, bool extended)
 {
@@ -56,6 +58,37 @@ QString normalizeQuickSwitchKey(const QString& key)
 bool isValidQuickSwitchKey(const QString& key)
 {
     return !normalizeQuickSwitchKey(key).isEmpty();
+}
+
+bool isLogicShortcutKey(const QString& key)
+{
+    const auto input = quickSwitchKeyboardInput(key);
+    if (!input) { return false; }
+    const int vk = input->virtualKey;
+    // Exclude mouse buttons, Shift/Ctrl/Alt (generic and sided) and both Windows keys.
+    return (vk > 0x06 || vk == 0x03) && (vk < 0x10 || vk > 0x12)
+        && (vk < 0xa0 || vk > 0xa5) && vk != 0x5b && vk != 0x5c;
+}
+
+QList<LogicShortcut> normalizeLogicShortcuts(const QList<LogicShortcut>& shortcuts)
+{
+    constexpr int allowed = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+    QList<LogicShortcut> result;
+    QSet<QPair<QString, int>> seen;
+    for (auto shortcut : shortcuts) {
+        shortcut.key = normalizeQuickSwitchKey(shortcut.key);
+        if (!isLogicShortcutKey(shortcut.key) || (shortcut.modifiers & ~allowed)
+            || shortcut.fromRule < kLegacyAnyLogicRule || shortcut.toRule < 0
+            || shortcut.fromRule == shortcut.toRule
+            || (shortcut.fromRule == kLegacyAnyLogicRule && shortcut.toRule == 0)) {
+            continue;
+        }
+        const auto chord = qMakePair(shortcut.key, shortcut.modifiers);
+        if (seen.contains(chord)) { continue; }
+        seen.insert(chord);
+        result.append(shortcut);
+    }
+    return result;
 }
 
 QStringList normalizeQuickSwitchKeys(const QStringList& values, const QStringList& excluded)

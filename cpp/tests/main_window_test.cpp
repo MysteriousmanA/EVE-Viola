@@ -1266,6 +1266,140 @@ private slots:
         mockWindowCount = 0;
     }
 
+    void logicShortcutSelectsOnlyTheForegroundAccountsMatchingChain()
+    {
+        QTemporaryDir directory;
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("local"), QRect(0, 0, 2, 1), 3000}};
+        const auto region = logicRegionPresetId(QStringLiteral("local"));
+        ColorRule warning; warning.number = 41;
+        warning.windowConditions = {{QStringLiteral("红色"), ">=2", -1, region}};
+        warning.windowSwitches = {{region, QColor(Qt::green), 72}};
+        warning.triggerFeedback = TriggerFeedback::Popup;
+        ColorRule reverse = warning; reverse.number = 72;
+        reverse.windowConditions.first().pixel = QStringLiteral("蓝色");
+        reverse.windowSwitches = {{region, QColor(Qt::blue), 41}};
+        ColorRule independent = warning; independent.number = 99;
+        independent.windowSwitches.clear();
+        independent.windowConditions.first().expression = QStringLiteral(">=5");
+        config.colorRules = {warning, reverse, independent};
+        LogicBindingConfig a; a.ruleNumber = 41; a.sourceTitle = "EVE - A";
+        LogicBindingConfig b; b.ruleNumber = 41; b.sourceTitle = "EVE - B";
+        LogicBindingConfig other; other.ruleNumber = 99; other.sourceTitle = a.sourceTitle;
+        config.logicBindings = {a, b, other};
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+        setMockWindow(0, 123, L"EVE - A");
+        setMockWindow(1, 456, L"EVE - B");
+        mockWindowCount = 2;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* runtime = manager.windowColorLogicRuntime_;
+        const auto active = [&](quintptr hwnd) {
+            QSet<int> definitions;
+            for (const auto& rule : std::as_const(runtime->rules_)) {
+                if (runtime->sourceForReplica(rule.targetReplicaId) == hwnd
+                    && runtime->engine_.ruleActive(rule.number)) {
+                    definitions.insert(rule.definitionNumber);
+                }
+            }
+            return definitions;
+        };
+        QCOMPARE(active(123), (QSet<int>{41, 99}));
+        QCOMPARE(active(456), QSet<int>{41});
+        const auto windows = manager.logicBindingRuntime_->windowsForBinding(a.id);
+        QCOMPARE(windows.size(), 1);
+        // A popup only waits for acknowledgement when it reveals a hidden window.
+        windows.first()->hide();
+        emit windows.first()->colorStatisticsChanged({10, 2, 0});
+        QCOMPARE(runtime->pending_.size(), 1);
+        emit manager.quickSwitchService_->logicShortcutPressed(41, 72, 999);
+        emit manager.quickSwitchService_->logicShortcutPressed(41, 404, 123);
+        emit manager.quickSwitchService_->logicShortcutPressed(72, 99, 123);
+        QCOMPARE(active(123), (QSet<int>{41, 99}));
+        QCOMPARE(runtime->pending_.size(), 1);
+        emit manager.quickSwitchService_->logicShortcutPressed(41, 72, 123);
+        QVERIFY(runtime->pending_.isEmpty());
+        QVERIFY(!windows.first()->isFlashActive());
+        QCOMPARE(windows.first()->borderColor(), QColor(Qt::blue));
+        emit manager.quickSwitchService_->logicShortcutPressed(41, 72, 123);
+        QCOMPARE(active(123), (QSet<int>{72, 99}));
+        QCOMPARE(active(456), QSet<int>{41});
+        emit manager.quickSwitchService_->logicShortcutPressed(kLegacyAnyLogicRule, 72, 456);
+        emit manager.quickSwitchService_->logicShortcutPressed(72, 41, 123);
+        QCOMPARE(active(123), (QSet<int>{41, 99}));
+        QCOMPARE(active(456), QSet<int>{72});
+        manager.config_.logicBindings[0].enabled = false;
+        manager.refreshLogicBindings(true);
+        emit manager.quickSwitchService_->logicShortcutPressed(41, 72, 123);
+        QCOMPARE(active(123), QSet<int>{99});
+        QCOMPARE(active(456), QSet<int>{72});
+        // End the actual running rule after a jump, even though the entry is #41.
+        emit manager.quickSwitchService_->logicShortcutPressed(41, 0, 456);
+        QCOMPARE(active(456), QSet<int>{72});
+        emit manager.quickSwitchService_->logicShortcutPressed(72, 0, 456);
+        QVERIFY(active(456).isEmpty());
+        QVERIFY(!manager.config_.logicBindings[1].enabled);
+        emit manager.quickSwitchService_->logicShortcutPressed(0, 41, 456);
+        QCOMPARE(active(456), QSet<int>{41});
+        QCOMPARE(manager.config_.logicBindings.size(), 3);
+        QCOMPARE(active(123), QSet<int>{99});
+    }
+
+    void logicShortcutStartsStopsAndSwitchesIndependentBindings()
+    {
+        QTemporaryDir directory;
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("local"), QRect(0, 0, 2, 1), 3000}};
+        ColorRule first; first.number = 10;
+        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, logicRegionPresetId("local")}};
+        ColorRule second = first; second.number = 20;
+        ColorRule broken = first; broken.number = 30;
+        broken.windowConditions.first().replicaId = "deleted";
+        config.colorRules = {first, second, broken};
+        JsonConfigStore store(directory.path());
+        QVERIFY(store.save(config));
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        const auto reset = qScopeGuard([] { mockWindowCount = 0; });
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        const auto press = [&](int from, int to) {
+            emit manager.quickSwitchService_->logicShortcutPressed(from, to, 123);
+        };
+        const auto& bindings = manager.config_.logicBindings;
+        press(10, 20); // A missing source must not create or start the target.
+        press(0, 0);
+        QVERIFY(bindings.isEmpty());
+        manager.disabledColorLogicAccounts_.append("EVE - A");
+        press(0, 10);
+        QVERIFY(bindings.isEmpty());
+        manager.disabledColorLogicAccounts_.clear();
+        press(0, 10);
+        press(0, 10);
+        QCOMPARE(bindings.size(), 1);
+        QCOMPARE(bindings.first().ruleNumber, 10);
+        QVERIFY(bindings.first().enabled);
+        press(10, 30); // An unusable target must not turn off the working rule.
+        QCOMPARE(bindings.size(), 1);
+        QVERIFY(bindings.first().enabled);
+        press(10, 20);
+        QCOMPARE(bindings.size(), 2);
+        QVERIFY(!bindings.first().enabled);
+        QVERIFY(bindings.last().enabled);
+        QCOMPARE(bindings.last().ruleNumber, 20);
+        QCOMPARE(manager.replicaWindows().size(), 1);
+        press(0, 10);
+        QVERIFY(bindings.first().enabled && bindings.last().enabled);
+        press(20, 0);
+        press(20, 0);
+        QVERIFY(bindings.first().enabled && !bindings.last().enabled);
+        manager.persistConfiguration();
+        AppConfig saved;
+        QVERIFY(store.load(saved));
+        QCOMPARE(saved.logicBindings, bindings);
+    }
+
     void samplingStopsWhenLastBindingIsDisabledOrRemoved()
     {
         QTemporaryDir directory;
@@ -3702,6 +3836,86 @@ private slots:
         auto* button = manager.findChild<QPushButton*>(QStringLiteral("createButton"));
         QVERIFY(button != nullptr);
         QVERIFY(button->isVisible());
+    }
+
+    void logicShortcutEditorPersistsAndRefreshesTargets()
+    {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        manager.show();
+        manager.findChild<QTabWidget*>("mainTabs")->setCurrentIndex(6);
+        auto* page = manager.findChild<QuickFunctionKeysPage*>();
+        auto* toggle = page->findChild<QPushButton*>("logicShortcutsToggle");
+        auto* shift = page->findChild<QCheckBox*>("logicShortcutShift");
+        auto* listen = page->findChild<QPushButton*>("listenLogicShortcutKey");
+        auto* from = page->findChild<QComboBox*>("logicShortcutFromRule");
+        auto* to = page->findChild<QComboBox*>("logicShortcutToRule");
+        auto* add = page->findChild<QPushButton*>("addLogicShortcut");
+        auto* remove = page->findChild<QPushButton*>("removeLogicShortcut");
+        auto* list = page->findChild<QListWidget*>("logicShortcutList");
+        QVERIFY(toggle && shift && listen && from && to && add && remove && list);
+        if (!shift->isVisible()) { toggle->click(); }
+        QVERIFY(shift->isVisible());
+        QVERIFY(!add->isEnabled());
+        ColorRule rule; rule.number = 72; rule.note = QStringLiteral("反预警");
+        ColorRule warning; warning.number = 41; warning.note = QStringLiteral("本地预警");
+        manager.config_.colorRules = {warning, rule};
+        manager.refreshColorRules();
+        QCOMPARE(from->currentText(), QStringLiteral("无"));
+        QCOMPARE(to->currentText(), QStringLiteral("无"));
+        shift->click();
+        listen->click();
+        emit manager.quickSwitchService_->inputCaptured("KeyboardVK:a0:0");
+        QVERIFY(listen->isChecked());
+        emit manager.quickSwitchService_->inputCaptured("KeyboardVK:52:0");
+        QVERIFY(!listen->isChecked());
+        QVERIFY(!add->isEnabled());
+        from->setCurrentIndex(from->findData(41));
+        to->setCurrentIndex(to->findData(41));
+        QVERIFY(!add->isEnabled());
+        to->setCurrentIndex(to->findData(72));
+        QVERIFY(add->isEnabled());
+        add->click();
+        QCOMPARE(list->count(), 1);
+        QVERIFY(list->item(0)->text().contains("Shift+"));
+        QVERIFY(list->item(0)->text().contains(warning.note));
+        QVERIFY(list->item(0)->text().contains(rule.note));
+        listen->click();
+        emit manager.quickSwitchService_->inputCaptured("KeyboardVK:52:0");
+        from->setCurrentIndex(from->findData(0));
+        QVERIFY(!add->isEnabled());
+        listen->click();
+        emit manager.quickSwitchService_->inputCaptured("KeyboardVK:53:0");
+        add->click();
+        from->setCurrentIndex(from->findData(72));
+        to->setCurrentIndex(to->findData(0));
+        listen->click();
+        emit manager.quickSwitchService_->inputCaptured("KeyboardVK:54:0");
+        add->click();
+        QCOMPARE(list->count(), 3);
+        QVERIFY(list->item(1)->text().contains(QStringLiteral("无")));
+        QVERIFY(list->item(2)->text().endsWith(QStringLiteral("无")));
+        AppConfig saved;
+        QVERIFY(store.load(saved));
+        QCOMPARE(saved.quickSwitch.logicShortcuts, (QList<LogicShortcut>{
+            {"KeyboardVK:52:0", Qt::ShiftModifier, 41, 72},
+            {"KeyboardVK:53:0", Qt::ShiftModifier, 0, 72},
+            {"KeyboardVK:54:0", Qt::ShiftModifier, 72, 0}}));
+        manager.config_.colorRules = {warning};
+        manager.refreshColorRules();
+        QCOMPARE(from->currentIndex(), -1);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("已停用")));
+        QVERIFY(list->item(2)->text().contains(QStringLiteral("已停用")));
+        list->setCurrentRow(0);
+        remove->click();
+        QCOMPARE(list->count(), 2);
+        QVERIFY(store.load(saved));
+        QCOMPARE(saved.quickSwitch.logicShortcuts.size(), 2);
+        saved.quickSwitch.logicShortcuts = {{"KeyboardVK:52:0", Qt::ShiftModifier, kLegacyAnyLogicRule, 41}};
+        page->setConfig(saved);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("旧设置")));
     }
 
     void switchingShortcutTabsCancelsCaptureAndRoutesOnlyToTheListeningPage()

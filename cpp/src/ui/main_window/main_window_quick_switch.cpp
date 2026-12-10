@@ -23,6 +23,8 @@ void MainWindow::initializeAccountSwitchController()
 
 void MainWindow::connectQuickSwitchSignals()
 {
+    connect(quickSwitchService_.get(), &QuickSwitchService::logicShortcutPressed,
+        this, &MainWindow::applyLogicShortcut);
     connect(
         quickSwitchService_.get(), &QuickSwitchService::switchRequested,
         accountSwitchController_, &AccountSwitchController::switchEveClient);

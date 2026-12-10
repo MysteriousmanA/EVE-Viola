@@ -1,4 +1,5 @@
 #include "ui/logic_binding_runtime.h"
+#include <algorithm>
 #include <utility>
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
@@ -30,7 +31,9 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     replicas_ = replicas;
     statuses_.clear();
     bindingWindowIds_.clear();
+    bindingRuleNumbers_.clear();
 
+    QStringList readyIds;
     QList<QList<ColorRule>> readyChains;
     for (const auto& binding : bindings) {
         if (!binding.enabled) { statuses_.insert(binding.id, QStringLiteral("已停用")); continue; }
@@ -63,11 +66,15 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
         }
 
         bindingWindowIds_.insert(binding.id, windowIds);
+        readyIds.append(binding.id);
         readyChains.append(std::move(plan.rules));
         statuses_.insert(binding.id, QStringLiteral("已绑定 · %1 个小窗").arg(plan.windows.size()));
     }
 
     const auto runtimeRules = ruleCompiler_.compile(readyChains);
+    for (qsizetype i = 0; i < readyIds.size(); ++i) {
+        bindingRuleNumbers_.insert(readyIds.at(i), runtimeRules.chainNumbers.at(i));
+    }
     logic_.configure(runtimeRules.rules, runtimeRules.middleClickSwitches);
     for (auto it = bindingWindowIds_.cbegin(); it != bindingWindowIds_.cend(); ++it) {
         for (const auto& windowId : it.value()) {
@@ -76,6 +83,58 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
             logic_.attach(windowId, window->colorLogicTarget());
         }
     }
+}
+
+LogicBindingRuntime::Transition LogicBindingRuntime::transition(
+    int fromRule, int toRule, quintptr source, QSet<QString>& endedBindings)
+{
+    endedBindings.clear();
+    const bool legacy = fromRule == kLegacyAnyLogicRule;
+    if (!source || fromRule == toRule || toRule < 0 || (fromRule < 0 && !legacy)
+        || (legacy && !toRule)) { return Transition::Ignored; }
+    QSet<int> stop;
+    QSet<int> start;
+    QStringList affected;
+    // Match the actual running rules, which can differ from the saved entry
+    // after a jump. Check live windows too, in case a source has rebound.
+    for (auto it = bindingRuleNumbers_.cbegin(); it != bindingRuleNumbers_.cend(); ++it) {
+        if (resolved_.value(it.key()).hwnd != source) { continue; }
+        const int target = it->value(toRule);
+        const int current = it->value(fromRule);
+        if (!target && !current) { continue; }
+        const auto ids = bindingWindowIds_.value(it.key());
+        const auto matches = [&](const QString& id) {
+            const auto* window = replicas_.value(id);
+            return window && !window->isClosing() && window->source() && window->source()->hwnd == source;
+        };
+        if (ids.isEmpty() || !std::ranges::all_of(ids, matches)) { continue; }
+        if (legacy) {
+            // The old target-only shortcut selected one rule within a running chain.
+            for (int number : *it) {
+                if (!logic_.ruleActive(number)) { continue; }
+                if (number != target) { stop.insert(number); }
+                start.insert(target);
+            }
+            continue;
+        }
+        if (current && logic_.ruleActive(current)) {
+            stop.insert(current);
+            affected.append(it.key());
+        }
+        if (target) { start.insert(target); }
+    }
+    if (fromRule > 0 && stop.isEmpty()) { return Transition::Ignored; }
+    if (toRule && start.isEmpty()) {
+        return legacy ? Transition::Ignored : Transition::MissingTarget;
+    }
+    logic_.transitionRules(stop, start);
+    for (const auto& id : affected) {
+        const auto numbers = bindingRuleNumbers_.value(id);
+        if (std::ranges::none_of(numbers, [this](int number) { return logic_.ruleActive(number); })) {
+            endedBindings.insert(id);
+        }
+    }
+    return Transition::Applied;
 }
 
 QList<ReplicaWindow*> LogicBindingRuntime::windowsForBinding(const QString& id) const
@@ -90,6 +149,7 @@ QList<ReplicaWindow*> LogicBindingRuntime::windowsForBinding(const QString& id) 
 void LogicBindingRuntime::stop()
 {
     bindingWindowIds_.clear();
+    bindingRuleNumbers_.clear();
     replicas_.clear();
     statuses_.clear();
     rules_.clear();

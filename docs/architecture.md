@@ -75,7 +75,7 @@
 | 区域预设 | `ui/pages/region_preset/RegionPresetPage`、`RegionPresetController` | 配置中的预设值类型与增删改函数 |
 | 图色逻辑 | `ui/pages/color_rule/ColorRulePage`、`ColorRuleController`、规则编辑对话框 | 通用图色状态机与规则配置 |
 | 多开管理 | `ui/pages/quick_switch/QuickSwitchPage`、`QuickSwitchController` | 前后切换按键、账号昵称、循环组及顺序 |
-| 快捷功能键 | `ui/pages/quick_switch/QuickFunctionKeysPage`、`QuickSwitchController` | “自动切屏”分区管理图色触发切窗、冷却和操作后暂停时长，以及长按切号（默认空格）和已查看账号的排除时长 |
+| 快捷功能键 | `ui/pages/quick_switch/QuickFunctionKeysPage`、`QuickSwitchController` | “自动切屏”管理自动激活和长按切号。“图色逻辑控制快捷键”按起始和目标规则控制前台账号的逻辑 |
 | 页面分区 | `ui/page_partition_page.*`，拥有输入、屏幕覆盖层与显示 | `features/page_partition/PagePartitionModel` 拥有线条状态和撤销历史 |
 | 远征计时 | `ui/expedition_timing_page.*`，拥有输入、结果展示和剪贴板操作 | `features/expedition_timing/ExpeditionTimingService` 计算默认时长与到期文本 |
 | 摸鱼桌宠 | `ui/desktop_pet_page.*`，拥有头像裁剪、浮窗和消息呈现 | `features/desktop_pet/DesktopPetSettingsStore` 读取与原子写入配置、头像 |
@@ -256,6 +256,10 @@ JSON 字段和迁移顺序。软件选项与快捷键仍写入 `replicas.json`�
 `AppConfig` 汇总各章节数据。多开管理和快捷功能键共用 `QuickSwitchConfig`。
 读取旧配置时保留昵称、长按键和排除秒数，忽略旧位置。两页通过 `KeyCapturePage`
 监听按键，离开当前页时取消监听。
+
+`logicShortcuts` 保存主键、修饰键掩码、起始编号 `fromRule` 和目标编号 `toRule`，默认空列表。起始为 0 表示开始，目标为 0 表示结束。两端不能相同。旧版仅有 `ruleNumber` 的条目迁移为起始编号 -1，只在已有的关联逻辑内选择目标。Windows 键盘钩子在主键首次按下时精确匹配修饰键，记录当时的前台 EVE 窗口并放行按键。匹配的组合优先于同主键的切号和长按操作。录入按键、注入事件和自动重复不会触发切换。投递前再次核对绑定，已删除的规则只在配置页保留失效提示。
+
+`RuntimeColorRuleCompiler` 为每条已就绪的绑定保留定义编号到运行编号的映射。`LogicBindingRuntime` 核对源窗口、关联小窗和实际运行状态。指定的起始规则未运行时忽略按键。目标尚未就绪时，主窗口复用或添加账号绑定，准备成功后才结束起始规则。桌宠暂停的账号保持暂停。`WindowColorLogicRuntime` 取消退出规则的反馈并同步采样和边框。重复启动已运行的规则会保留反馈、触发边沿和限次记录。同一绑定内切换保留原入口。结束最后一个运行规则时停用该绑定，绑定的增减和启停沿用逻辑列表的保存流程。
 
 `activeCycleGroup` 为 -1 时按窗口目录的原顺序前后切换，0 到 3 分别对应四个循环组。
 编辑组与启用组独立。组员按窗口标题保存，离线时保留。默认按昵称排序，空昵称回退

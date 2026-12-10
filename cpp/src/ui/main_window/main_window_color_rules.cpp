@@ -6,6 +6,7 @@
 
 #include "ui/pages/color_rule/color_rule_page.h"
 #include "ui/pages/color_rule/color_rule_controller.h"
+#include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/desktop_pet_page.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
@@ -104,6 +105,7 @@ QWidget* MainWindow::buildColorRulePage()
 
 void MainWindow::refreshColorRules()
 {
+    quickSwitchController_->refreshLogicRules();
     colorRulePage_->setRules(config_.colorRules);
     desktopPetPage_->setColorRules(config_.colorRules);
     for (auto* window : windows_) {

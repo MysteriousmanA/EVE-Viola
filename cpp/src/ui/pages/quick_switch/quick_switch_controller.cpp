@@ -8,7 +8,9 @@
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
 #include <exception>
+#include <utility>
 #include <QJsonObject>
+#include <QSet>
 
 QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctionKeysPage &functions,
                                              AppConfig &config, QuickSwitchService &service,
@@ -74,6 +76,12 @@ QuickSwitchController::QuickSwitchController(QuickSwitchPage &page, QuickFunctio
                 config_.quickSwitch.triggerSwitchRecentSeconds = seconds;
                 emit persistRequested();
             });
+    connect(&functions, &QuickFunctionKeysPage::logicShortcutsChanged, this,
+            [this](const QList<LogicShortcut> &shortcuts) {
+                config_.quickSwitch.logicShortcuts = shortcuts;
+                updateLogicShortcuts();
+                emit persistRequested();
+            });
     connect(&page, &QuickSwitchPage::accountsChanged, this,
             [this](const QList<AccountConfig> &updated) {
                 config_.quickSwitch.accounts = updated;
@@ -95,7 +103,27 @@ void QuickSwitchController::refresh()
 {
     quickSwitchPage_->setKeys(config_.quickSwitch.previousClientKeys, config_.quickSwitch.nextClientKeys);
     functionKeysPage_->setConfig(config_);
+    updateLogicShortcuts();
     refreshAccounts(false);
+}
+
+void QuickSwitchController::refreshLogicRules()
+{
+    functionKeysPage_->setLogicRules(config_);
+    updateLogicShortcuts();
+}
+
+void QuickSwitchController::updateLogicShortcuts()
+{
+    // Keep missing rules visible for removal, but do not reserve their keys in the hook.
+    QSet<int> rules;
+    for (const auto &rule : std::as_const(config_.colorRules)) { rules.insert(rule.number); }
+    auto active = config_.quickSwitch.logicShortcuts;
+    active.removeIf([&rules](const LogicShortcut &shortcut) {
+        return (shortcut.fromRule > 0 && !rules.contains(shortcut.fromRule))
+            || (shortcut.toRule > 0 && !rules.contains(shortcut.toRule));
+    });
+    quickSwitchService_->updateLogicShortcuts(active);
 }
 
 void QuickSwitchController::refreshAccounts(bool force)

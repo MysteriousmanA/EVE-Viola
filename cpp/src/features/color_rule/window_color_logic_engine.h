@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include <QHash>
+#include <QSet>
 #include "config/config_types.h"
 #include "features/color_rule/compiled_color_condition.h"
 
@@ -22,6 +23,7 @@ public:
     void complete(quint64 token, bool succeeded);
     void suppress(quint64 token);
     bool toggleRules(int firstRule, int secondRule);
+    [[nodiscard]] QSet<int> transitionRules(const QSet<int>& stop, const QSet<int>& start);
     bool conditionMet(int ruleNumber, qint64 now) const;
     bool ruleActive(int ruleNumber) const;
     bool pending(const WindowLogicTrigger& trigger) const;
@@ -46,6 +48,7 @@ private:
         QList<qint64> recentTriggers;
 
         bool tryRecordTrigger(qint64 now);
+        void setActive(bool enabled);
     };
     bool conditionMet(const State& state, qint64 now) const;
     void refreshConditions(qint64 now);

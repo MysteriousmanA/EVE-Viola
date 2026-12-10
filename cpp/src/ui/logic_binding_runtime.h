@@ -18,6 +18,9 @@ public:
         const QHash<QString, ReplicaWindow*>& replicas, bool force = false);
     QHash<QString, QString> statuses() const { return statuses_; }
     QList<ReplicaWindow*> windowsForBinding(const QString& id) const;
+    enum class Transition { Ignored, MissingTarget, Applied };
+    [[nodiscard]] Transition transition(int fromRule, int toRule, quintptr source,
+                                        QSet<QString>& endedBindings);
     void stop();
 private:
     WindowColorLogicRuntime& logic_;
@@ -28,5 +31,6 @@ private:
     QHash<QString, QString> statuses_;
     QHash<QString, ReplicaWindow*> replicas_;
     QHash<QString, QStringList> bindingWindowIds_;
+    QHash<QString, QHash<int, int>> bindingRuleNumbers_;
     RuntimeColorRuleCompiler ruleCompiler_;
 };

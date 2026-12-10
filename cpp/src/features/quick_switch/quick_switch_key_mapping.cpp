@@ -141,3 +141,17 @@ void QuickSwitchService::updateTriggerSwitchKey(const QString& key)
     Q_UNUSED(key);
 #endif
 }
+
+void QuickSwitchService::updateLogicShortcuts(const QList<LogicShortcut>& shortcuts)
+{
+#ifdef Q_OS_WIN
+    auto bindings = std::make_shared<Impl::LogicBindings>();
+    for (const auto& shortcut : normalizeLogicShortcuts(shortcuts)) {
+        const int index = Impl::keyboardIndexForKey(shortcut.key);
+        bindings->insert({index, shortcut.modifiers}, shortcut);
+    }
+    impl_->logicBindings.store(std::move(bindings), std::memory_order_release);
+#else
+    Q_UNUSED(shortcuts);
+#endif
+}

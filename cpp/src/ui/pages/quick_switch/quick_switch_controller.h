@@ -14,6 +14,7 @@ class QuickSwitchController final : public QObject
                           AppConfig &config, QuickSwitchService &service,
                           WindowCatalog &catalog, AccountSwitchController &accounts);
     void refresh();
+    void refreshLogicRules();
   signals:
     void persistRequested();
     void automaticActivationChanged();
@@ -22,6 +23,7 @@ class QuickSwitchController final : public QObject
 
   private:
     void refreshAccounts(bool force);
+    void updateLogicShortcuts();
     QuickSwitchPage *quickSwitchPage_;
     QuickFunctionKeysPage *functionKeysPage_;
     AppConfig &config_;

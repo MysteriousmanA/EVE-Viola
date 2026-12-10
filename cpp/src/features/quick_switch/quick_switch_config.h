@@ -16,6 +16,18 @@ struct QuickSwitchKeyboardInput {
     bool extended{};
 };
 
+// Older bindings could switch from any associated logic to a specific rule.
+inline constexpr int kLegacyAnyLogicRule = -1;
+
+struct LogicShortcut {
+    QString key;
+    int modifiers{}; // Qt keyboard modifier mask, independent of left/right keys.
+    int fromRule{}; // Zero starts the target. Only legacy bindings use -1.
+    int toRule{};   // Zero ends the source.
+
+    bool operator==(const LogicShortcut&) const = default;
+};
+
 struct AccountConfig {
     QString windowTitle;
     QString nickname;
@@ -46,4 +58,5 @@ struct QuickSwitchConfig {
     QList<AccountConfig> accounts;
     std::array<CycleGroup, kMaxCycleGroups> cycleGroups;
     int activeCycleGroup{-1};
+    QList<LogicShortcut> logicShortcuts;
 };

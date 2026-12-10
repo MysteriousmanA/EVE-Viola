@@ -9,6 +9,17 @@
 class QuickSwitchServiceTest final : public QObject {
     Q_OBJECT
 
+#ifdef Q_OS_WIN
+    static LRESULT keyboardEvent(QuickSwitchService::Impl& impl, WPARAM message,
+                                 DWORD virtualKey, DWORD flags = 0)
+    {
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = virtualKey;
+        key.flags = flags;
+        return impl.handleKeyboardEvent(message, reinterpret_cast<LPARAM>(&key));
+    }
+#endif
+
 private slots:
     void mouseClicksAnywhereSuppressAutomaticActivation_data()
     {
@@ -286,6 +297,135 @@ private slots:
 #endif
     }
 
+    void logicShortcutPassesThroughSwitchAndHoldConflictsOncePerPress()
+    {
+#ifdef Q_OS_WIN
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
+        auto& impl = *service.impl_;
+        impl.foregroundEveWindow = [] { return reinterpret_cast<HWND>(quintptr{123}); };
+        const auto space = quickSwitchKeyboardKey(VK_SPACE, false);
+        service.updateKeys({space}, {});
+        service.updateTriggerSwitchKey(space);
+        service.updateLogicShortcuts({{space, 0, 0, 7}, {space, Qt::ControlModifier, 7, 8}});
+        QSignalSpy logic(&service, &QuickSwitchService::logicShortcutPressed);
+        QSignalSpy switched(&service, &QuickSwitchService::switchRequested);
+        QSignalSpy held(&service, &QuickSwitchService::triggerSwitchHoldStarted);
+
+        keyboardEvent(impl, WM_KEYDOWN, VK_SPACE);
+        QVERIFY(impl.keyStates[VK_SPACE * 2] == QuickSwitchService::Impl::KeyState::LogicPassedThrough);
+        keyboardEvent(impl, WM_KEYDOWN, VK_RCONTROL, LLKHF_EXTENDED);
+        keyboardEvent(impl, WM_KEYUP, VK_SPACE, LLKHF_INJECTED);
+        keyboardEvent(impl, WM_KEYDOWN, VK_SPACE);
+        keyboardEvent(impl, WM_KEYUP, VK_SPACE);
+        QVERIFY(impl.keyStates[VK_SPACE * 2] == QuickSwitchService::Impl::KeyState::Up);
+        keyboardEvent(impl, WM_KEYDOWN, VK_SPACE);
+        keyboardEvent(impl, WM_KEYUP, VK_SPACE);
+        keyboardEvent(impl, WM_KEYUP, VK_RCONTROL, LLKHF_EXTENDED);
+        QCOMPARE(logic.count(), 0);
+        QTRY_COMPARE(logic.count(), 2);
+        QCOMPARE(logic.first()[0].toInt(), 0);
+        QCOMPARE(logic.first()[1].toInt(), 7);
+        QCOMPARE(logic.first()[2].value<quintptr>(), quintptr{123});
+        QCOMPARE(logic.last()[0].toInt(), 7);
+        QCOMPARE(logic.last()[1].toInt(), 8);
+        QCOMPARE(switched.count(), 0);
+        QCOMPARE(held.count(), 0);
+
+        // Without a matching rule the same key keeps its normal switch behavior.
+        service.updateLogicShortcuts({});
+        service.updateTriggerSwitchKey(quickSwitchKeyboardKey(VK_F12, false));
+        QCOMPARE(keyboardEvent(impl, WM_KEYDOWN, VK_SPACE), LRESULT{1});
+        QCOMPARE(keyboardEvent(impl, WM_KEYUP, VK_SPACE), LRESULT{1});
+        QTRY_COMPARE(switched.count(), 1);
+        QCOMPARE(logic.count(), 2);
+#else
+        QSKIP("Windows input implementation");
+#endif
+    }
+
+    void logicShortcutRequiresExactPhysicalModifiersAndKeyboardIdentity()
+    {
+#ifdef Q_OS_WIN
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
+        auto& impl = *service.impl_;
+        impl.foregroundEveWindow = [] { return reinterpret_cast<HWND>(quintptr{123}); };
+        const int modifiers = Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier;
+        service.updateLogicShortcuts({{quickSwitchKeyboardKey(VK_RETURN, true), modifiers, 4, 0}});
+        QSignalSpy logic(&service, &QuickSwitchService::logicShortcutPressed);
+        const auto pressEnter = [&](DWORD flags) {
+            keyboardEvent(impl, WM_SYSKEYDOWN, VK_RETURN, flags);
+            keyboardEvent(impl, WM_SYSKEYUP, VK_RETURN, flags);
+        };
+
+        keyboardEvent(impl, WM_KEYDOWN, VK_LSHIFT);
+        keyboardEvent(impl, WM_SYSKEYDOWN, VK_RMENU, LLKHF_EXTENDED);
+        keyboardEvent(impl, WM_KEYDOWN, VK_LCONTROL, LLKHF_INJECTED);
+        pressEnter(LLKHF_EXTENDED); // Injected Ctrl does not complete the chord.
+        keyboardEvent(impl, WM_KEYUP, VK_LCONTROL, LLKHF_INJECTED);
+        keyboardEvent(impl, WM_KEYDOWN, VK_LCONTROL);
+        keyboardEvent(impl, WM_KEYDOWN, VK_RCONTROL, LLKHF_EXTENDED);
+        keyboardEvent(impl, WM_KEYUP, VK_LCONTROL);
+        pressEnter(0); // Normal Enter differs from keypad Enter.
+        keyboardEvent(impl, WM_KEYDOWN, VK_LWIN, LLKHF_EXTENDED);
+        pressEnter(LLKHF_EXTENDED); // Extra modifier.
+        keyboardEvent(impl, WM_KEYUP, VK_LWIN, LLKHF_EXTENDED);
+        QCoreApplication::processEvents();
+        QCOMPARE(logic.count(), 0);
+        pressEnter(LLKHF_EXTENDED);
+        QTRY_COMPARE(logic.count(), 1);
+        QCOMPARE(logic.first()[0].toInt(), 4);
+        QCOMPARE(logic.first()[1].toInt(), 0);
+#else
+        QSKIP("Windows input implementation");
+#endif
+    }
+
+    void logicShortcutSkipsOtherWindowsCaptureInjectionAndStaleBindings()
+    {
+#ifdef Q_OS_WIN
+        ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
+        QuickSwitchService service(activation);
+        auto& impl = *service.impl_;
+        const auto key = quickSwitchKeyboardKey(VK_F5, false);
+        service.updateLogicShortcuts({{key, 0, 2, 3}});
+        QSignalSpy logic(&service, &QuickSwitchService::logicShortcutPressed);
+        QSignalSpy captured(&service, &QuickSwitchService::inputCaptured);
+        impl.foregroundEveWindow = []() -> HWND { return nullptr; };
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5);
+        impl.foregroundEveWindow = [] { return reinterpret_cast<HWND>(quintptr{456}); };
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5);
+        keyboardEvent(impl, WM_KEYUP, VK_F5);
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5, LLKHF_INJECTED);
+        keyboardEvent(impl, WM_KEYUP, VK_F5, LLKHF_INJECTED);
+        impl.captureArmed.store(true);
+        QCOMPARE(keyboardEvent(impl, WM_KEYDOWN, VK_F5), LRESULT{1});
+        QCOMPARE(keyboardEvent(impl, WM_KEYUP, VK_F5), LRESULT{1});
+        QTRY_COMPARE(captured.count(), 1);
+        QCOMPARE(logic.count(), 0);
+
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5);
+        service.updateLogicShortcuts({{key, 0, kLegacyAnyLogicRule, 3}});
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5);
+        keyboardEvent(impl, WM_KEYUP, VK_F5);
+        QCoreApplication::processEvents();
+        QCOMPARE(logic.count(), 0);
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5);
+        keyboardEvent(impl, WM_KEYUP, VK_F5);
+        QTRY_COMPARE(logic.count(), 1);
+        QCOMPARE(logic.first()[0].toInt(), kLegacyAnyLogicRule);
+        QCOMPARE(logic.first()[1].toInt(), 3);
+        keyboardEvent(impl, WM_KEYDOWN, VK_F5);
+        keyboardEvent(impl, WM_KEYUP, VK_F5);
+        service.updateLogicShortcuts({{key, 0, kLegacyAnyLogicRule, 4}});
+        QCoreApplication::processEvents();
+        QCOMPARE(logic.count(), 1);
+#else
+        QSKIP("Windows input implementation");
+#endif
+    }
+
     void capturedKeyIsConsumedOnceAndBothIdentitiesAreClearedOnRelease()
     {
 #ifdef Q_OS_WIN
@@ -455,11 +595,18 @@ private slots:
         ActivationCoordinator activation([](std::uintptr_t hwnd) { return hwnd; });
         auto service = std::make_unique<QuickSwitchService>(activation);
         QSignalSpy captured(service.get(), &QuickSwitchService::inputCaptured);
+        QSignalSpy logic(service.get(), &QuickSwitchService::logicShortcutPressed);
+        service->updateLogicShortcuts({{quickSwitchKeyboardKey(VK_F5, false), 0, 0, 1}});
+        service->impl_->foregroundEveWindow = [] { return reinterpret_cast<HWND>(quintptr{123}); };
+        keyboardEvent(*service->impl_, WM_KEYDOWN, VK_F5);
+        keyboardEvent(*service->impl_, WM_KEYUP, VK_F5);
         service->impl_->postInputCaptured(QStringLiteral("Mouse4"));
         QCOMPARE(captured.count(), 0);
+        QCOMPARE(logic.count(), 0);
         service.reset();
         QCoreApplication::processEvents();
         QCOMPARE(captured.count(), 0);
+        QCOMPARE(logic.count(), 0);
 #else
         QSKIP("Windows input implementation");
 #endif

@@ -19,6 +19,8 @@ public:
     void attach(const QString& id, ReplicaColorLogicTarget* target);
     void detach(const QString& id);
     QString idForTarget(const ReplicaColorLogicTarget* target) const;
+    [[nodiscard]] bool ruleActive(int number) const { return !stopped_ && engine_.ruleActive(number); }
+    void transitionRules(const QSet<int>& stop, const QSet<int>& start);
     void setMode(DesktopPetMode mode);
     void stop();
 signals:

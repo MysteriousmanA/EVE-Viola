@@ -4,11 +4,14 @@
 
 #ifdef Q_OS_WIN
 
+#include "features/quick_switch/quick_switch_config.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 
+#include <QHash>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -31,6 +34,7 @@ struct QuickSwitchService::Impl {
     enum class KeyState : std::uint8_t {
         Up,
         PassedThrough,
+        LogicPassedThrough,
         Consumed,
         Captured,
         TriggerPending,
@@ -61,6 +65,11 @@ struct QuickSwitchService::Impl {
 
     void postSwitch(bool next, HWND foreground);
 
+    using LogicChord = QPair<int, int>; // Keyboard identity and Qt modifiers.
+    using LogicBindings = QHash<LogicChord, LogicShortcut>;
+    void postLogicShortcut(LogicChord chord, const LogicShortcut& shortcut, HWND foreground);
+    int physicalModifiers() const;
+
     void postTriggerHoldStarted(quint64 sessionId, HWND foreground);
 
     void postTriggerHoldEnded(
@@ -75,6 +84,10 @@ struct QuickSwitchService::Impl {
     void signalReady(bool success, QString error = {});
 
     static bool isEveClientWindow(HWND hwnd);
+    HWND (*foregroundEveWindow)() = [] {
+        const HWND foreground = GetForegroundWindow();
+        return isEveClientWindow(foreground) ? foreground : nullptr;
+    };
 
     int mouseDirection(int token) const;
 
@@ -122,6 +135,8 @@ struct QuickSwitchService::Impl {
     std::atomic<std::uint8_t> switchKeys{0};
     std::atomic<std::uint32_t> switchMappingVersion{0};
     std::atomic<int> triggerSwitchKeyIndex{VK_SPACE * 2};
+    std::atomic<std::shared_ptr<const LogicBindings>> logicBindings;
+    std::array<bool, 256> physicalKeys{};
     std::array<std::atomic<std::int8_t>, kKeyboardIdentityCount> keyboardDirections{};
     std::array<KeyState, kKeyboardIdentityCount> keyStates{};
     std::array<bool, kKeyboardIdentityCount> keyboardPressedStates{};

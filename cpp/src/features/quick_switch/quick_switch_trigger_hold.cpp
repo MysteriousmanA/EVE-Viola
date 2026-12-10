@@ -110,8 +110,8 @@ std::optional<LRESULT> QuickSwitchService::Impl::processTriggerKeyboardEvent(
             return callNext();
         }
 
-        const HWND foreground = GetForegroundWindow();
-        if (!isEveClientWindow(foreground)) {
+        const HWND foreground = foregroundEveWindow();
+        if (!foreground) {
             state = KeyState::PassedThrough;
             return callNext();
         }

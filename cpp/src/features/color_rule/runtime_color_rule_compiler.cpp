@@ -52,6 +52,11 @@ RuntimeColorRules RuntimeColorRuleCompiler::compile(const QList<QList<ColorRule>
             result.rules.last().number = runtimeNumber;
         }
 
+        auto& numbers = result.chainNumbers.emplaceBack();
+        for (const auto& rule : chain) {
+            numbers.insert(rule.definitionNumber, runtimeNumbers.value(rule.number));
+        }
+
         // Every target in this chain now has a runtime number, including shared rules.
         for (auto index = firstNewRule; index < result.rules.size(); ++index) {
             auto& rule = result.rules[index];

@@ -27,7 +27,7 @@ LRESULT QuickSwitchService::Impl::processInputEvent(
         if (state == KeyState::Consumed || state == KeyState::Captured) {
             return 1;
         }
-        if (state == KeyState::PassedThrough) {
+        if (state == KeyState::PassedThrough || state == KeyState::LogicPassedThrough) {
             return callNext();
         }
 
@@ -42,8 +42,8 @@ LRESULT QuickSwitchService::Impl::processInputEvent(
             return callNext();
         }
 
-        const HWND foreground = GetForegroundWindow();
-        if (!isEveClientWindow(foreground)) {
+        const HWND foreground = foregroundEveWindow();
+        if (!foreground) {
             state = KeyState::PassedThrough;
             return callNext();
         }

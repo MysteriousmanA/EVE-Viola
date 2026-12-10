@@ -201,6 +201,19 @@ void WindowColorLogicRuntime::scheduleExpiry()
     const auto delay = std::clamp<qint64>(*next - clock_.elapsed(), 0, std::numeric_limits<int>::max());
     timer_.start(static_cast<int>(delay));
 }
+void WindowColorLogicRuntime::transitionRules(const QSet<int>& stop, const QSet<int>& start)
+{
+    if (stopped_) { return; }
+    const auto changed = engine_.transitionRules(stop, start);
+    if (changed.isEmpty()) { return; }
+    for (auto token : pending_.keys()) {
+        if (changed.contains(pending_.value(token).rule.number)) { cancel(token); }
+    }
+    triggeredRules_.subtract(changed);
+    syncSampling();
+    refresh();
+}
+
 void WindowColorLogicRuntime::toggleRulesForWindow(const QString& id)
 {
     const auto pair = middleClickSwitches_.value(id);

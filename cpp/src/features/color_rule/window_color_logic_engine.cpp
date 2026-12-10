@@ -177,6 +177,37 @@ void WindowColorLogicEngine::complete(quint64 token, bool succeeded)
     }
 }
 void WindowColorLogicEngine::suppress(quint64 token) { complete(token, false); }
+void WindowColorLogicEngine::State::setActive(bool enabled)
+{
+    active = enabled;
+    met = false;
+    replay = false;
+    pending = 0;
+}
+
+QSet<int> WindowColorLogicEngine::transitionRules(const QSet<int>& stop, const QSet<int>& start)
+{
+    // Validate both ends before stopping anything. An empty source starts rules
+    // independently. A specified source must still be running.
+    for (int number : stop) {
+        if (!ruleActive(number) || start.contains(number)) { return {}; }
+    }
+    for (int number : start) {
+        if (!stateIndexes_.contains(number)) { return {}; }
+    }
+    QSet<int> changed;
+    for (int number : stop) {
+        states_[stateIndexes_.value(number)].setActive(false);
+        changed.insert(number);
+    }
+    for (int number : start) {
+        if (ruleActive(number)) { continue; } // Preserve pending feedback and trigger edges.
+        states_[stateIndexes_.value(number)].setActive(true);
+        changed.insert(number);
+    }
+    return changed;
+}
+
 bool WindowColorLogicEngine::toggleRules(int firstRule, int secondRule)
 {
     if (firstRule <= 0 || secondRule <= 0 || firstRule == secondRule) { return false; }
@@ -188,12 +219,8 @@ bool WindowColorLogicEngine::toggleRules(int firstRule, int secondRule)
     }
     if (!first || !second || (!first->active && !second->active)) { return false; }
     const bool activateSecond = first->active;
-    for (State* state : {first, second}) {
-        state->active = state == second ? activateSecond : !activateSecond;
-        state->met = false;
-        state->replay = false;
-        state->pending = 0;
-    }
+    first->setActive(!activateSecond);
+    second->setActive(activateSecond);
     return true;
 }
 bool WindowColorLogicEngine::pending(const WindowLogicTrigger& trigger) const

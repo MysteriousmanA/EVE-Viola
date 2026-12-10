@@ -1,5 +1,7 @@
 #include "ui/main_window.h"
 #include "config/logic_binding_keys.h"
+#include "features/color_rule/logic_binding_plan.h"
+#include "features/color_rule/logic_binding_source.h"
 #include "ui/logic_binding_runtime.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/replica_restore_coordinator.h"
@@ -7,6 +9,7 @@
 #include "platform/window_catalog.h"
 #include <QHash>
 #include <QScopedValueRollback>
+#include <algorithm>
 #include <utility>
 
 QWidget* MainWindow::buildLogicListPage()
@@ -57,6 +60,61 @@ QWidget* MainWindow::buildLogicListPage()
         });
     connect(logicListPage_, &LogicListPage::refreshRequested, this, [this] { refreshLogicBindings(true); });
     return logicListPage_;
+}
+
+void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source)
+{
+    if (closing_ || refreshingLogicBindings_ || replicaRestore_->inProgress()) { return; }
+    using Transition = LogicBindingRuntime::Transition;
+    QSet<QString> ended;
+    auto result = logicBindingRuntime_->transition(fromRule, toRule, source, ended);
+    if (result == Transition::Ignored) { return; }
+
+    bool bindingsChanged = false;
+    if (result == Transition::MissingTarget) {
+        // Starting an independent rule uses the same binding and window setup
+        // as the logic list. Keep the source running until the target is ready.
+        QList<WindowInfo> sources;
+        try { sources = windowCatalog_->windows(true); }
+        catch (const NativeException&) { return; }
+        const auto account = std::ranges::find(sources, source, &WindowInfo::hwnd);
+        if (account == sources.end() || account->title.isEmpty()
+            || disabledColorLogicAccounts_.contains(account->title)) { return; }
+        LogicBindingConfig target;
+        target.ruleNumber = toRule;
+        target.sourceTitle = account->title;
+        target.sourceProcessName = account->processName;
+        if (!resolveLogicBindingSource(target, sources)
+            || !planLogicBinding(target, config_.colorRules, colorLogicTemplates(), 1).error.isEmpty()) {
+            return;
+        }
+        const auto previous = config_.logicBindings;
+        const int existing = logicBindingOwners(previous).value(logicBindingKey(target), -1);
+        if (existing >= 0) { config_.logicBindings[existing].enabled = true; }
+        else { config_.logicBindings.append(target); }
+        refreshLogicBindings(false, true);
+        result = logicBindingRuntime_->transition(fromRule, toRule, source, ended);
+        if (result != Transition::Applied) {
+            config_.logicBindings = previous;
+            refreshLogicBindings();
+            return;
+        }
+        bindingsChanged = true;
+    }
+
+    // A jump within the same binding keeps its entry rule. Only disable a
+    // binding when the shortcut ended its last active rule.
+    if (!ended.isEmpty()) {
+        for (auto& binding : config_.logicBindings) {
+            if (ended.contains(binding.id)) { binding.enabled = false; }
+        }
+        refreshLogicBindings();
+        bindingsChanged = true;
+    }
+    if (bindingsChanged) {
+        schedulePersistReplicas();
+        setupGameRestoreMonitoring();
+    }
 }
 
 void MainWindow::refreshLogicBindings(bool force, bool createMissing)

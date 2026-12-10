@@ -33,6 +33,22 @@ void QuickSwitchService::Impl::postSwitch(bool next, HWND foreground)
         Qt::QueuedConnection);
 }
 
+void QuickSwitchService::Impl::postLogicShortcut(
+    LogicChord chord, const LogicShortcut& shortcut, HWND foreground)
+{
+    const quintptr hwnd = reinterpret_cast<quintptr>(foreground);
+    QMetaObject::invokeMethod(
+        owner,
+        [this, chord, shortcut, hwnd] {
+            // A binding may have been removed or reassigned while the event was queued.
+            const auto bindings = logicBindings.load(std::memory_order_acquire);
+            if (bindings && bindings->value(chord) == shortcut) {
+                emit owner->logicShortcutPressed(shortcut.fromRule, shortcut.toRule, hwnd);
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 void QuickSwitchService::Impl::postTriggerHoldStarted(quint64 sessionId, HWND foreground)
 {
     const quintptr hwnd = reinterpret_cast<quintptr>(foreground);

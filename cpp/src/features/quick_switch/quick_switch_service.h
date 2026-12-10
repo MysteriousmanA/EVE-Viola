@@ -9,6 +9,7 @@
 inline constexpr int kTriggerSwitchHoldDurationMs = 300;
 
 class ActivationCoordinator;
+struct LogicShortcut;
 
 class QuickSwitchService final : public QObject {
     Q_OBJECT
@@ -26,6 +27,7 @@ public:
         const QString& triggerSwitchKey);
     void updateKeys(const QStringList& previousKeys, const QStringList& nextKeys);
     void updateTriggerSwitchKey(const QString& key);
+    void updateLogicShortcuts(const QList<LogicShortcut>& shortcuts);
     void beginCapture();
     void cancelCapture();
     void stop();
@@ -34,6 +36,7 @@ public:
 
 signals:
     void switchRequested(bool next, quintptr foregroundHwnd);
+    void logicShortcutPressed(int fromRule, int toRule, quintptr foregroundHwnd);
     void triggerSwitchHoldStarted(quint64 sessionId, quintptr foregroundHwnd);
     void triggerSwitchHoldEnded(
         quint64 sessionId,
