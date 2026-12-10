@@ -155,17 +155,27 @@ void QuickFunctionKeysPage::buildLogicShortcuts(QVBoxLayout *layout)
     keyRow->addStretch();
     form->addRow(QStringLiteral("主键"), keyRow);
 
-    const auto addRuleChoice = [&](const QString &label, const QString &name) {
+    const auto makeRuleChoice = [&](const QString &name) {
         auto *choice = new ReplicaRowUi::ScrollPassthroughCombo(panel);
         choice->setObjectName(name);
         choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         choice->setPlaceholderText(QStringLiteral("请选择逻辑"));
-        form->addRow(label, choice);
         connect(choice, &QComboBox::currentIndexChanged, this, &QuickFunctionKeysPage::updateShortcutEditor);
         return choice;
     };
-    fromRule_ = addRuleChoice(QStringLiteral("起始逻辑"), QStringLiteral("logicShortcutFromRule"));
-    toRule_ = addRuleChoice(QStringLiteral("切换至"), QStringLiteral("logicShortcutToRule"));
+    auto *fromRow = new QHBoxLayout;
+    fromRule_ = makeRuleChoice(QStringLiteral("logicShortcutFromRule"));
+    requireTriggered_ = new QCheckBox(QStringLiteral("需要触发状态"), panel);
+    requireTriggered_->setObjectName(QStringLiteral("logicShortcutRequireTriggered"));
+    requireTriggered_->setToolTip(QStringLiteral(
+        "勾选后，仅当前台账号的起始逻辑已触发且条件仍成立时，按键才会切换或停止。"));
+    fromRow->addWidget(fromRule_, 1);
+    fromRow->addWidget(requireTriggered_);
+    auto *fromLabel = new QLabel(QStringLiteral("起始逻辑"), panel);
+    fromLabel->setBuddy(fromRule_);
+    form->addRow(fromLabel, fromRow);
+    toRule_ = makeRuleChoice(QStringLiteral("logicShortcutToRule"));
+    form->addRow(QStringLiteral("切换至"), toRule_);
     section->addLayout(form);
 
     auto *actionsRow = new QWidget(panel);
@@ -215,11 +225,15 @@ LogicShortcut QuickFunctionKeysPage::pendingShortcut() const
     for (auto *button : modifiers_->buttons()) {
         if (button->isChecked()) { modifiers |= modifiers_->id(button); }
     }
-    return {logicKey_, modifiers, fromRule_->currentData().toInt(), toRule_->currentData().toInt()};
+    return {logicKey_, modifiers, fromRule_->currentData().toInt(), toRule_->currentData().toInt(),
+            requireTriggered_->isChecked()};
 }
 
 void QuickFunctionKeysPage::updateShortcutEditor()
 {
+    const bool hasSource = fromRule_->currentData().toInt() > 0;
+    requireTriggered_->setEnabled(hasSource);
+    if (!hasSource) { requireTriggered_->setChecked(false); }
     const auto pending = pendingShortcut();
     logicKeyLabel_->setText(pending.key.isEmpty() ? QStringLiteral("未选择") : keyLabel(pending.key));
     const bool used = std::ranges::any_of(std::as_const(shortcuts_), [&pending](const LogicShortcut &shortcut) {
@@ -256,8 +270,10 @@ void QuickFunctionKeysPage::refreshShortcutList()
             if (shortcut.modifiers & modifiers_->id(button)) { keys.append(button->text()); }
         }
         keys.append(keyLabel(shortcut.key));
+        auto source = ruleLabel(shortcut.fromRule);
+        if (shortcut.requireTriggered) { source += QStringLiteral("（需要触发状态）"); }
         const auto text = keys.join(QLatin1Char('+')) + QStringLiteral("    ")
-            + ruleLabel(shortcut.fromRule) + QStringLiteral("  →  ") + ruleLabel(shortcut.toRule);
+            + source + QStringLiteral("  →  ") + ruleLabel(shortcut.toRule);
         auto *entry = new QListWidgetItem(text, shortcutList_);
         entry->setToolTip(text);
     }

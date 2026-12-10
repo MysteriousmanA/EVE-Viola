@@ -58,6 +58,15 @@ bool WindowColorLogicEngine::conditionMet(int number, qint64 now) const
     return index != stateIndexes_.cend() && conditionMet(states_.at(index.value()), now);
 }
 
+bool WindowColorLogicEngine::ruleTriggered(int number, qint64 now) const
+{
+    const auto index = stateIndexes_.constFind(number);
+    if (index == stateIndexes_.cend()) { return false; }
+    const auto& state = states_.at(index.value());
+    // A key press can arrive before the expiry timer is delivered.
+    return state.match == Match::Triggered && conditionMet(state, now);
+}
+
 bool WindowColorLogicEngine::conditionMet(const State& state, qint64 now) const
 {
     if (!state.active || state.conditions.isEmpty()) { return false; }
@@ -76,7 +85,7 @@ void WindowColorLogicEngine::refreshConditions(qint64 now)
 {
     for (auto& state : states_) {
         const bool met = conditionMet(state, now);
-        if (!met) { state.met = false; state.replay = false; }
+        if (!met) { state.match = Match::None; state.replay = false; }
     }
 }
 
@@ -104,10 +113,13 @@ QList<WindowLogicTrigger> WindowColorLogicEngine::observe(const QString& id,
     QList<WindowLogicTrigger> result;
     for (const auto index : input->rules) {
         auto& state = states_[index];
-        const bool met = conditionMet(state, now);
-        const bool trigger = met && !state.pending && (!state.met || state.replay);
-        state.met = met;
-        if (!met) { state.replay = false; }
+        if (!conditionMet(state, now)) {
+            state.match = Match::None;
+            state.replay = false;
+            continue;
+        }
+        const bool trigger = !state.pending && (state.match == Match::None || state.replay);
+        if (state.match == Match::None) { state.match = Match::Matched; }
         if (trigger) {
             if (!state.tryRecordTrigger(now)) {
                 // Edge-only alerts are dropped. Loops and jumps may act on a
@@ -116,6 +128,7 @@ QList<WindowLogicTrigger> WindowColorLogicEngine::observe(const QString& id,
                     && state.rule.postTriggerAction != PostTriggerAction::ReverseWait;
                 continue;
             }
+            state.match = Match::Triggered;
             state.replay = false;
             state.pending = ++nextToken_;
             if (!notificationOnly) { ++state.count; }
@@ -151,7 +164,7 @@ void WindowColorLogicEngine::resetObservations()
 {
     samples_.clear();
     for (auto& state : states_) {
-        state.met = false; state.replay = false; state.pending = 0;
+        state.match = Match::None; state.replay = false; state.pending = 0;
     }
 }
 
@@ -161,18 +174,18 @@ void WindowColorLogicEngine::complete(quint64 token, bool succeeded)
     for (auto& state : states_) {
         if (!token || state.pending != token) { continue; }
         state.pending = 0;
-        if (!succeeded || !state.met) { state.replay = false; return; }
-        if (state.rule.postTriggerAction == PostTriggerAction::Loop) { state.replay = state.met; }
+        if (!succeeded || state.match == Match::None) { state.replay = false; return; }
+        if (state.rule.postTriggerAction == PostTriggerAction::Loop) { state.replay = true; }
         if (state.rule.postTriggerAction == PostTriggerAction::Jump) {
             jump = state.rule.jumpToRule;
             state.active = false;
-            state.met = false;
+            state.match = Match::None;
         }
         break;
     }
     if (jump > 0) {
         for (auto& state : states_) {
-            if (state.rule.number == jump) { state.active = true; state.met = false; state.replay = false; }
+            if (state.rule.number == jump) { state.active = true; state.match = Match::None; state.replay = false; }
         }
     }
 }
@@ -180,7 +193,7 @@ void WindowColorLogicEngine::suppress(quint64 token) { complete(token, false); }
 void WindowColorLogicEngine::State::setActive(bool enabled)
 {
     active = enabled;
-    met = false;
+    match = Match::None;
     replay = false;
     pending = 0;
 }

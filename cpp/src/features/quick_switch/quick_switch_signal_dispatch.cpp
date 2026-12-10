@@ -43,7 +43,7 @@ void QuickSwitchService::Impl::postLogicShortcut(
             // A binding may have been removed or reassigned while the event was queued.
             const auto bindings = logicBindings.load(std::memory_order_acquire);
             if (bindings && bindings->value(chord) == shortcut) {
-                emit owner->logicShortcutPressed(shortcut.fromRule, shortcut.toRule, hwnd);
+                emit owner->logicShortcutPressed(shortcut.fromRule, shortcut.toRule, hwnd, shortcut.requireTriggered);
             }
         },
         Qt::QueuedConnection);

@@ -62,12 +62,19 @@ QWidget* MainWindow::buildLogicListPage()
     return logicListPage_;
 }
 
-void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source)
+void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source, bool requireTriggered)
 {
     if (closing_ || refreshingLogicBindings_ || replicaRestore_->inProgress()) { return; }
     using Transition = LogicBindingRuntime::Transition;
+    // Adding a target can change a shared window's sampled colors and invalidate
+    // its last sample. Keep the matches from this press, but recheck live bindings.
+    std::optional<QSet<int>> allowedSources;
+    if (requireTriggered && fromRule > 0) {
+        allowedSources = logicBindingRuntime_->triggeredSources(fromRule, source);
+        if (allowedSources->isEmpty()) { return; }
+    }
     QSet<QString> ended;
-    auto result = logicBindingRuntime_->transition(fromRule, toRule, source, ended);
+    auto result = logicBindingRuntime_->transition(fromRule, toRule, source, allowedSources, ended);
     if (result == Transition::Ignored) { return; }
 
     bool bindingsChanged = false;
@@ -93,7 +100,7 @@ void MainWindow::applyLogicShortcut(int fromRule, int toRule, quintptr source)
         if (existing >= 0) { config_.logicBindings[existing].enabled = true; }
         else { config_.logicBindings.append(target); }
         refreshLogicBindings(false, true);
-        result = logicBindingRuntime_->transition(fromRule, toRule, source, ended);
+        result = logicBindingRuntime_->transition(fromRule, toRule, source, allowedSources, ended);
         if (result != Transition::Applied) {
             config_.logicBindings = previous;
             refreshLogicBindings();

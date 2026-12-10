@@ -153,7 +153,7 @@ private:
     QList<ReplicaConfig> colorLogicTemplates() const;
     QWidget* buildLogicListPage();
     void refreshLogicBindings(bool force = false, bool createMissing = false);
-    void applyLogicShortcut(int fromRule, int toRule, quintptr source);
+    void applyLogicShortcut(int fromRule, int toRule, quintptr source, bool requireTriggered);
     void persistConfiguration();
 
     NativeGateway& gateway_;

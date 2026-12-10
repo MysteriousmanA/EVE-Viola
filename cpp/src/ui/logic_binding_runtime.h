@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <QObject>
 #include <QHash>
 #include <QStringList>
@@ -19,7 +20,9 @@ public:
     QHash<QString, QString> statuses() const { return statuses_; }
     QList<ReplicaWindow*> windowsForBinding(const QString& id) const;
     enum class Transition { Ignored, MissingTarget, Applied };
+    [[nodiscard]] QSet<int> triggeredSources(int fromRule, quintptr source) const;
     [[nodiscard]] Transition transition(int fromRule, int toRule, quintptr source,
+                                        const std::optional<QSet<int>>& allowedSources,
                                         QSet<QString>& endedBindings);
     void stop();
 private:

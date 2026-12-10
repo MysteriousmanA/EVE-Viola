@@ -97,8 +97,20 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     }
 }
 
+QSet<int> LogicBindingRuntime::triggeredSources(int fromRule, quintptr source) const
+{
+    QSet<int> result;
+    for (auto it = bindingRuleNumbers_.cbegin(); it != bindingRuleNumbers_.cend(); ++it) {
+        if (resolved_.value(it.key()).hwnd != source) { continue; }
+        const int current = it->value(fromRule);
+        if (current && logic_.ruleTriggered(current)) { result.insert(current); }
+    }
+    return result;
+}
+
 LogicBindingRuntime::Transition LogicBindingRuntime::transition(
-    int fromRule, int toRule, quintptr source, QSet<QString>& endedBindings)
+    int fromRule, int toRule, quintptr source, const std::optional<QSet<int>>& allowedSources,
+    QSet<QString>& endedBindings)
 {
     endedBindings.clear();
     const bool legacy = fromRule == kLegacyAnyLogicRule;
@@ -129,7 +141,7 @@ LogicBindingRuntime::Transition LogicBindingRuntime::transition(
             }
             continue;
         }
-        if (current && logic_.ruleActive(current)) {
+        if (current && (!allowedSources || allowedSources->contains(current)) && logic_.ruleActive(current)) {
             stop.insert(current);
             affected.append(it.key());
         }

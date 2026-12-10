@@ -100,7 +100,8 @@ void parseQuickSwitchConfig(const QJsonObject& object, QuickSwitchConfig& config
                           shortcut.value(QStringLiteral("modifiers")).toInt(-1),
                           legacy ? kLegacyAnyLogicRule : from.toInt(invalidRule),
                           legacy ? shortcut.value(QStringLiteral("ruleNumber")).toInt(invalidRule)
-                                 : to.toInt(invalidRule)});
+                                 : to.toInt(invalidRule),
+                          shortcut.value(QStringLiteral("requireTriggered")).toBool()});
     }
     config.logicShortcuts = normalizeLogicShortcuts(shortcuts);
 
@@ -145,6 +146,7 @@ QJsonObject quickSwitchConfigToJson(const QuickSwitchConfig& config)
             {QStringLiteral("modifiers"), shortcut.modifiers},
             {QStringLiteral("fromRule"), shortcut.fromRule},
             {QStringLiteral("toRule"), shortcut.toRule},
+            {QStringLiteral("requireTriggered"), shortcut.requireTriggered},
         });
     }
     QJsonArray accounts;

@@ -181,7 +181,9 @@ private slots:
         auto t = e.observe("A", {10, 2, 0}, 101, 100);
         QCOMPARE(t.size(), 1);
         e.complete(t.first().token, true);
+        QVERIFY(e.ruleTriggered(1, 101));
         e.invalidate("B", 102);
+        QVERIFY(!e.ruleTriggered(1, 102));
         QVERIFY(!e.conditionMet(1, 102));
         QVERIFY(e.observe("A", {10, 2, 0}, 103, 100).isEmpty());
         QCOMPARE(e.observe("B", {10, 0, 0}, 104, 100).size(), 1);
@@ -199,6 +201,8 @@ private slots:
         QCOMPARE(engine.nextExpiry().value_or(-1), 100);
         engine.expire(99);
         QVERIFY(engine.conditionMet(1, 99));
+        QVERIFY(engine.ruleTriggered(1, 99));
+        QVERIFY(!engine.ruleTriggered(1, 100)); // The expiry timer has not run yet.
         QCOMPARE(engine.observe("A", {10, 2, 0}, 100, 500).size(), 1);
         QCOMPARE(engine.nextExpiry().value_or(-1), 301);
         engine.expire(301);
@@ -263,10 +267,13 @@ private slots:
         QCOMPARE(cross(1000), 1);
         QCOMPARE(cross(31000), 1);
         QCOMPARE(cross(60999), 0);
+        QVERIFY(engine.conditionMet(1, 60999));
+        QVERIFY(!engine.ruleTriggered(1, 60999));
         QCOMPARE(engine.triggerCount(1), 2);
         // Reverse wait never delivers a blocked crossing late.
         QVERIFY(engine.observe("A", {10, 2, 0}, 61000, 70000).isEmpty());
         QCOMPARE(cross(61001), 1);
+        QVERIFY(engine.ruleTriggered(1, 61001));
         QCOMPARE(cross(90998), 0);
         QCOMPARE(cross(91000), 1);
         QCOMPARE(engine.triggerCount(1), 4);

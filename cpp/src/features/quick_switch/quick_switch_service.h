@@ -36,7 +36,7 @@ public:
 
 signals:
     void switchRequested(bool next, quintptr foregroundHwnd);
-    void logicShortcutPressed(int fromRule, int toRule, quintptr foregroundHwnd);
+    void logicShortcutPressed(int fromRule, int toRule, quintptr foregroundHwnd, bool requireTriggered = false);
     void triggerSwitchHoldStarted(quint64 sessionId, quintptr foregroundHwnd);
     void triggerSwitchHoldEnded(
         quint64 sessionId,

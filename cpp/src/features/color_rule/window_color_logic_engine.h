@@ -25,6 +25,7 @@ public:
     bool toggleRules(int firstRule, int secondRule);
     [[nodiscard]] QSet<int> transitionRules(const QSet<int>& stop, const QSet<int>& start);
     bool conditionMet(int ruleNumber, qint64 now) const;
+    bool ruleTriggered(int ruleNumber, qint64 now) const;
     bool ruleActive(int ruleNumber) const;
     bool pending(const WindowLogicTrigger& trigger) const;
     [[nodiscard]] bool watches(const QString& replicaId) const { return inputs_.contains(replicaId); }
@@ -37,10 +38,13 @@ private:
         QString replicaId;
         std::optional<CompiledColorCondition> condition;
     };
+    // A continuous match may have been rate-limited, or its feedback may
+    // already have finished. Only an actual trigger qualifies a shortcut.
+    enum class Match { None, Matched, Triggered };
     struct State {
         ColorRule rule;
         bool active{};
-        bool met{};
+        Match match{};
         bool replay{};
         quint64 pending{};
         int count{};

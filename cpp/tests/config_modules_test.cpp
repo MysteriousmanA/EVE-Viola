@@ -158,9 +158,9 @@ private slots:
     {
         QuickSwitchConfig config;
         config.logicShortcuts = {
-            {"keyboardvk:52:0", Qt::ShiftModifier, 0, 8},
+            {"keyboardvk:52:0", Qt::ShiftModifier, 0, 8, true},
             {"KeyboardVK:52:0", Qt::ShiftModifier, 3, 9},
-            {"KeyboardVK:52:0", Qt::ControlModifier | Qt::AltModifier, 8, 9},
+            {"KeyboardVK:52:0", Qt::ControlModifier | Qt::AltModifier, 8, 9, true},
             {"PageDown", 0, 7, 0},
             {"Mouse4", 0, 0, 2}, {"KeyboardVK:a0:0", 0, 0, 3},
             {"KeyboardVK:5b:1", 0, 0, 3}, {"PageUp", -1, 0, 4},
@@ -170,7 +170,7 @@ private slots:
         };
         const QList<LogicShortcut> expected{
             {"KeyboardVK:52:0", Qt::ShiftModifier, 0, 8},
-            {"KeyboardVK:52:0", Qt::ControlModifier | Qt::AltModifier, 8, 9},
+            {"KeyboardVK:52:0", Qt::ControlModifier | Qt::AltModifier, 8, 9, true},
             {"PageDown", 0, 7, 0}
         };
         const auto json = quickSwitchConfigToJson(config);

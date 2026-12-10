@@ -86,6 +86,7 @@ QList<LogicShortcut> normalizeLogicShortcuts(const QList<LogicShortcut>& shortcu
         const auto chord = qMakePair(shortcut.key, shortcut.modifiers);
         if (seen.contains(chord)) { continue; }
         seen.insert(chord);
+        if (shortcut.fromRule <= 0) { shortcut.requireTriggered = false; }
         result.append(shortcut);
     }
     return result;

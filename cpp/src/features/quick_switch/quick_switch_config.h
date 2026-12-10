@@ -24,6 +24,7 @@ struct LogicShortcut {
     int modifiers{}; // Qt keyboard modifier mask, independent of left/right keys.
     int fromRule{}; // Zero starts the target. Only legacy bindings use -1.
     int toRule{};   // Zero ends the source.
+    bool requireTriggered{};
 
     bool operator==(const LogicShortcut&) const = default;
 };

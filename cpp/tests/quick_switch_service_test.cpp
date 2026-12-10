@@ -307,7 +307,7 @@ private slots:
         const auto space = quickSwitchKeyboardKey(VK_SPACE, false);
         service.updateKeys({space}, {});
         service.updateTriggerSwitchKey(space);
-        service.updateLogicShortcuts({{space, 0, 0, 7}, {space, Qt::ControlModifier, 7, 8}});
+        service.updateLogicShortcuts({{space, 0, 0, 7}, {space, Qt::ControlModifier, 7, 8, true}});
         QSignalSpy logic(&service, &QuickSwitchService::logicShortcutPressed);
         QSignalSpy switched(&service, &QuickSwitchService::switchRequested);
         QSignalSpy held(&service, &QuickSwitchService::triggerSwitchHoldStarted);
@@ -327,8 +327,10 @@ private slots:
         QCOMPARE(logic.first()[0].toInt(), 0);
         QCOMPARE(logic.first()[1].toInt(), 7);
         QCOMPARE(logic.first()[2].value<quintptr>(), quintptr{123});
+        QVERIFY(!logic.first()[3].toBool());
         QCOMPARE(logic.last()[0].toInt(), 7);
         QCOMPARE(logic.last()[1].toInt(), 8);
+        QVERIFY(logic.last()[3].toBool());
         QCOMPARE(switched.count(), 0);
         QCOMPARE(held.count(), 0);
 

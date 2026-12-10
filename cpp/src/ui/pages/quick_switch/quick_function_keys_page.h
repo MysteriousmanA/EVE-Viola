@@ -46,6 +46,7 @@ class QuickFunctionKeysPage final : public KeyCapturePage
     QPushButton *listenLogicKey_{};
     QLabel *logicKeyLabel_{};
     QComboBox *fromRule_{};
+    QCheckBox *requireTriggered_{};
     QComboBox *toRule_{};
     QPushButton *addShortcut_{};
     QLabel *shortcutHint_{};
