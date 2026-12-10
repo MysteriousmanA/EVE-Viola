@@ -3977,6 +3977,74 @@ private slots:
         QCOMPARE(saved.quickSwitch.triggerSwitchKey, QStringLiteral("KeyboardVK:70:0"));
     }
 
+    void multiAccountMembershipTogglesAcrossTheWholeCell()
+    {
+        QuickSwitchPage page;
+        page.setAccounts({QStringLiteral("EVE - A")}, {});
+        page.resize(800, 700);
+        page.show();
+        auto* table = page.findChild<QTableWidget*>(QStringLiteral("accountsTable"));
+        auto* members = page.findChild<QTableWidget*>(QStringLiteral("cycleMembersTable"));
+        QVERIFY(table && members);
+        QSignalSpy changed(&page, &QuickSwitchPage::cycleGroupChanged);
+        auto* cell = table->item(0, 0);
+        QVERIFY(cell);
+        const auto rect = table->visualItemRect(cell);
+        QVERIFY(table->viewport()->rect().contains(rect));
+
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, rect.bottomRight() - QPoint(1, 1));
+        QCOMPARE(cell->checkState(), Qt::Checked);
+        QCOMPARE(members->rowCount(), 1);
+        QCOMPARE(changed.count(), 1);
+
+        QTest::mouseClick(table->viewport(), Qt::RightButton, {}, rect.center());
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, table->visualItemRect(table->item(0, 1)).center());
+        QCOMPARE(changed.count(), 1);
+
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, rect.topLeft() + QPoint(1, 1));
+        QCOMPARE(cell->checkState(), Qt::Unchecked);
+        QCOMPARE(members->rowCount(), 0);
+        QCOMPARE(changed.count(), 2);
+
+        QTest::keyClick(table, Qt::Key_Space);
+        QCOMPARE(cell->checkState(), Qt::Checked);
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, rect.center());
+        QCOMPARE(cell->checkState(), Qt::Unchecked);
+        QCOMPARE(changed.count(), 4);
+    }
+
+    void multiAccountMembershipBackgroundFollowsEditedGroup()
+    {
+        QuickSwitchPage page;
+        page.setStyleSheet(kAppStyle);
+        QuickSwitchConfig config;
+        config.cycleGroups[0].members = {QStringLiteral("EVE - B")};
+        page.setAccounts({QStringLiteral("EVE - A"), QStringLiteral("EVE - B")}, config);
+        page.resize(800, 700);
+        page.show();
+        auto* table = page.findChild<QTableWidget*>(QStringLiteral("accountsTable"));
+        auto* edit = page.findChild<QComboBox*>(QStringLiteral("editCycleGroup"));
+        QVERIFY(table && edit);
+        const auto rect = table->visualItemRect(table->item(1, 0));
+        const auto background = [&] {
+            const auto image = table->viewport()->grab(rect).toImage();
+            return std::pair{image.pixelColor(3, 3), image.pixelColor(image.width() - 4, image.height() - 4)};
+        };
+
+        const auto checked = background();
+        QCOMPARE(checked.first, QColor(11, 116, 102));
+        QCOMPARE(checked.second, checked.first);
+        edit->setCurrentIndex(1);
+        const auto unchecked = background();
+        QVERIFY(unchecked.first != checked.first);
+        QVERIFY(unchecked.second != checked.second);
+        edit->setCurrentIndex(0);
+        QCOMPARE(background(), checked);
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, rect.center());
+        edit->setFocus();
+        QCOMPARE(background(), unchecked);
+    }
+
     void multiAccountPageEditsGroupsIndependentlyAndPersistsTheActiveOrder()
     {
         QTemporaryDir directory;

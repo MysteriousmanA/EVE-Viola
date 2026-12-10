@@ -11,9 +11,11 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -22,6 +24,45 @@ using namespace PageWidgets;
 
 namespace
 {
+class MembershipDelegate final : public QStyledItemDelegate
+{
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        option->features.setFlag(QStyleOptionViewItem::HasCheckIndicator, false);
+        option->features.setFlag(QStyleOptionViewItem::HasDisplay);
+        option->displayAlignment = Qt::AlignCenter;
+        if (option->checkState == Qt::Checked) {
+            option->text = QStringLiteral("✓");
+            option->backgroundBrush = QColor(11, 116, 102);
+            option->palette.setColor(QPalette::Text, Qt::white);
+        } else {
+            option->text.clear();
+        }
+    }
+
+    bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
+                     const QModelIndex &index) override
+    {
+        if (event->type() == QEvent::KeyPress) {
+            return QStyledItemDelegate::editorEvent(event, model, option, index);
+        }
+        if (event->type() != QEvent::MouseButtonRelease || !(index.flags() & Qt::ItemIsEnabled)
+            || !(index.flags() & Qt::ItemIsUserCheckable)) {
+            return false;
+        }
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton || !option.rect.contains(mouse->position().toPoint())) {
+            return false;
+        }
+        const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
+        return model->setData(index, checked ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
+    }
+};
+
 void fitAccountRows(QTableWidget *table)
 {
     table->ensurePolished();
@@ -159,6 +200,7 @@ void QuickSwitchPage::buildAccountControls(QVBoxLayout *layout)
 
     accountsTable_ = new AccountTable(QStringLiteral("accountsTable"),
         {QStringLiteral("加入本组"), QStringLiteral("账号名"), QStringLiteral("昵称（所有组共用）")}, panel);
+    accountsTable_->setItemDelegateForColumn(0, new MembershipDelegate(accountsTable_));
     accountsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     accountsTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     body->addWidget(accountsTable_);
@@ -226,7 +268,7 @@ void QuickSwitchPage::setAccounts(const QStringList &liveWindowTitles, const Qui
     const auto titles = orderedCycleMembers(online, {});
     accountsSummary_->setText(titles.isEmpty()
         ? QStringLiteral("未检测到在线账号。启动客户端后点击“刷新账号”。")
-        : QStringLiteral("%1 个在线账号。勾选即可加入当前编辑组，同一账号可以加入多个组。昵称留空时使用账号名。")
+        : QStringLiteral("%1 个在线账号。点击“加入本组”列可加入或移出当前编辑组，同一账号可以加入多个组。昵称留空时使用账号名。")
               .arg(titles.size()));
 
     const QSignalBlocker tableBlocker(accountsTable_);
