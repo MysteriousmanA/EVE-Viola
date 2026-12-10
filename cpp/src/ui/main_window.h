@@ -36,6 +36,7 @@ class QScrollArea;
 class QScreen;
 class QWidget;
 class QTimer;
+class QTabWidget;
 class QRadioButton;
 class QButtonGroup;
 class QCheckBox;
@@ -104,7 +105,8 @@ private:
 
     void onReplicaClosed(ReplicaId id);
     void closeAllReplicas();
-    void forceQuit();
+    void requestQuit();
+    [[noreturn]] void forceQuit();
     void refreshSummary();
     void updateFlashAggregate();
     [[nodiscard]] ReplicaWindow* createReplica(
@@ -188,6 +190,7 @@ private:
     std::unique_ptr<QuickSwitchService> quickSwitchService_;
     QTimer* persistTimer_{};
     QTimer* replicaOverlapOrderTimer_{};
+    QTabWidget* mainTabs_{};
     QSystemTrayIcon* trayIcon_{};
     QMenu* trayMenu_{};
     bool quitRequested_{false};

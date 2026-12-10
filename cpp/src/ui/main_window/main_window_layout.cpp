@@ -219,7 +219,8 @@ void MainWindow::buildWindowLayout()
     outer->setContentsMargins(16, 12, 16, 12);
     outer->setSpacing(10);
 
-    auto* tabs = new QTabWidget;
+    mainTabs_ = new QTabWidget;
+    auto* tabs = mainTabs_;
     tabs->setObjectName(QStringLiteral("mainTabs"));
     tabs->tabBar()->setExpanding(false);
     tabs->addTab(buildHomePage(), QStringLiteral("首页"));
@@ -262,8 +263,10 @@ void MainWindow::buildWindowLayout()
     auto* forceQuitButton = new QPushButton(QStringLiteral("强制退出"));
     forceQuitButton->setObjectName(QStringLiteral("forceQuitButton"));
     forceQuitButton->setCursor(Qt::PointingHandCursor);
-    forceQuitButton->setToolTip(QStringLiteral("立即退出软件并关闭所有小窗，即使已开启保留到托盘"));
-    connect(forceQuitButton, &QPushButton::clicked, this, &MainWindow::forceQuit);
+    // Mouse activation must not trigger a focused editor's save-on-blur handler.
+    forceQuitButton->setFocusPolicy(Qt::TabFocus);
+    forceQuitButton->setToolTip(QStringLiteral("按下即结束本程序和所有小窗，不保存配置，不等待后台任务。"));
+    connect(forceQuitButton, &QPushButton::pressed, this, &MainWindow::forceQuit);
     bottomLayout->addWidget(forceQuitButton);
     bottomLayout->addStretch(1);
     outer->addWidget(bottomBar, 0);

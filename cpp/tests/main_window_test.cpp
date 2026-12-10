@@ -13,6 +13,7 @@
 #include <QSpinBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QGroupBox>
 #include <QFile>
@@ -29,6 +30,7 @@
 #include <atomic>
 #include <memory>
 #include <QPointer>
+#include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -36,6 +38,7 @@
 #include <QSignalSpy>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSemaphore>
 #include <QSet>
 #include <QTabBar>
 #include <QTabWidget>
@@ -5817,18 +5820,60 @@ private slots:
         QCOMPARE(saved.settings.value(QStringLiteral("mode")).toString(), QStringLiteral("doNotDisturb"));
     }
 
-    void forceQuitButtonClosesEveryReplicaDespiteTray()
+    void forceQuitDuringBlockedCapture_data()
     {
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        const QString path = directory.path();
+        QTest::addColumn<bool>("startNormalQuit");
+        QTest::newRow("direct") << false;
+        QTest::newRow("while-closing") << true;
+    }
+
+    void forceQuitDuringBlockedCapture()
+    {
+        QFETCH(bool, startNormalQuit);
+        // Only click in a child process. The parent must observe actual process exit,
+        // even if the button hides all windows while a worker is still blocked.
+        const auto path = qEnvironmentVariable("VIOLA_FORCE_QUIT_TEST_DIR");
+        if (path.isEmpty()) {
+            QTemporaryDir directory;
+            QVERIFY(directory.isValid());
+            QProcess child;
+            auto env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("VIOLA_FORCE_QUIT_TEST_DIR"), directory.path());
+            child.setProcessEnvironment(env);
+            const auto test = QString::fromLatin1(QTest::currentTestFunction()) + QLatin1Char(':')
+                + QString::fromLatin1(QTest::currentDataTag());
+            child.start(QCoreApplication::applicationFilePath(), {test, "-o", "-,txt"});
+            QVERIFY2(child.waitForFinished(10000), qPrintable(child.errorString()));
+            QElapsedTimer exited;
+            exited.start();
+            QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+            QVERIFY2(child.exitCode() == 0, child.readAllStandardOutput().constData());
+            QFile click(directory.filePath(QStringLiteral("click-ms")));
+            QVERIFY(click.open(QIODevice::ReadOnly));
+            const auto elapsed = exited.msecsSinceReference() - click.readAll().toLongLong();
+            qInfo() << "Force quit to process exit (ms):" << elapsed;
+            QVERIFY(elapsed >= 0 && elapsed < 1000);
+            AppConfig saved;
+            QVERIFY(JsonConfigStore(directory.path()).load(saved));
+            // Only a preceding normal quit should have flushed the pending changes.
+            QCOMPARE(saved.replicas.size(), startNormalQuit ? 2 : 0);
+            return;
+        }
+
         JsonConfigStore store(path);
         AppConfig config;
         config.keepInTray = true;
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
 
-        NativeGateway gateway(functions());
+        static QSemaphore capturing;
+        auto api = functions();
+        api.captureWindow = [](std::uintptr_t, std::int32_t*, std::int32_t*, std::uint8_t**) -> std::int32_t {
+            capturing.release();
+            QThread::sleep(15);
+            return -2;
+        };
+        NativeGateway gateway(api);
         MainWindow manager(gateway, path);
         manager.show();
         auto* forceQuit = manager.findChild<QPushButton*>(QStringLiteral("forceQuitButton"));
@@ -5843,12 +5888,27 @@ private slots:
         QVERIFY(forceQuit->isVisible());
         QVERIFY(forceQuit->height() > 0);
 
+        manager.persistTimer_->setInterval(60000);
         static_cast<void>(manager.createReplica());
         static_cast<void>(manager.createReplica());
         QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
-        QTest::mouseClick(forceQuit, Qt::LeftButton);
-        QCoreApplication::processEvents();
-        QCOMPARE(manager.activeReplicaCount(), std::size_t{0});
+        QVERIFY(manager.persistTimer_->isActive());
+        QVERIFY(manager.statisticsCoordinator_->requestFrame(1, 123) != 0);
+        QVERIFY(capturing.tryAcquire(1, 3000));
+        if (startNormalQuit) {
+            manager.requestQuit();
+            QVERIFY(manager.isVisible());
+            QVERIFY(!tabs->isEnabled());
+        }
+        QVERIFY(forceQuit->isEnabled());
+        QFile click(path + QStringLiteral("/click-ms"));
+        QVERIFY(click.open(QIODevice::WriteOnly));
+        QElapsedTimer clicked;
+        clicked.start();
+        click.write(QByteArray::number(clicked.msecsSinceReference()));
+        click.close();
+        QTest::mousePress(forceQuit, Qt::LeftButton);
+        QFAIL("Force quit must terminate the process on press");
     }
 
     void presetSaveAndLoadRestoresReplicas()

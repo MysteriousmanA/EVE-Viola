@@ -15,9 +15,7 @@ void MainWindow::setupTray()
         auto* showAction = trayMenu_->addAction(QStringLiteral("显示主窗口"));
         auto* quitAction = trayMenu_->addAction(QStringLiteral("退出"));
         connect(showAction, &QAction::triggered, this, &MainWindow::showAndActivate);
-        connect(quitAction, &QAction::triggered, this, [this] {
-            forceQuit();
-        });
+        connect(quitAction, &QAction::triggered, this, &MainWindow::requestQuit);
         connect(trayIcon_, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger

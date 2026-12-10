@@ -4,11 +4,16 @@
 #include "runtime/window_color_logic_runtime.h"
 #include "ui/logic_binding_runtime.h"
 
+#include <cstdlib>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QStatusBar>
 #include <QSystemTrayIcon>
+#include <QTabWidget>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include "features/quick_switch/quick_switch_service.h"
 #include "platform/window_catalog.h"
 #include "ui/account_switch_controller.h"
@@ -52,7 +57,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         windowColorLogicRuntime_->stop();
         closing_ = true;
         replicaRestore_->stop();
-        setEnabled(false);
+        mainTabs_->setEnabled(false);
         persistConfiguration();
         accountSwitchController_->stop();
         quickSwitchService_->stop();
@@ -72,11 +77,20 @@ void MainWindow::closeEvent(QCloseEvent* event)
     if (quitRequested_) { QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit); }
 }
 
-void MainWindow::forceQuit()
+void MainWindow::requestQuit()
 {
     quitRequested_ = true;
     if (trayIcon_ != nullptr) {
         trayIcon_->hide();
     }
     close();
+}
+
+void MainWindow::forceQuit()
+{
+#ifdef Q_OS_WIN
+    // Even DLL teardown can wait on locks held by a stuck capture thread.
+    TerminateProcess(GetCurrentProcess(), EXIT_SUCCESS);
+#endif
+    std::_Exit(EXIT_SUCCESS);
 }
