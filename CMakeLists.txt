@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.24)
-project(eve_viola VERSION 1.3.0 LANGUAGES CXX)
+project(eve_viola VERSION 1.4.0 LANGUAGES CXX)
 
 include(CTest)
 

@@ -47,7 +47,7 @@ Rules:
 
 ## 程序版本
 
-当前源码版本为 `1.3.0`。核对版本时查看根目录 [`CMakeLists.txt`](CMakeLists.txt) 的 `project(VERSION ...)`、[`cpp/src/app/main.cpp`](cpp/src/app/main.cpp) 的 `setApplicationVersion` 和 [`cpp/resources.rc`](cpp/resources.rc) 的 Windows 版本资源。交付前可用 PowerShell 读取刚构建的文件版本和修改时间。Qt 运行环境可用时，`EVE-Viola.exe --version` 应输出 `EVE-Viola 1.3.0`。
+当前源码版本为 `1.4.0`。核对版本时查看根目录 [`CMakeLists.txt`](CMakeLists.txt) 的 `project(VERSION ...)`、[`cpp/src/app/main.cpp`](cpp/src/app/main.cpp) 的 `setApplicationVersion` 和 [`cpp/resources.rc`](cpp/resources.rc) 的 Windows 版本资源。交付前可用 PowerShell 读取刚构建的文件版本和修改时间。Qt 运行环境可用时，`EVE-Viola.exe --version` 应输出 `EVE-Viola 1.4.0`。
 
 ```powershell
 $violaExe = Get-Item -LiteralPath '.\dist-cpp\EVE-Viola\EVE-Viola.exe'
