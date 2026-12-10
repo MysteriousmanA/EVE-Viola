@@ -127,6 +127,20 @@ int main(int argc, char** argv)
         if (!status.contains(QStringLiteral("使用 WGC")) || !again.result().first()
             || again.result().first()->redCount != 100) { return 1; }
     }
+    // Keep WGC active beyond the fallback thread's idle expiry. This also
+    // provides a stable interval for observing the child release its GDI bitmap.
+    out << "Checking sustained WGC after fallback" << Qt::endl;
+    for (int i = 0; i < 12; ++i) {
+        QTest::qWait(1000);
+        auto sample = QtConcurrent::run(&worker, [&] {
+            return gateway.captureWindowStatistics(hwnd, {QRect(0, 0, 10, 10)});
+        });
+        while (!sample.isFinished()) { QTest::qWait(2); }
+        QCoreApplication::processEvents();
+        const auto result = sample.result();
+        if (!status.contains(QStringLiteral("使用 WGC")) || result.size() != 1
+            || !result.first() || result.first()->redCount != 100) { return 1; }
+    }
     window.showMinimized();
     QTest::qWait(150);
     const auto minimized = createGraphicsCaptureReader()(hwnd, {QRect(0, 0, 10, 10)});

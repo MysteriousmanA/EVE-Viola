@@ -3,8 +3,8 @@
 #include "platform/region_readback.h"
 #include "eve_viola_native.h"
 
-// A sampling thread reuses one child for both backends. Only the requested
-// client rectangles cross the pipe. The scheduler owns all deadlines and IDs.
+// Sampling threads share one child for both backends. Only the requested
+// client rectangles cross the pipe. Each call has its own transport deadline.
 int runCaptureWorker(RegionReader graphics = {});
 quint64 captureWorkerCpuNs();
 RegionFrame readInCaptureWorker(bool graphics, std::uintptr_t hwnd,

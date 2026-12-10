@@ -1,10 +1,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <cwchar>
+#include <memory>
 #include <type_traits>
 
+#include <QSemaphore>
 #include <QtTest>
 #include <QtConcurrent/QtConcurrentRun>
+#include <qt_windows.h>
 
 #include "platform/capture_worker.h"
 #include "platform/native_gateway.h"
@@ -191,6 +194,32 @@ void setTitle(EveWindowInfo& record, const wchar_t* title)
     std::wmemcpy(record.title, title, length);
     record.title[length] = L'\0';
 }
+
+// Encode the test process in the fake HWND so parallel test runs never share gates.
+enum class GatedRead : std::uintptr_t { Slow = 1, Stuck, Survivor };
+
+struct CaptureGate {
+    using Event = std::unique_ptr<void, decltype(&CloseHandle)>;
+
+    explicit CaptureGate(GatedRead read)
+        : CaptureGate((std::uintptr_t(QCoreApplication::applicationPid()) << 16)
+                      | static_cast<std::uintptr_t>(read)) {}
+    explicit CaptureGate(std::uintptr_t source)
+        : hwnd(source), entered(event(QStringLiteral("entered"))), resume(event(QStringLiteral("resume"))) {}
+
+    Event event(const QString& name) const
+    {
+        const auto key = QStringLiteral("Local\\EveViolaCaptureTest-%1-%2").arg(hwnd).arg(name).toStdWString();
+        return Event(CreateEventW(nullptr, TRUE, FALSE, key.c_str()), &CloseHandle);
+    }
+
+    bool waitForEntry() const { return WaitForSingleObject(entered.get(), 5000) == WAIT_OBJECT_0; }
+    void release() const { SetEvent(resume.get()); }
+
+    std::uintptr_t hwnd;
+    Event entered;
+    Event resume;
+};
 
 } // namespace
 
@@ -538,9 +567,15 @@ private slots:
         QThreadPool pool;
         pool.setMaxThreadCount(1);
         const auto sample = [&](std::uintptr_t hwnd) {
-            return QtConcurrent::run(&pool, [&gateway, regions, hwnd] {
+            // QFuture::result may run a queued task on the test thread. Keep
+            // the service lifetime tied to the sampling pool, as in production.
+            QSemaphore started;
+            auto result = QtConcurrent::run(&pool, [&gateway, regions, hwnd, &started] {
+                started.release();
                 return gateway.captureWindowStatistics(hwnd, regions);
-            }).result();
+            });
+            started.acquire();
+            return result.result();
         };
         // The child never returns for 123. The same batch must still produce
         // the original backend's red/white counts and release the worker.
@@ -559,6 +594,74 @@ private slots:
         QCOMPARE(state_.captureCount, 1);
         QCOMPARE(sample(123).first()->redCount, 1);
         QCOMPARE(state_.captureCount, 2);
+    }
+
+    void overlappingRequestsShareOneChildAndReturnToTheirOwnCallers()
+    {
+        CaptureGate slow(GatedRead::Slow);
+        QThreadPool pool;
+        pool.setMaxThreadCount(2);
+        auto pending = QtConcurrent::run(&pool, [hwnd = slow.hwnd] {
+            return readInCaptureWorker(true, hwnd, {QRect(0, 0, 2, 1)});
+        });
+        QVERIFY(slow.waitForEntry());
+        // The second reply must arrive while the first reader is still blocked.
+        auto other = QtConcurrent::run(&pool, [] {
+            return readInCaptureWorker(true, 456, {QRect(0, 0, 1, 2)});
+        });
+        QTRY_VERIFY(other.isFinished());
+        const auto fast = other.result();
+        slow.release();
+        const auto first = pending.result();
+        QVERIFY2(fast.error.isEmpty(), qPrintable(fast.error));
+        QVERIFY2(first.error.isEmpty(), qPrintable(first.error));
+        QVERIFY(first.borderStatus.toLongLong() > 0);
+        QVERIFY(first.borderStatus.toLongLong() != QCoreApplication::applicationPid());
+        QCOMPARE(fast.borderStatus, first.borderStatus);
+        QCOMPARE(first.tiles.size(), 1);
+        QCOMPARE(first.tiles.first().size(), QSize(2, 1));
+        QCOMPARE(first.tiles.first().pixel(1, 0), qRgb(255, 0, 0));
+        QCOMPARE(fast.tiles.size(), 1);
+        QCOMPARE(fast.tiles.first().size(), QSize(1, 2));
+        QCOMPARE(fast.tiles.first().pixel(0, 1), qRgb(255, 255, 255));
+
+        // The service must not keep its child (and GPU device) alive after
+        // the last sampling thread leaves the pool.
+        const std::unique_ptr<void, decltype(&CloseHandle)> child(
+            OpenProcess(SYNCHRONIZE, FALSE, first.borderStatus.toUInt()), &CloseHandle);
+        QVERIFY(child);
+        QVERIFY(pool.waitForDone(3000));
+        QCOMPARE(WaitForSingleObject(child.get(), 3000), DWORD(WAIT_OBJECT_0));
+    }
+
+    void timeoutDoesNotDiscardAnotherInFlightReply()
+    {
+        CaptureGate stuck(GatedRead::Stuck);
+        CaptureGate survivor(GatedRead::Survivor);
+        QThreadPool pool;
+        pool.setMaxThreadCount(2);
+        const auto capture = [](std::uintptr_t hwnd) {
+            return readInCaptureWorker(true, hwnd, {std::nullopt});
+        };
+        auto first = QtConcurrent::run(&pool, capture, stuck.hwnd);
+        QVERIFY(stuck.waitForEntry());
+        // Stagger the deadlines. Events establish the ordering, with no assertion
+        // about how long either capture takes.
+        QThread::msleep(600);
+        auto second = QtConcurrent::run(&pool, capture, survivor.hwnd);
+        QVERIFY(survivor.waitForEntry());
+        const auto timeout = first.result();
+        auto retry = QtConcurrent::run(&pool, capture, std::uintptr_t(456));
+        survivor.release();
+        const auto frame = second.result();
+        const auto recovered = retry.result();
+        QVERIFY(timeout.error.contains(QStringLiteral("超时")));
+        QVERIFY2(frame.error.isEmpty(), qPrintable(frame.error));
+        QCOMPARE(frame.tiles.size(), 1);
+        QCOMPARE(frame.tiles.first().pixel(0, 0), qRgb(255, 0, 0));
+        QVERIFY2(recovered.error.isEmpty(), qPrintable(recovered.error));
+        QVERIFY(recovered.borderStatus != frame.borderStatus);
+        QCOMPARE(recovered.tiles.first().pixel(0, 0), qRgb(255, 255, 255));
     }
 
     void bothBlockedWorkersRecoverAndTransferFullFrames()
@@ -657,11 +760,28 @@ int main(int argc, char** argv)
         return runCaptureWorker([](std::uintptr_t hwnd, const auto& regions) {
             if (hwnd == 123) { QThread::sleep(60); }
             RegionFrame frame;
+            frame.borderStatus = QString::number(QCoreApplication::applicationPid());
+            const bool gated = hwnd >= 0x10000;
+            if (gated) {
+                static QSemaphore stalledInThisChild;
+                const auto read = static_cast<GatedRead>(hwnd & 0xffff);
+                CaptureGate gate(hwnd);
+                if (read == GatedRead::Stuck) { stalledInThisChild.release(); }
+                SetEvent(gate.entered.get());
+                if (read == GatedRead::Survivor && !stalledInThisChild.tryAcquire()) {
+                    frame.error = QStringLiteral("Requests did not overlap in the same child");
+                    return frame;
+                }
+                if (WaitForSingleObject(gate.resume.get(), 10000) != WAIT_OBJECT_0) {
+                    frame.error = QStringLiteral("Test gate was never released");
+                    return frame;
+                }
+            }
             frame.clientSize = hwnd == 789 ? QSize(640, 480) : QSize(8, 6);
             const QRect bounds(QPoint{}, frame.clientSize);
             for (const auto& region : regions) {
                 QImage tile(region.value_or(bounds).intersected(bounds).size(), QImage::Format_ARGB32);
-                if (!tile.isNull()) { tile.fill(Qt::white); }
+                if (!tile.isNull()) { tile.fill(gated ? Qt::red : Qt::white); }
                 frame.tiles.append(tile);
             }
             return frame;
