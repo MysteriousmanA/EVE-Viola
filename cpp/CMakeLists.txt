@@ -69,6 +69,7 @@ add_library(eve_viola_domain STATIC
     src/config/json_document_io.h
     src/config/json_document_io.cpp
     src/config/config_schema.h
+    src/config/config_schema.cpp
     src/config/region_reference.h
     src/config/logic_migration.h
     src/config/logic_migration.cpp

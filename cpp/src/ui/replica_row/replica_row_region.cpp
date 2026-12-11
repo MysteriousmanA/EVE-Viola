@@ -157,6 +157,7 @@ void ReplicaRow::writeRegionPreset(ReplicaConfig& config) const
 {
     config.regionPresetId = currentRegionPresetId_;
     config.regionPresetName = currentRegionPresetName_;
+    config.customRegion = customRegion_;
 }
 
 QString ReplicaRow::currentRegionFilterName() const
@@ -182,10 +183,24 @@ void ReplicaRow::setCurrentRegionPresetName(const QString& name)
 
 void ReplicaRow::setCurrentRegionPreset(const QString& id, const QString& name)
 {
+    applyRegionSelection(id, name, id.isEmpty() && name.isEmpty());
+}
+
+void ReplicaRow::restoreRegionPreset(const ReplicaConfig& config)
+{
+    applyRegionSelection(config.regionPresetId, config.regionPresetName, config.customRegion);
+}
+
+void ReplicaRow::applyRegionSelection(const QString& id, const QString& name, bool custom)
+{
     const auto previousId = currentRegionPresetId_;
     const auto previousName = currentRegionPresetName_;
+    const bool wasCustom = customRegion_;
+    customRegion_ = custom;
     selectRegionPreset(id, name);
-    if (previousId != currentRegionPresetId_ || previousName != currentRegionPresetName_) {
+    if (!custom && id.isEmpty() && name.isEmpty()) { matchCurrentRegion(); }
+    if (wasCustom != customRegion_ || previousId != currentRegionPresetId_
+        || previousName != currentRegionPresetName_) {
         emit regionPresetChanged();
     }
 }
@@ -210,6 +225,7 @@ void ReplicaRow::selectRegionPreset(const QString& id, const QString& name)
 
 void ReplicaRow::matchCurrentRegion()
 {
+    if (customRegion_) { return; }
     if (!currentRegion_.isValid()) {
         selectRegionPreset({}, {});
         return;

@@ -12,9 +12,10 @@ LogicBindingRuntime::LogicBindingRuntime(WindowColorLogicRuntime& logic, QObject
 
 LogicBindingRuntime::~LogicBindingRuntime() { stop(); }
 
-void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
+bool LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     const QList<LogicBindingConfig>& bindings, const QList<ReplicaConfig>& templates,
-    const WindowSnapshot& snapshot, const QHash<QString, ReplicaWindow*>& replicas, bool force)
+    const WindowSnapshot& snapshot, const QHash<QString, ReplicaWindow*>& replicas, bool force,
+    const QString& requiredBinding)
 {
     QHash<QString, WindowInfo> resolved;
     for (const auto& binding : bindings) {
@@ -31,7 +32,7 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     }
     const auto sourceFor = [&replicas](const QString& id) -> std::uintptr_t {
         const auto* window = replicas.value(id, nullptr);
-        return window && window->source() ? window->source()->hwnd : 0;
+        return window && !window->isClosing() && window->source() ? window->source()->hwnd : 0;
     };
     if (!force && rules_ == rules && bindings_ == bindings && templates_ == templates
         && enumerationAvailable_ == snapshot.available && resolved_ == resolved && replicas_ == replicas) {
@@ -39,43 +40,37 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
         // stays unchanged. Recheck the sources used by the previous readiness test.
         auto it = checkedSources_.cbegin();
         while (it != checkedSources_.cend() && sourceFor(it.key()) == it.value()) { ++it; }
-        if (it == checkedSources_.cend()) { return; }
+        if (it == checkedSources_.cend()) {
+            return requiredBinding.isEmpty() || bindingWindowIds_.contains(requiredBinding);
+        }
     }
 
-    rules_ = rules;
-    bindings_ = bindings;
-    templates_ = templates;
-    resolved_ = resolved;
-    enumerationAvailable_ = snapshot.available;
-    replicas_ = replicas;
-    checkedSources_.clear();
-    statuses_.clear();
-    bindingWindowIds_.clear();
-    bindingRuleNumbers_.clear();
-
+    QHash<QString, std::uintptr_t> checkedSources;
+    QHash<QString, QString> statuses;
+    QHash<QString, QStringList> bindingWindowIds;
     QStringList readyIds;
     QList<QList<ColorRule>> readyChains;
     for (const auto& binding : bindings) {
-        if (!binding.enabled) { statuses_.insert(binding.id, QStringLiteral("已停用")); continue; }
+        if (!binding.enabled) { statuses.insert(binding.id, QStringLiteral("已停用")); continue; }
         if (binding.sourceTitle.isEmpty()) {
-            statuses_.insert(binding.id, QStringLiteral("待选择源窗口"));
+            statuses.insert(binding.id, QStringLiteral("待选择源窗口"));
             continue;
         }
         if (!resolved.contains(binding.id)) {
-            statuses_.insert(binding.id, snapshot.available ? QStringLiteral("源窗口失联或标题不唯一")
+            statuses.insert(binding.id, snapshot.available ? QStringLiteral("源窗口失联或标题不唯一")
                                                            : QStringLiteral("窗口枚举失败，等待刷新"));
             continue;
         }
 
         auto plan = planLogicBinding(binding, rules, templates, 1);
-        if (!plan.error.isEmpty()) { statuses_.insert(binding.id, plan.error); continue; }
+        if (!plan.error.isEmpty()) { statuses.insert(binding.id, plan.error); continue; }
 
         const auto source = resolved.value(binding.id);
         bool ready = true;
         QStringList windowIds;
         for (const auto& config : plan.windows) {
             const auto hwnd = sourceFor(config.id);
-            checkedSources_.insert(config.id, hwnd);
+            checkedSources.insert(config.id, hwnd);
             if (!hwnd || hwnd != source.hwnd) {
                 ready = false;
                 break;
@@ -83,16 +78,28 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
             windowIds.append(config.id);
         }
         if (!ready) {
-            statuses_.insert(binding.id, QStringLiteral("关联小窗尚未就绪"));
+            statuses.insert(binding.id, QStringLiteral("关联小窗尚未就绪"));
             continue;
         }
 
-        bindingWindowIds_.insert(binding.id, windowIds);
+        bindingWindowIds.insert(binding.id, windowIds);
         readyIds.append(binding.id);
         readyChains.append(std::move(plan.rules));
-        statuses_.insert(binding.id, QStringLiteral("已绑定 · %1 个小窗").arg(plan.windows.size()));
+        statuses.insert(binding.id, QStringLiteral("已绑定 · %1 个小窗").arg(plan.windows.size()));
     }
 
+    // A failed shortcut must not replace running rules or invalidate their samples.
+    if (!requiredBinding.isEmpty() && !bindingWindowIds.contains(requiredBinding)) { return false; }
+    rules_ = rules;
+    bindings_ = bindings;
+    templates_ = templates;
+    resolved_ = std::move(resolved);
+    enumerationAvailable_ = snapshot.available;
+    replicas_ = replicas;
+    checkedSources_ = std::move(checkedSources);
+    statuses_ = std::move(statuses);
+    bindingWindowIds_ = std::move(bindingWindowIds);
+    bindingRuleNumbers_.clear();
     const auto runtimeRules = ruleCompiler_.compile(readyChains);
     for (qsizetype i = 0; i < readyIds.size(); ++i) {
         bindingRuleNumbers_.insert(readyIds.at(i), runtimeRules.chainNumbers.at(i));
@@ -105,6 +112,7 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
             logic_.attach(windowId, window->colorLogicTarget());
         }
     }
+    return true;
 }
 
 QSet<int> LogicBindingRuntime::triggeredSources(int fromRule, quintptr source) const

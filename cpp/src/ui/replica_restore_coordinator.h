@@ -3,6 +3,7 @@
 #include <QList>
 #include <QObject>
 #include <QSet>
+#include <functional>
 
 #include "config/config_types.h"
 #include "features/replica/replica_manager.h"
@@ -39,6 +40,9 @@ public:
         const QList<WindowInfo>& availableWindows, const WindowInfo* sourceOverride = nullptr,
         bool useDefaultPosition = false);
     void synchronizeLiveBindings(const WindowSnapshot& snapshot, bool createMissing);
+    // Keep the new workspace only if the caller can activate the prepared bindings.
+    [[nodiscard]] bool tryBindings(const WindowSnapshot& snapshot, QList<LogicBindingConfig> proposed,
+        const std::function<bool()>& activate);
     [[nodiscard]] bool inProgress() const noexcept { return restoring_; }
     void stop() noexcept { stopped_ = true; }
 
@@ -52,7 +56,7 @@ signals:
 private:
     [[nodiscard]] QList<ReplicaConfig> synchronizeBindings(
         const QList<ReplicaConfig>& replicas, const QList<WindowInfo>& sources,
-        bool materialize, bool createMissing);
+        bool materialize, bool createMissing, QList<ReplicaId>* created = nullptr);
     void restoreConfigured(const WindowSnapshot& snapshot);
     void retryReplicaRegionRestore(ReplicaId id, int remainingAttempts);
 

@@ -79,6 +79,18 @@ public:
 
     void selectSource(const WindowInfo& source);
     void selectSourceFull(const WindowInfo& source);
+    void selectBindingSource(const WindowInfo& source, const QRect& region, bool provisional);
+    struct UnboundSourceState {
+        std::optional<QRect> region;
+        QMargins margins;
+        QSize sourceSize;
+        double aspectRatio;
+        QString message;
+        bool messageHidden;
+        bool operator==(const UnboundSourceState&) const = default;
+    };
+    [[nodiscard]] std::optional<UnboundSourceState> unboundSourceState() const;
+    void restoreUnboundSource(const UnboundSourceState& state);
     void setCapturedRegion(const QRect& region);
     void setDisplayMargins(const QMargins& margins);
     [[nodiscard]] QMargins displayMargins() const noexcept { return displayMargins_; }
@@ -238,6 +250,7 @@ private:
     bool middleLongPressHandled_{false};
     bool closedNotified_{false};
     bool sourceClosing_{false};
+    bool provisionalSource_{false};
     ReplicaThumbnailRecovery thumbnailRecovery_;
 
     ReplicaRegionCapture regionCapture_;

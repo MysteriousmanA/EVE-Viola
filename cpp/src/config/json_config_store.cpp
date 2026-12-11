@@ -175,7 +175,7 @@ bool JsonConfigStore::save(const AppConfig& source, QString* error) const
     }
 
     ConfigTransaction transaction(directoryPath_);
-    if (!transaction.begin(error) || !validatePresetIds(source.regionPresets, error)) { return false; }
+    if (!transaction.begin(error)) { return false; }
     AppConfig config = source;
     migrateNamedRegionReferences(config);
 

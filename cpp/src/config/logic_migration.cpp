@@ -22,6 +22,7 @@ void migrateRuleReferences(ColorRule& rule, Migrate migrate)
 
 QString existingRegionReference(const ReplicaConfig& window, const QList<RegionPreset>& presets)
 {
+    if (window.customRegion) { return {}; }
     if (!window.regionPresetId.isEmpty()) {
         return window.regionPresetId.startsWith(missingPrefix)
             ? window.regionPresetId : idPrefix + window.regionPresetId;
@@ -89,6 +90,7 @@ void migrateNamedRegionReferences(AppConfig& config)
     const auto migrateWindows = [&](QList<ReplicaConfig>& windows, const QHash<QString, QString>& owners,
                                     QList<LogicBindingConfig>* bindings) {
         for (auto& window : windows) {
+            if (window.customRegion) { continue; }
             if (!window.regionPresetId.isEmpty()) {
                 window.regionPresetName = names.value(idPrefix + window.regionPresetId, window.regionPresetName);
                 continue;
@@ -148,7 +150,9 @@ void migrateLogicRegionReferences(AppConfig& config)
 void migrateLogicBindings(AppConfig& config)
 {
     QHash<QString, ReplicaConfig> oldWindows;
-    for (const auto& replica : config.replicas) { oldWindows.insert(replica.id, replica); }
+    for (const auto& replica : config.replicas) {
+        if (!replica.customRegion) { oldWindows.insert(replica.id, replica); }
+    }
     const auto makeTemplate = [&](const QString& id) -> QString {
         if (!oldWindows.contains(id)) { return id; }
         const auto original = oldWindows.value(id);

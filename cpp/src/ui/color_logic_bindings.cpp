@@ -109,17 +109,26 @@ void ColorLogicCoordinator::applyShortcut(int fromRule, int toRule, quintptr sou
             || !planLogicBinding(target, config_.colorRules, regionTemplates(), 1).error.isEmpty()) {
             return;
         }
-        const auto previous = config_.logicBindings;
-        const int existing = logicBindingOwners(previous).value(logicBindingKey(target), -1);
-        if (existing >= 0) { config_.logicBindings[existing].enabled = true; }
-        else { config_.logicBindings.append(target); }
-        applySnapshot(*snapshot, true);
-        result = bindings_.transition(fromRule, toRule, source, allowedSources, ended);
-        if (result != Transition::Applied) {
-            config_.logicBindings = previous;
-            applySnapshot(*snapshot);
-            return;
+        auto proposed = config_.logicBindings;
+        const int existing = logicBindingOwners(proposed).value(logicBindingKey(target), -1);
+        if (existing >= 0) { proposed[existing].enabled = true; }
+        else { proposed.append(target); }
+        const QString required = existing >= 0 ? proposed.at(existing).id : target.id;
+        const QScopedValueRollback refreshing(refreshing_, true);
+        bool applied;
+        {
+            const QScopedValueRollback preparing(preparingShortcut_, true);
+            applied = restore_.tryBindings(*snapshot, std::move(proposed), [&] {
+                if (!configureRuntime(*snapshot, true, required)) { return false; }
+                return bindings_.transition(fromRule, toRule, source, allowedSources, ended)
+                    == Transition::Applied;
+            });
         }
+        if (applied) { refreshReplicaTargets(); }
+        else { configureRuntime(*snapshot, false); }
+        displayedSources_ = snapshot->windows;
+        emit bindingViewChanged();
+        if (!applied) { return; }
         bindingsChanged = true;
     }
 
@@ -149,6 +158,14 @@ void ColorLogicCoordinator::applySnapshot(const WindowSnapshot& snapshot, bool c
     if (restore_.inProgress() || refreshing_ || stopped_) { return; }
     const QScopedValueRollback guard(refreshing_, true);
     restore_.synchronizeLiveBindings(snapshot, createMissing);
+    configureRuntime(snapshot, force);
+    displayedSources_ = snapshot.windows;
+    emit bindingViewChanged();
+}
+
+bool ColorLogicCoordinator::configureRuntime(
+    const WindowSnapshot& snapshot, bool force, const QString& requiredBinding)
+{
     QHash<QString, ReplicaWindow*> replicas;
     for (const auto id : replicas_.ids()) {
         auto* window = registry_.window(id);
@@ -159,8 +176,6 @@ void ColorLogicCoordinator::applySnapshot(const WindowSnapshot& snapshot, bool c
     for (auto& binding : effectiveBindings) {
         if (disabledAccounts_.contains(binding.sourceTitle)) { binding.enabled = false; }
     }
-    bindings_.configure(config_.colorRules, effectiveBindings,
-        regionTemplates(), snapshot, replicas, force);
-    displayedSources_ = snapshot.windows;
-    emit bindingViewChanged();
+    return bindings_.configure(config_.colorRules, effectiveBindings,
+        regionTemplates(), snapshot, replicas, force, requiredBinding);
 }

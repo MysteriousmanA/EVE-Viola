@@ -23,6 +23,7 @@ public:
     // Ordinary closes retire after closeEvent. A workspace reset must finish
     // synchronously before another set of windows can be restored.
     void closeAll();
+    void retireReplicas(const QList<ReplicaId>& ids);
     void clearWorkspace();
 
 signals:

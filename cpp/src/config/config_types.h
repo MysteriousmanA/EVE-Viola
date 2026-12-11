@@ -208,6 +208,8 @@ struct ReplicaConfig {
     QString id{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     QString regionPresetName;
     QString regionPresetId;
+    // An explicit custom selection opts out of matching an unassigned rectangle.
+    bool customRegion{false};
 
     bool operator==(const ReplicaConfig& other) const
     {
@@ -221,7 +223,7 @@ struct ReplicaConfig {
                collapsed == other.collapsed && position == other.position && size == other.size &&
                slotColor1 == other.slotColor1 && slotColor2 == other.slotColor2 &&
                statisticsColors == other.statisticsColors && regionPresetName == other.regionPresetName &&
-               regionPresetId == other.regionPresetId;
+               regionPresetId == other.regionPresetId && customRegion == other.customRegion;
     }
 };
 

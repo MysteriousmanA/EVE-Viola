@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -91,8 +92,11 @@ private slots:
         QString error;
         const QList<QByteArray> invalid{
             R"({"schemaVersion":3})", R"({"schemaVersion":"2"})", R"({"schemaVersion":1.5})",
-            R"({"schemaVersion":2,"regionPresets":[{"name":"A","width":1,"height":1}]})",
-            R"({"schemaVersion":2,"regionPresets":[{"id":"same"},{"id":"same"}]})"
+            R"({"schemaVersion":2,"hasConfig":false,"replicas":[],
+                "regionPresets":[{"name":"A","width":1,"height":1}]})",
+            R"({"schemaVersion":2,"hasConfig":false,"replicas":[],
+                "regionPresets":[{"id":"same","name":"A","width":1,"height":1},
+                                 {"id":"same","name":"B","width":1,"height":1}]})"
         };
         for (const auto& bytes : invalid) {
             QFile file(directory.filePath("preset3.json"));
@@ -112,6 +116,126 @@ private slots:
         config.regionPresets.last().name = "Other";
         QVERIFY(!JsonConfigStore(clean.path()).save(config, &error));
         QVERIFY(!QFile::exists(clean.filePath("regionPresets.json")));
+    }
+
+    void malformedCurrentSectionIsNeverOverwritten_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QString>("field");
+        const auto bad = [](const char* row, const char* name, const char* body, const char* field) {
+            QTest::newRow(row) << QString::fromLatin1(name) << QByteArray(body) << QString::fromLatin1(field);
+        };
+        bad("wrong-section", "regionPresets.json", R"({"replicas":[]})", "regionPresets");
+        bad("empty-name", "regionPresets.json",
+            R"({"regionPresets":[{"id":"a","name":" ","width":1,"height":2}]})", "regionPresets[0].name");
+        bad("empty-area", "regionPresets.json",
+            R"({"regionPresets":[{"id":"a","name":"A","width":0,"height":2}]})", "regionPresets[0].width");
+        bad("color-list", "regionPresets.json", R"({"regionPresets":[],"colorTolerances":{}})", "colorTolerances");
+        bad("rules-object", "colorRules.json", R"({"colorRules":{}})", "colorRules");
+        bad("rule-number", "colorRules.json", R"({"colorRules":[{"number":1.5}]})", "colorRules[0].number");
+        bad("duplicate-rule", "colorRules.json",
+            R"({"colorRules":[{"number":1},{"number":1}]})", "colorRules[1].number");
+        bad("rule-condition", "colorRules.json",
+            R"({"colorRules":[{"number":1,"windowConditions":[{"expression":false}]}]})",
+            "colorRules[0].windowConditions[0].expression");
+        bad("binding-reference", "colorRules.json",
+            R"({"colorRules":[],"logicBindings":[{"id":"b","ruleNumber":0}]})", "logicBindings[0].ruleNumber");
+        bad("binding-map", "colorRules.json",
+            R"({"colorRules":[],"logicBindings":[{"id":"b","ruleNumber":1,"windowIds":{"a":7}}]})",
+            "logicBindings[0].windowIds.a");
+        bad("point", "pagePartition.json",
+            R"({"lines":[{"id":"l","start":[1,"2"],"end":[3,2]}]})", "lines[0].start[1]");
+        bad("zero-length", "pagePartition.json",
+            R"({"lines":[{"id":"l","start":[1,2],"end":[1,2]}]})", "lines[0].end");
+        bad("missing-id", "replicas.json", R"({"replicas":[{}]})", "replicas[0].id");
+        bad("duplicate-window", "replicas.json", R"({"replicas":[{"id":"a"},{"id":"a"}]})", "replicas[1].id");
+        bad("custom-region", "replicas.json",
+            R"({"replicas":[{"id":"a","customRegion":"false"}]})", "replicas[0].customRegion");
+        bad("global-option", "replicas.json", R"({"replicas":[],"keepInTray":1})", "keepInTray");
+        bad("group-member", "replicas.json",
+            R"({"replicas":[],"cycleGroups":[{"members":[null]}]})", "cycleGroups[0].members[0]");
+        bad("preset-flag", "preset1.json", R"({"hasConfig":"true","replicas":[]})", "hasConfig");
+        bad("preset-binding-list", "preset2.json",
+            R"({"hasConfig":true,"replicas":[],"logicBindings":null})", "logicBindings");
+        bad("preset-replica", "preset3.json", R"({"hasConfig":true,"replicas":[false]})", "replicas[0]");
+        bad("embedded-region", "preset3.json",
+            R"({"hasConfig":false,"replicas":[],"regionPresets":[{"name":"A"}]})", "regionPresets[0].id");
+    }
+
+    void malformedCurrentSectionIsNeverOverwritten()
+    {
+        QFETCH(QString, name);
+        QFETCH(QByteArray, body);
+        QFETCH(QString, field);
+        QTemporaryDir directory;
+        auto object = QJsonDocument::fromJson(body).object();
+        QVERIFY(!object.isEmpty());
+        object.insert("schemaVersion", 2);
+        const auto bytes = QJsonDocument(object).toJson();
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+
+        JsonConfigStore store(directory.path());
+        AppConfig current;
+        current.nextColorRuleNumber = 99;
+        QString error;
+        QVERIFY(!store.load(current, &error));
+        QVERIFY2(error.contains(name) && error.contains(field), qPrintable(error));
+        QCOMPARE(current.nextColorRuleNumber, 99);
+        QVERIFY(!store.save(current, &error));
+        QVERIFY2(error.contains(name) && error.contains(field), qPrintable(error));
+        QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden), QStringList{name});
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), bytes);
+    }
+
+    void invalidNewSectionDoesNotPublishAnyChanges()
+    {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        config.nextColorRuleNumber = 99;
+        auto& preset = config.presets.back();
+        preset.hasConfig = true;
+        const ReplicaConfig same;
+        preset.replicas = {same, same};
+        QVERIFY(!store.save(config, &error));
+        QVERIFY2(error.contains("preset3.json") && error.contains("replicas[1].id"), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(directory.filePath(".config-transaction.json")));
+        AppConfig restored;
+        QVERIFY2(store.load(restored, &error), qPrintable(error));
+        QCOMPARE(restored.nextColorRuleNumber, 1);
+        QVERIFY(!restored.presets.back().hasConfig);
+    }
+
+    void currentSectionsAllowDefaultsAndUnresolvedReferences()
+    {
+        QTemporaryDir directory;
+        const auto write = [&](const QString& name, const QByteArray& bytes) {
+            QFile file(directory.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        QVERIFY(write("replicas.json", R"({"schemaVersion":2,"replicas":[{"id":"w","capturedRegion":{},
+            "regionPresetId":"missing"}],"futureOption":true})"));
+        QVERIFY(write("colorRules.json", R"({"schemaVersion":2,
+            "colorRules":[{"number":7,"postTriggerAction":"future-step","triggerCondition1":{}}],
+            "logicBindings":[{"id":"b","ruleNumber":91,"windowIds":{"missing":"absent"}}]})"));
+        QVERIFY(write("preset2.json", R"({"schemaVersion":2,"hasConfig":true,"replicas":[{"id":"w"}]})"));
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        QString error;
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.replicas.first().regionPresetId, QStringLiteral("missing"));
+        QCOMPARE(config.colorRules.first().unknownPostActionId, QStringLiteral("future-step"));
+        QCOMPARE(config.logicBindings.first().windowIds.value("missing"), QStringLiteral("absent"));
+        QVERIFY(!config.presets[1].logicBindings.has_value());
     }
 
     void retiredAdvancedLogicConfigurationIsIgnored()

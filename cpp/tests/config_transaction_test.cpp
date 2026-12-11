@@ -2,10 +2,12 @@
 #include "config/config_transaction.h"
 #include "config/config_types.h"
 #include "config/json_config_store.h"
+#include "config/json_document_io.h"
 
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -207,6 +209,8 @@ private slots:
         QTest::addColumn<QString>("damage");
         const QJsonObject empty;
         const QJsonObject future{{QStringLiteral("schemaVersion"), currentSchemaVersion + 1}};
+        const QJsonObject malformed{{QStringLiteral("schemaVersion"), currentSchemaVersion},
+                                    {QStringLiteral("replicas"), QJsonArray{false}}};
         const QJsonObject next{{QStringLiteral("lockReplicaSize"), true}};
         QTest::newRow("truncated") << replicas << empty << next << QStringLiteral("truncate");
         QTest::newRow("checksum") << replicas << empty << next << QStringLiteral("checksum");
@@ -218,6 +222,8 @@ private slots:
         QTest::newRow("alternate-stream") << QStringLiteral("replicas.json:data") << empty << next << QString{};
         QTest::newRow("future-journal-section") << replicas << empty << future << QString{};
         QTest::newRow("future-disk-section") << replicas << future << next << QString{};
+        QTest::newRow("malformed-journal-section") << replicas << empty << malformed << QStringLiteral("schema");
+        QTest::newRow("malformed-disk-section") << replicas << malformed << next << QStringLiteral("schema");
         QTest::newRow("external-edit") << replicas << QJsonObject{{QStringLiteral("manual"), true}}
                                        << next << QString{};
     }
@@ -238,7 +244,9 @@ private slots:
         QString error;
         QVERIFY(writeJsonObjectAtomically(outside, {}, &error));
         QVERIFY(writeJsonObjectAtomically(target, disk, &error));
-        auto second = entry(next);
+        // Match the previous digest even for malformed sections so a conflict
+        // cannot mask a missing schema check.
+        auto second = entry(next, damage == QStringLiteral("schema") ? disk : QJsonObject{});
         if (damage == QStringLiteral("entry")) {
             second.remove(QStringLiteral("next"));
         }
@@ -262,6 +270,9 @@ private slots:
         loaded.nextColorRuleNumber = 99;
         QVERIFY(!store.load(loaded, &error));
         QVERIFY(!error.isEmpty());
+        if (damage == QStringLiteral("schema")) {
+            QVERIFY2(error.contains(replicas) && error.contains(QStringLiteral("replicas[0]")), qPrintable(error));
+        }
         QCOMPARE(loaded.nextColorRuleNumber, 99);
         QVERIFY(!store.save(AppConfig{}, &error));
         QVERIFY(!error.isEmpty());

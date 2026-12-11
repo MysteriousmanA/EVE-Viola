@@ -52,6 +52,8 @@ LogicReplicaPlan planLogicReplicas(
                             && other.sourceTitle != binding.sourceTitle) { return false; }
                     }
                 }
+                // Keep explicit logic ownership, but never infer it for a custom row.
+                if (candidate.customRegion) { return knownPreset; }
                 if (!knownPreset && !candidate.regionPresetId.isEmpty()) {
                     if (candidate.regionPresetId != window.regionPresetId) { return false; }
                     knownPreset = candidate.id.startsWith(QStringLiteral("logic:"));

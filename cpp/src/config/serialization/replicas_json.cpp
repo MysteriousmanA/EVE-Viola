@@ -27,7 +27,7 @@ QJsonObject replicaToJson(const ReplicaConfig& replica)
         statisticsColors.append(QJsonObject{{QStringLiteral("color"), target.color},
                                             {QStringLiteral("tolerance"), target.tolerance}});
     }
-    return {
+    QJsonObject object{
         {QStringLiteral("id"), replica.id},
         {QStringLiteral("sourceTitle"), replica.sourceTitle},
         {QStringLiteral("capturedRegion"), region},
@@ -47,6 +47,8 @@ QJsonObject replicaToJson(const ReplicaConfig& replica)
         {QStringLiteral("slotColor1"), replica.slotColor1.name()},
         {QStringLiteral("slotColor2"), replica.slotColor2.name()},
     };
+    if (replica.customRegion) { object.insert(QStringLiteral("customRegion"), true); }
+    return object;
 }
 
 QList<ReplicaConfig> parseReplicas(const QJsonArray& array)
@@ -73,8 +75,11 @@ QList<ReplicaConfig> parseReplicas(const QJsonArray& array)
         }
         ids.insert(replica.id);
         replica.sourceTitle = object.value(QStringLiteral("sourceTitle")).toString();
-        replica.regionPresetName = object.value(QStringLiteral("regionPresetName")).toString();
-        replica.regionPresetId = object.value(QStringLiteral("regionPresetId")).toString();
+        replica.customRegion = object.value(QStringLiteral("customRegion")).toBool();
+        if (!replica.customRegion) {
+            replica.regionPresetName = object.value(QStringLiteral("regionPresetName")).toString();
+            replica.regionPresetId = object.value(QStringLiteral("regionPresetId")).toString();
+        }
         if (region.isValid() && !region.isEmpty()) {
             replica.capturedRegion = region;
         }

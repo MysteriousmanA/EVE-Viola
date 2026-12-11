@@ -98,13 +98,15 @@ void ColorLogicCoordinator::refreshReplicaPresetSettings(bool updateColors)
         // Restore sets the desired ID before capture signals can infer a different
         // preset with the same rectangle. Only an unassigned row needs that inference.
         auto selectedId = saved.regionPresetId;
-        if (selectedId.isEmpty()) {
+        if (!saved.customRegion && selectedId.isEmpty()) {
             if (const auto* row = registry_.row(id)) { selectedId = row->currentRegionPresetId(); }
         }
         const auto presetId = boundPresets.value(saved.id, selectedId);
         const auto preset = presets.constFind(presetId);
         window->setDisplayMargins(preset == presets.cend() ? QMargins{} : preset->displayMargins);
-        if (updateColors) {
+        // Removing a binding can leave its colors on a custom row until the next full refresh.
+        if (updateColors || (saved.customRegion && preset == presets.cend()
+                             && window->statisticsColors() != config_.colorTolerances)) {
             window->setStatisticsColors(preset == presets.cend() || preset->colorTolerances.isEmpty()
                 ? config_.colorTolerances : preset->colorTolerances);
         }
@@ -119,6 +121,7 @@ void ColorLogicCoordinator::refreshWindows()
 
 void ColorLogicCoordinator::refreshReplicaTargets()
 {
+    if (preparingShortcut_) { return; }
     emit ruleViewChanged();
     refreshReplicaPresetSettings(true);
     const auto ruleReferences = colorLogicReferencesByWindow(config_.colorRules);

@@ -11,6 +11,7 @@
 #include "features/color_rule/logic_replica_plan.h"
 #include "features/color_rule/runtime_color_rule_compiler.h"
 #include "features/region_preset/region_preset_config.h"
+#include "features/region_preset/preset_service.h"
 
 class LogicBindingPlanTest final : public QObject {
     Q_OBJECT
@@ -265,6 +266,54 @@ private slots:
         QVERIFY(config.replicas.first().regionPresetId.isEmpty());
         QVERIFY(config.replicas.first().regionPresetName.isEmpty());
         QCOMPARE(config.logicBindings.first().windowIds.value(id), saved.id);
+    }
+
+    void customRegionIsNotInferredFromCoordinatesOrLegacyNames()
+    {
+        AppConfig config;
+        const RegionPreset preset{"Area", QRect(0, 0, 20, 10)};
+        config.regionPresets = {preset};
+        const auto reference = logicRegionPresetId(preset);
+        ReplicaConfig saved;
+        saved.sourceTitle = "EVE - A";
+        saved.capturedRegion = preset.region;
+        saved.customRegion = true;
+        config.replicas = {saved};
+        ColorRule definition;
+        definition.number = 1;
+        definition.windowConditions = {{QStringLiteral("红色"), ">=1", -1, saved.id}};
+        config.colorRules = {definition};
+        migrateLogicBindings(config);
+        QVERIFY(config.logicBindings.isEmpty());
+        QCOMPARE(config.regionPresets.size(), 1);
+        migrateLogicRegionReferences(config);
+        QCOMPARE(config.colorRules.first().windowConditions.first().replicaId, saved.id);
+        config.colorRules.first().windowConditions.first().replicaId = "region-preset:Area";
+        LogicBindingConfig binding;
+        binding.ruleNumber = 1;
+        binding.sourceTitle = saved.sourceTitle;
+        config.logicBindings = {binding};
+        config.presets[0].replicas = {saved};
+        binding.windowIds.insert("region-preset:Area", saved.id);
+        config.presets[0].logicBindings = QList<LogicBindingConfig>{binding};
+        migrateNamedRegionReferences(config);
+        QVERIFY(config.presets[0].replicas.first().regionPresetId.isEmpty());
+        const auto regions = logicRegionTemplates(config.regionPresets);
+        const auto plan = planLogicReplicas(config.replicas, config.logicBindings, config.colorRules,
+            regions, {}, {}, {}, true);
+        QCOMPARE(plan.configurations.size(), 2);
+        QVERIFY(!plan.required.contains(saved.id));
+        // An explicit logic association still owns its window independently of the row selector.
+        const auto bound = planLogicReplicas(config.replicas, *config.presets[0].logicBindings,
+            config.colorRules, regions, {}, {}, {}, true);
+        QCOMPARE(bound.configurations.size(), 1);
+        QCOMPARE(bound.bindings.first().windowIds.value(reference), saved.id);
+        QVERIFY(bound.required.value(saved.id).customRegion);
+
+        // A layout without an explicit mapping must not adopt a same-sized custom window.
+        QVERIFY(PresetService::save(presetWorkspace(config), 1, config.replicas));
+        QVERIFY(!config.presets[1].logicBindings->first().enabled);
+        QVERIFY(config.presets[1].logicBindings->first().windowIds.isEmpty());
     }
 
     void equalRectanglesDoNotOverrideExplicitPresetIdentity()

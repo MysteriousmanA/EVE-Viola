@@ -22,6 +22,7 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const QList<Co
         }
         const ReplicaConfig* matched = nullptr;
         for (const auto& replica : replicas) {
+            if (replica.customRegion && !binding.windowIds.contains(templateId)) { continue; }
             if (replica.id == required.id && replica.sourceTitle == binding.sourceTitle) {
                 matched = &replica;
                 break;
@@ -32,6 +33,7 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const QList<Co
             bool ambiguous = false;
             bool foundGenerated = false;
             for (const auto& replica : replicas) {
+                if (replica.customRegion) { continue; }
                 if (replica.sourceTitle != binding.sourceTitle || matchedIds.contains(replica.id)) { continue; }
                 if (!replica.regionPresetId.isEmpty() && replica.regionPresetId != required.regionPresetId) { continue; }
                 const bool generated = replica.id.startsWith(QStringLiteral("logic:")) && !replica.regionPresetId.isEmpty();

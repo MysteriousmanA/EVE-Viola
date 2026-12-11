@@ -30,9 +30,7 @@ constexpr int kRegionRestoreRetryCount = 5;
 
 void restoreRegionPreset(ReplicaRow* row, const ReplicaConfig& config)
 {
-    if (row && (!config.regionPresetId.isEmpty() || !config.regionPresetName.isEmpty())) {
-        row->setCurrentRegionPreset(config.regionPresetId, config.regionPresetName);
-    }
+    if (row) { row->restoreRegionPreset(config); }
 }
 
 void setSourceManaged(ReplicaRow* row, bool managed)
@@ -109,8 +107,74 @@ void ReplicaRestoreCoordinator::synchronizeLiveBindings(const WindowSnapshot& sn
     if (changed) { emit deferredBindingsRestored(); }
 }
 
+bool ReplicaRestoreCoordinator::tryBindings(const WindowSnapshot& snapshot,
+    QList<LogicBindingConfig> proposed, const std::function<bool()>& activate)
+{
+    if (!snapshot.available || stopped_ || restoring_) { return false; }
+    const QScopedValueRollback restoring(restoring_, true);
+    const auto& registry = lifecycle_.registry();
+    struct LiveState {
+        ReplicaId id;
+        ReplicaConfig desired;
+        std::optional<WindowInfo> source;
+        std::optional<QRect> region;
+        QMargins margins;
+        QList<PixelColorTarget> colors;
+        QRect geometry;
+        std::optional<ReplicaWindow::UnboundSourceState> unbound;
+        bool managed;
+    };
+    QList<LiveState> live;
+    for (const auto id : replicaController_.ids()) {
+        const auto* window = registry.window(id);
+        const auto* row = registry.row(id);
+        if (!window || !row || window->isClosing()) { continue; }
+        live.append({id, replicaController_.desiredConfig(id), window->source(), window->capturedRegion(),
+            window->displayMargins(), window->statisticsColors(), window->geometry(),
+            window->unboundSourceState(), !row->sourceCombo()->isEnabledTo(row)});
+    }
+    const auto dormant = replicaController_.dormantConfigs();
+    const auto previous = std::exchange(config_.logicBindings, std::move(proposed));
+    QList<ReplicaId> created;
+    auto next = synchronizeBindings(replicaController_.snapshot(), snapshot.windows, true, true, &created);
+    if (activate()) {
+        config_.replicas = std::move(next);
+        createOnRecovery_ = false;
+        emit bindingsApplied();
+        return true;
+    }
+
+    // The saved layout and deferred recovery request are still untouched. Retire
+    // only windows created by this attempt, including failed thumbnail hosts.
+    config_.logicBindings = previous;
+    lifecycle_.retireReplicas(created);
+    replicaController_.clearDormant();
+    for (const auto& config : dormant) { replicaController_.appendDormant(config); }
+    for (const auto& state : std::as_const(live)) {
+        auto* window = registry.window(state.id);
+        auto* row = registry.row(state.id);
+        if (!window || !row || window->isClosing()) { continue; }
+        if (state.unbound && (window->unboundSourceState() != state.unbound
+            || replicaController_.desiredConfig(state.id).sourceTitle != state.desired.sourceTitle)) {
+            window->restoreUnboundSource(*state.unbound);
+            row->setSourceTitle(state.desired.sourceTitle);
+        } else if (state.source && (!window->source() || window->source()->hwnd != state.source->hwnd)) {
+            window->selectSourceFull(*state.source);
+            if (state.region) { window->setCapturedRegion(*state.region); }
+        }
+        window->setStatisticsColors(state.colors);
+        window->setDisplayMargins(state.margins);
+        if (window->geometry() != state.geometry) { window->setGeometry(state.geometry); }
+        replicaController_.setDesiredConfig(state.id, state.desired);
+        restoreRegionPreset(row, state.desired);
+        setSourceManaged(row, state.managed);
+    }
+    return false;
+}
+
 QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
-    const QList<ReplicaConfig>& replicas, const QList<WindowInfo>& sources, bool materialize, bool createMissing)
+    const QList<ReplicaConfig>& replicas, const QList<WindowInfo>& sources, bool materialize,
+    bool createMissing, QList<ReplicaId>* created)
 {
     const auto configurations = replicas;
     const auto& registry = lifecycle_.registry();
@@ -158,9 +222,8 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         if (selected != plan.selectedSources.cend()) {
             const auto current = window->source();
             if (!current || current->hwnd != selected->hwnd) {
-                window->selectSource(selected.value());
+                window->selectBindingSource(selected.value(), config.capturedRegion, created != nullptr);
                 if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {
-                    window->setCapturedRegion(config.capturedRegion);
                     restoreRegionPreset(registry.row(replicaId), config);
                 }
             }
@@ -179,8 +242,11 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         replicaController_.clearDormant();
         for (const auto& config : restore.dormant) { replicaController_.appendDormant(config); }
     }
-    for (const auto& config : restore.toRestore) { restoreReplica(config, sources); }
-    emit bindingsApplied();
+    for (const auto& config : restore.toRestore) {
+        auto* window = restoreReplica(config, sources);
+        if (created && window) { created->append(window->replicaId()); }
+    }
+    if (!created) { emit bindingsApplied(); }
     return std::move(plan.configurations);
 }
 

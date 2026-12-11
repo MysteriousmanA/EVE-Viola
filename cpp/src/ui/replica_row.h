@@ -41,6 +41,7 @@ public:
     [[nodiscard]] QString currentRegionPresetId() const noexcept { return currentRegionPresetId_; }
     [[nodiscard]] QString currentRegionPresetName() const noexcept;
     void writeRegionPreset(ReplicaConfig& config) const;
+    void restoreRegionPreset(const ReplicaConfig& config);
     [[nodiscard]] QString currentRegionFilterName() const;
     [[nodiscard]] QComboBox* sourceCombo() const noexcept;
     [[nodiscard]] QList<PixelColorTarget> statisticsColors() const { return statisticsColors_; }
@@ -113,6 +114,7 @@ private:
     void initializeActionControls();
     void buildRowLayout();
 
+    void applyRegionSelection(const QString& id, const QString& name, bool custom);
     void selectRegionPreset(const QString& id, const QString& name);
     void matchCurrentRegion();
     void refreshWindowScale(bool force = false);
@@ -140,6 +142,7 @@ private:
     QList<RegionPreset> regionPresets_;
     QString currentRegionPresetId_;
     QString currentRegionPresetName_;
+    bool customRegion_{false};
     QRect currentRegion_;
     QPushButton* closeButton_{};
     QPushButton* copyButton_{};

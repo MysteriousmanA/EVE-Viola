@@ -3,6 +3,7 @@
 
 #include <utility>
 #include <QLabel>
+#include <QScopedValueRollback>
 #include <QShowEvent>
 #include <QTimer>
 
@@ -37,6 +38,14 @@ SourcePresence ReplicaWindow::sourcePresence(std::uintptr_t hwnd) const
 void ReplicaWindow::closeUnavailableSource(const QString& title)
 {
     if (sourceClosing_ || closedNotified_) { return; }
+    // A disappearing candidate must not close a pre-existing window while a
+    // shortcut is still being prepared. The caller will restore its prior state.
+    if (provisionalSource_) {
+        sourceCheckTimer_->stop();
+        thumbnail_.reset();
+        source_.reset();
+        return;
+    }
     const QString unavailableTitle = title;
     // Notifications synchronously refresh bindings and can contain stale HWNDs.
     // Seal this instance before any callback can bind or show it again.
@@ -125,6 +134,47 @@ void ReplicaWindow::selectSourceFull(const WindowInfo& source)
     selectSourceImpl(source, false);
 }
 
+void ReplicaWindow::selectBindingSource(const WindowInfo& source, const QRect& region, bool provisional)
+{
+    const QScopedValueRollback guard(provisionalSource_, provisional);
+    selectSource(source);
+    if (region.isValid()) { setCapturedRegion(region); }
+}
+
+std::optional<ReplicaWindow::UnboundSourceState> ReplicaWindow::unboundSourceState() const
+{
+    if (source_) { return std::nullopt; }
+    return UnboundSourceState{capturedRegion_, displayMargins_, sourceSize_, contentAspectRatio_,
+                              emptyLabel_->text(), emptyLabel_->isHidden()};
+}
+
+void ReplicaWindow::restoreUnboundSource(const UnboundSourceState& state)
+{
+    if (unboundSourceState() == state) { return; }
+    // Undo a provisional selection without trying to register a null HWND.
+    sourceCheckTimer_->stop();
+    activation_.cancelAutomaticActivation(replicaId_);
+    services_.statistics.remove(replicaId_);
+    thumbnail_.reset();
+    source_.reset();
+    thumbnailRecovery_.reset();
+    sourceSize_ = state.sourceSize;
+    capturedRegion_ = state.region;
+    displayMargins_ = state.margins;
+    // An unbound window may have saved coordinates but no aspect constraint.
+    // Restore the constraint before resizeEvent sees the original geometry.
+    contentAspectRatio_ = state.aspectRatio;
+    updateMinimumSize();
+    emptyLabel_->setText(state.message);
+    emptyLabel_->setHidden(state.messageHidden);
+    update();
+    emit pixelStatisticsUnavailable();
+    emit sourceTitleChanged({});
+    emit regionCaptured(capturedRegion_.value_or(QRect{}));
+    emit displaySourceSizeChanged(capturedRegion_ ? displaySourceRegion().size() : QSize{});
+    emit regionCaptureChanged(regionDescription());
+}
+
 void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegion)
 {
     if (sourceClosing_ || closedNotified_) { return; }
@@ -153,7 +203,7 @@ void ReplicaWindow::selectSourceImpl(const WindowInfo& source, bool preserveRegi
         emit regionCaptureChanged(regionDescription());
         applyContentAspectRatio();
         updateThumbnail();
-        if (sourceClosing_ || closedNotified_) { return; }
+        if (!source_ || sourceClosing_ || closedNotified_) { return; }
         sourceCheckTimer_->start();
         syncStatisticsRegistration();
     } catch (const NativeException& error) {

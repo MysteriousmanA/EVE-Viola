@@ -65,6 +65,7 @@ void MainWindow::applyPresetEdit(const RegionPreset& preset, const QRect& previo
 
     const auto bindings = boundRegionPresetIds(config_.logicBindings, config_.regionPresets);
     const auto followsPreset = [&](const ReplicaConfig& state, const QHash<QString, QString>& bound) {
+        if (state.customRegion) { return false; }
         // A logic window can have a separately fine-tuned monitor. Keep that override.
         if (bound.contains(state.id) && state.capturedRegion != previousMonitor) { return false; }
         return bound.value(state.id, state.regionPresetId) == preset.id

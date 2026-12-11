@@ -1455,6 +1455,168 @@ private slots:
         QCOMPARE(saved.logicBindings, bindings);
     }
 
+    void failedShortcutRestoresWorkspaceAndCanRetry_data()
+    {
+        QTest::addColumn<bool>("switching");
+        QTest::newRow("start") << false;
+        QTest::newRow("switch-with-shared-window") << true;
+    }
+
+    void failedShortcutRestoresWorkspaceAndCanRetry()
+    {
+        QFETCH(bool, switching);
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        auto config = singleSamplingBindingConfig();
+        config.regionPresets.append({"extra", QRect(4, 0, 2, 1), 3000});
+        auto target = config.colorRules.first();
+        target.number = 2;
+        target.windowConditions.append({QStringLiteral("白色"), ">=1", -1,
+            logicRegionPresetId(config.regionPresets.last())});
+        config.colorRules.append(target);
+        if (!switching) { config.logicBindings.clear(); }
+        QVERIFY(store.save(config));
+        const auto reset = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+            mockRejectedSource = 0;
+        });
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        auto api = functions();
+        api.createThumbnail = [](std::uintptr_t destination, std::uintptr_t source,
+                                 std::uintptr_t* handle) -> std::int32_t {
+            return source == mockRejectedSource ? -9 : ::create(destination, source, handle);
+        };
+        NativeGateway gateway(api);
+        MainWindow manager(gateway, directory.path());
+        auto* runtime = manager.findChild<LogicBindingRuntime*>();
+        QVERIFY(runtime);
+        const auto before = manager.replicaWindows();
+        QCOMPARE(before.size(), switching ? 1 : 0);
+        const auto previous = manager.config_.logicBindings;
+        const auto savedReplicas = manager.config_.replicas;
+        const auto workspace = manager.replicaController_.snapshot();
+        const auto press = [&] {
+            emit manager.quickSwitchService_->logicShortcutPressed(switching ? 1 : 0, 2, 123);
+        };
+        mockRejectedSource = 123;
+        press();
+        QCOMPARE(manager.replicaWindows(), before);
+        QCOMPARE(manager.replicaRows().size(), before.size());
+        QCOMPARE(manager.config_.logicBindings, previous);
+        QCOMPARE(manager.config_.replicas, savedReplicas);
+        QCOMPARE(manager.replicaController_.snapshot(), workspace);
+        if (switching) {
+            QCOMPARE(runtime->windowsForBinding(previous.first().id), before);
+            QCOMPARE(before.first()->source()->hwnd, quintptr(123));
+        }
+        manager.persistConfiguration();
+        AppConfig saved;
+        QVERIFY(store.load(saved));
+        QCOMPARE(saved.replicas, workspace);
+        QCOMPARE(saved.logicBindings, previous);
+
+        mockRejectedSource = 0;
+        press();
+        QCoreApplication::processEvents(); // Queued close notifications must not retire the retry.
+        QCOMPARE(manager.replicaWindows().size(), 2);
+        QCOMPARE(manager.config_.logicBindings.size(), previous.size() + 1);
+        QVERIFY(manager.config_.logicBindings.last().enabled);
+        if (switching) { QVERIFY(!manager.config_.logicBindings.first().enabled); }
+    }
+
+    void failedShortcutRestoresReusedAndDormantReplicas()
+    {
+        QTemporaryDir directory;
+        auto config = singleSamplingBindingConfig();
+        config.regionPresets.append({"second", QRect(4, 0, 2, 1)});
+        config.colorRules.first().windowConditions.append({QStringLiteral("白色"), ">=1", -1,
+            logicRegionPresetId(config.regionPresets.last())});
+        config.logicBindings.first().enabled = false;
+        ReplicaConfig original;
+        original.capturedRegion = config.regionPresets.first().region;
+        config.replicas = {original};
+        JsonConfigStore store(directory.path());
+        QVERIFY(store.save(config));
+
+        static std::uintptr_t acceptedDestination;
+        const auto reset = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+            acceptedDestination = 0;
+        });
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        auto api = functions();
+        api.createThumbnail = [](std::uintptr_t destination, std::uintptr_t source,
+                                 std::uintptr_t* handle) -> std::int32_t {
+            return destination == acceptedDestination ? ::create(destination, source, handle) : -9;
+        };
+        NativeGateway gateway(api);
+        MainWindow manager(gateway, directory.path());
+        QCOMPARE(manager.replicaWindows().size(), 1);
+        auto* window = manager.replicaWindows().first();
+        acceptedDestination = static_cast<std::uintptr_t>(window->winId());
+        QVERIFY(!window->source());
+        const auto geometry = window->geometry();
+        const auto minimum = window->minimumSize();
+        const auto aspect = window->contentAspectRatio();
+        const auto colors = window->statisticsColors();
+        const auto message = window->emptyLabel()->text();
+        ReplicaConfig dormant;
+        dormant.sourceTitle = QStringLiteral("EVE - A");
+        dormant.capturedRegion = config.regionPresets.last().region;
+        manager.replicaController_.appendDormant(dormant);
+        const auto before = manager.replicaController_.snapshot();
+        QSignalSpy selected(window, &ReplicaWindow::sourceTitleChanged);
+        emit manager.quickSwitchService_->logicShortcutPressed(0, 1, 123);
+        QVERIFY(!selected.isEmpty()); // The first window was reused before the second failed.
+        QCOMPARE(manager.replicaWindows(), QList<ReplicaWindow*>{window});
+        QVERIFY(!window->source());
+        QCOMPARE(window->emptyLabel()->text(), message);
+        QCOMPARE(window->contentAspectRatio(), aspect);
+        QCOMPARE(window->minimumSize(), minimum);
+        QCOMPARE(window->geometry(), geometry);
+        QCOMPARE(window->statisticsColors(), colors);
+        QVERIFY(manager.replicaRows().first()->sourceCombo()->isEnabled());
+        QCOMPARE(manager.replicaController_.dormantConfigs(), QList<ReplicaConfig>{dormant});
+        QCOMPARE(manager.replicaController_.snapshot(), before);
+        QCOMPARE(manager.config_.logicBindings, config.logicBindings);
+    }
+
+    void disappearingShortcutSourceDoesNotCloseAnExistingWindow()
+    {
+        QTemporaryDir directory;
+        auto config = singleSamplingBindingConfig();
+        const auto proposed = config.logicBindings;
+        config.logicBindings.clear();
+        ReplicaConfig original;
+        original.capturedRegion = config.regionPresets.first().region;
+        config.replicas = {original};
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+        const auto reset = qScopeGuard([count = mockWindowCount] { mockWindowCount = count; });
+        mockWindowCount = 0;
+        auto api = functions();
+        api.createThumbnail = [](std::uintptr_t, std::uintptr_t, std::uintptr_t*) -> std::int32_t {
+            return -9;
+        };
+        NativeGateway gateway(api);
+        MainWindow manager(gateway, directory.path());
+        QCOMPARE(manager.replicaWindows().size(), 1);
+        auto* window = manager.replicaWindows().first();
+        const auto before = manager.replicaController_.snapshot();
+        // The shortcut saw this source, but it vanished before thumbnail creation.
+        const WindowSnapshot snapshot{{WindowInfo{123, QStringLiteral("EVE - A")}}, true};
+        QVERIFY(!manager.replicaRestore_->tryBindings(snapshot, proposed, [] { return false; }));
+        QCoreApplication::processEvents();
+        QCOMPARE(manager.replicaWindows(), QList<ReplicaWindow*>{window});
+        QVERIFY(!window->isClosing());
+        QVERIFY(!window->source());
+        QCOMPARE(manager.replicaController_.snapshot(), before);
+        QVERIFY(manager.config_.logicBindings.isEmpty());
+    }
+
     void logicShortcutRequiresCurrentTriggerBeforeCreatingTargetOrStopping()
     {
         QTemporaryDir directory;
@@ -5514,6 +5676,154 @@ private slots:
         QCOMPARE(*window->capturedRegion(), QRect(120, 80, 640, 480));
         QCOMPARE(window->statisticsIntervalMs(), 1500);
         QCOMPARE(combo->currentIndex(), 1);
+    }
+
+    void explicitCustomRegionSurvivesRefreshRestartAndPresetLoad()
+    {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        RegionPreset preset{"Area", QRect(20, 30, 180, 80), 1500};
+        preset.displayMargins = QMargins(5, 6, 7, 8);
+        config.regionPresets = {preset};
+        ReplicaConfig replica;
+        replica.capturedRegion = preset.region;
+        config.replicas = {replica};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        NativeGateway gateway(functions());
+        {
+            MainWindow manager(gateway, directory.path());
+            QCOMPARE(manager.replicaRows().size(), 1);
+            auto* row = manager.replicaRows().first();
+            auto* window = manager.replicaWindows().first();
+            auto* combo = row->findChild<QComboBox*>(QStringLiteral("currentRegionPreset"));
+            auto* presets = manager.findChild<RegionPresetController*>();
+            auto* home = manager.findChild<HomePage*>();
+            QVERIFY(combo && presets && home);
+            // An unassigned legacy rectangle can still match a preset.
+            QCOMPARE(row->currentRegionPresetId(), preset.id);
+            QCOMPARE(window->displaySourceRegion(), preset.region.marginsAdded(preset.displayMargins));
+            emit combo->activated(0);
+            QCOMPARE(window->displaySourceRegion(), preset.region);
+            emit presets->presetsChanged();
+            QCOMPARE(combo->currentIndex(), 0);
+            emit row->regionEditRequested(preset.region.translated(1, 0));
+            QCOMPARE(combo->currentIndex(), 0);
+            emit row->regionEditRequested(preset.region);
+            emit home->savePresetRequested(1);
+            manager.close();
+        }
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.replicas.size(), 1);
+        QVERIFY(config.replicas.first().customRegion);
+        QVERIFY(config.replicas.first().regionPresetId.isEmpty());
+        QVERIFY(config.replicas.first().regionPresetName.isEmpty());
+        QCOMPARE(config.presets[1].replicas.size(), 1);
+        QVERIFY(config.presets[1].replicas.first().customRegion);
+        {
+            MainWindow manager(gateway, directory.path());
+            QCOMPARE(manager.replicaRows().size(), 1);
+            QVERIFY(manager.replicaRows().first()->currentRegionPresetId().isEmpty());
+            QCOMPARE(manager.replicaWindows().first()->displaySourceRegion(), preset.region);
+            manager.replicaWindows().first()->applyRegionPreset(preset);
+            QCOMPARE(manager.replicaRows().first()->currentRegionPresetId(), preset.id);
+            auto* home = manager.findChild<HomePage*>();
+            QVERIFY(home);
+            emit home->loadPresetRequested(1);
+            QCOMPARE(manager.replicaRows().size(), 1);
+            auto* row = manager.replicaRows().first();
+            auto* combo = row->findChild<QComboBox*>(QStringLiteral("currentRegionPreset"));
+            QVERIFY(combo);
+            QCOMPARE(combo->currentIndex(), 0);
+            emit combo->activated(1);
+            QCOMPARE(row->currentRegionPresetId(), preset.id);
+            QCOMPARE(manager.replicaWindows().first()->displaySourceRegion(),
+                     preset.region.marginsAdded(preset.displayMargins));
+            manager.close();
+        }
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.replicas.size(), 1);
+        QVERIFY(!config.replicas.first().customRegion);
+        QCOMPARE(config.replicas.first().regionPresetId, preset.id);
+    }
+
+    void choosingCustomBeforeAnyPresetMatchesStillPersistsTheChoice()
+    {
+        ReplicaRow row(1);
+        const RegionPreset preset{"Later", QRect(20, 30, 180, 80)};
+        row.setCurrentRegion(preset.region);
+        auto* combo = row.findChild<QComboBox*>(QStringLiteral("currentRegionPreset"));
+        QVERIFY(combo);
+        QSignalSpy changed(&row, &ReplicaRow::regionPresetChanged);
+        emit combo->activated(0);
+        emit combo->activated(0);
+        QCOMPARE(changed.count(), 1);
+        row.setRegionPresets({preset});
+        QCOMPARE(combo->currentIndex(), 0);
+        ReplicaConfig saved;
+        row.writeRegionPreset(saved);
+        QVERIFY(saved.customRegion);
+    }
+
+    void customRegionSurvivesDormantRestoreAndPresetEdits()
+    {
+        const auto restoreSources = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        mockWindowCount = 0;
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        config.restoreWindowsWithGame = true;
+        RegionPreset preset{"Area", QRect(20, 30, 180, 80)};
+        preset.displayMargins = QMargins(5, 6, 7, 8);
+        preset.colorTolerances = {{QStringLiteral("红色"), 3}};
+        config.regionPresets = {preset};
+        ReplicaConfig replica;
+        replica.sourceTitle = "EVE - A";
+        replica.capturedRegion = preset.region;
+        replica.customRegion = true;
+        config.replicas = {replica};
+        const auto regionId = logicRegionPresetId(preset);
+        ColorRule rule;
+        rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), ">=1", -1, regionId}};
+        config.colorRules = {rule};
+        LogicBindingConfig binding;
+        binding.ruleNumber = rule.number;
+        binding.sourceTitle = replica.sourceTitle;
+        binding.windowIds.insert(regionId, replica.id);
+        config.logicBindings = {binding};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        QVERIFY(manager.replicaRows().isEmpty());
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        auto* page = manager.findChild<LogicListPage*>();
+        QVERIFY(page);
+        emit page->refreshRequested();
+        QTRY_COMPARE_WITH_TIMEOUT(manager.replicaRows().size(), 1, 6500);
+        QVERIFY(manager.replicaRows().first()->currentRegionPresetId().isEmpty());
+        auto* window = manager.replicaWindows().first();
+        QCOMPARE(window->displaySourceRegion(), preset.region.marginsAdded(preset.displayMargins));
+        QCOMPARE(window->statisticsColors(), preset.colorTolerances);
+        auto* capture = manager.findChild<RegionCaptureController*>();
+        QVERIFY(capture);
+        emit capture->regionsAccepted(preset, preset.region.translated(40, 0), preset.displayMargins);
+        QCOMPARE(window->capturedRegion(), std::optional<QRect>(preset.region));
+        emit page->removeRequested(binding.id);
+        QCOMPARE(window->displaySourceRegion(), preset.region);
+        QCOMPARE(window->statisticsColors(), config.colorTolerances);
+        QVERIFY(manager.replicaRows().first()->currentRegionPresetId().isEmpty());
+        manager.close();
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.replicas.size(), 1);
+        QVERIFY(config.replicas.first().customRegion);
+        QCOMPARE(config.replicas.first().capturedRegion, preset.region);
     }
 
     void deletedRegionDoesNotRebindUntilExplicitSelection()

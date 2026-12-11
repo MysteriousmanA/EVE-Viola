@@ -56,6 +56,7 @@ signals:
 
 private:
     [[nodiscard]] QList<ReplicaConfig> regionTemplates() const;
+    bool configureRuntime(const WindowSnapshot& snapshot, bool force, const QString& requiredBinding = {});
 
     Settings config_;
     WindowCatalog& catalog_;
@@ -67,5 +68,6 @@ private:
     QList<WindowInfo> displayedSources_;
     QStringList disabledAccounts_; // Session only. Never write these switches to the bindings.
     bool refreshing_{};
+    bool preparingShortcut_{};
     bool stopped_{};
 };

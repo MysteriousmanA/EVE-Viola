@@ -15,9 +15,10 @@ class LogicBindingRuntime final : public QObject {
 public:
     explicit LogicBindingRuntime(WindowColorLogicRuntime& logic, QObject* parent = nullptr);
     ~LogicBindingRuntime() override;
-    void configure(const QList<ColorRule>& rules, const QList<LogicBindingConfig>& bindings,
+    bool configure(const QList<ColorRule>& rules, const QList<LogicBindingConfig>& bindings,
         const QList<ReplicaConfig>& templates, const WindowSnapshot& snapshot,
-        const QHash<QString, ReplicaWindow*>& replicas, bool force = false);
+        const QHash<QString, ReplicaWindow*>& replicas, bool force = false,
+        const QString& requiredBinding = {});
     QHash<QString, QString> statuses() const { return statuses_; }
     QList<ReplicaWindow*> windowsForBinding(const QString& id) const;
     enum class Transition { Ignored, MissingTarget, Applied };

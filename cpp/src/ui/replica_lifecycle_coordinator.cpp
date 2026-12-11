@@ -88,14 +88,17 @@ void ReplicaLifecycleCoordinator::closeAll()
     for (const auto id : controller_.ids()) { closeReplica(id); }
 }
 
-void ReplicaLifecycleCoordinator::clearWorkspace()
+void ReplicaLifecycleCoordinator::retireReplicas(const QList<ReplicaId>& ids)
 {
-    // close() returns after closeEvent. Finish only this batch, without running
-    // unrelated queued edits, saves or timers inside the workspace transition.
-    controller_.clearDormant();
-    const auto ids = controller_.ids();
+    // Finish just this batch after closeEvent, without pumping unrelated events.
     for (const auto id : ids) { closeReplica(id); }
     unregisterReplicas(ids);
+}
+
+void ReplicaLifecycleCoordinator::clearWorkspace()
+{
+    controller_.clearDormant();
+    retireReplicas(controller_.ids());
 }
 
 QList<ReplicaWindow*> ReplicaLifecycleCoordinator::orderedWindows() const
