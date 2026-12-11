@@ -1,6 +1,7 @@
 #include "ui/replica_row.h"
 
 #include <limits>
+#include <utility>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
@@ -86,12 +87,13 @@ void ReplicaRow::initializeRegionPresetControls()
     regionPresetCombo_->setToolTip(QStringLiteral("当前区域预设：自定义或从区域预设列表选择"));
     connect(regionPresetCombo_, &QComboBox::activated, this, [this](int index) {
         if (index == 0) {
-            setCurrentRegionPresetName(QString{});
+            setCurrentRegionPreset({}, {});
             return;
         }
         if (index > 0 && index <= regionPresets_.size()) {
-            setCurrentRegionPresetName(regionPresets_[index - 1].name);
-            emit regionPresetSelected(regionPresets_[index - 1]);
+            const auto preset = regionPresets_.at(index - 1);
+            setCurrentRegionPreset(preset.id, preset.name);
+            emit regionPresetSelected(preset);
         }
     });
 
@@ -117,23 +119,32 @@ void ReplicaRow::setCaptureRegion(const QString& description)
 
 void ReplicaRow::setRegionPresets(const QList<RegionPreset>& presets)
 {
-    const QString preferredName = currentRegionPresetName_;
     regionPresets_ = presets;
-    syncRegionPresetCombo(preferredName);
+    const QSignalBlocker blocker(regionPresetCombo_);
+    regionPresetCombo_->clear();
+    regionPresetCombo_->addItem(QStringLiteral("自定义"));
+    for (const auto& preset : presets) {
+        regionPresetCombo_->addItem(preset.name, preset.id);
+    }
+    if (!currentRegionPresetId_.isEmpty() || !currentRegionPresetName_.isEmpty()) {
+        selectRegionPreset(currentRegionPresetId_, currentRegionPresetName_);
+    } else {
+        matchCurrentRegion();
+    }
 }
 
 void ReplicaRow::updateRegionPreset(const RegionPreset& updated)
 {
     // Keep an explicit custom selection even when its coordinates match a preset.
     for (auto& preset : regionPresets_) {
-        if (preset.name == updated.name) { preset = updated; break; }
+        if (preset.id == updated.id) { preset = updated; break; }
     }
 }
 
 void ReplicaRow::setCurrentRegion(const QRect& region)
 {
     currentRegion_ = region;
-    syncRegionPresetCombo();
+    matchCurrentRegion();
     refreshWindowScale();
 }
 
@@ -142,10 +153,16 @@ QString ReplicaRow::currentRegionPresetName() const noexcept
     return currentRegionPresetName_;
 }
 
+void ReplicaRow::writeRegionPreset(ReplicaConfig& config) const
+{
+    config.regionPresetId = currentRegionPresetId_;
+    config.regionPresetName = currentRegionPresetName_;
+}
+
 QString ReplicaRow::currentRegionFilterName() const
 {
-    if (!currentRegionPresetName_.isEmpty()) {
-        return currentRegionPresetName_;
+    if (regionPresetCombo_->currentIndex() > 0) {
+        return regionPresetCombo_->currentText();
     }
     return currentRegion_.isValid() && !currentRegion_.isEmpty()
         ? QStringLiteral("自定义")
@@ -154,66 +171,72 @@ QString ReplicaRow::currentRegionFilterName() const
 
 void ReplicaRow::setCurrentRegionPresetName(const QString& name)
 {
-    const auto previousName = currentRegionPresetName_;
-    const QSignalBlocker blocker(regionPresetCombo_);
-    for (int index = 0; index < regionPresets_.size(); ++index) {
-        if (regionPresets_[index].name.compare(name, Qt::CaseInsensitive) == 0) {
-            currentRegionPresetName_ = regionPresets_[index].name;
-            regionPresetCombo_->setCurrentIndex(index + 1);
-            if (previousName != currentRegionPresetName_) { emit regionPresetNameChanged(); }
+    for (const auto& preset : std::as_const(regionPresets_)) {
+        if (preset.name.compare(name, Qt::CaseInsensitive) == 0) {
+            setCurrentRegionPreset(preset.id, preset.name);
             return;
         }
     }
-    currentRegionPresetName_.clear();
-    regionPresetCombo_->setCurrentIndex(0);
-    if (previousName != currentRegionPresetName_) { emit regionPresetNameChanged(); }
+    setCurrentRegionPreset({}, {});
 }
 
-void ReplicaRow::syncRegionPresetCombo(const QString& preferredName)
+void ReplicaRow::setCurrentRegionPreset(const QString& id, const QString& name)
+{
+    const auto previousId = currentRegionPresetId_;
+    const auto previousName = currentRegionPresetName_;
+    selectRegionPreset(id, name);
+    if (previousId != currentRegionPresetId_ || previousName != currentRegionPresetName_) {
+        emit regionPresetChanged();
+    }
+}
+
+void ReplicaRow::selectRegionPreset(const QString& id, const QString& name)
 {
     const QSignalBlocker blocker(regionPresetCombo_);
-    regionPresetCombo_->clear();
-    regionPresetCombo_->addItem(QStringLiteral("自定义"));
-    for (const auto& preset : regionPresets_) {
-        regionPresetCombo_->addItem(preset.name);
+    // The optional final item retains a broken reference until the user replaces it.
+    if (regionPresetCombo_->count() > regionPresets_.size() + 1) {
+        regionPresetCombo_->removeItem(regionPresetCombo_->count() - 1);
     }
-    if (!preferredName.isEmpty()) {
-        for (int index = 0; index < regionPresets_.size(); ++index) {
-            if (regionPresets_[index].name.compare(
-                    preferredName, Qt::CaseInsensitive) == 0) {
-                currentRegionPresetName_ = regionPresets_[index].name;
-                regionPresetCombo_->setCurrentIndex(index + 1);
-                return;
-            }
+    int index = id.isEmpty() ? -1 : regionPresetCombo_->findData(id);
+    currentRegionPresetId_ = id;
+    currentRegionPresetName_ = index > 0 ? regionPresetCombo_->itemText(index) : name;
+    if (index < 0 && (!id.isEmpty() || !name.isEmpty())) {
+        index = regionPresetCombo_->count();
+        const auto label = name.isEmpty() ? QStringLiteral("预设已删除") : QStringLiteral("已删除：%1").arg(name);
+        regionPresetCombo_->addItem(label, id);
+    }
+    regionPresetCombo_->setCurrentIndex(qMax(0, index));
+}
+
+void ReplicaRow::matchCurrentRegion()
+{
+    if (!currentRegion_.isValid()) {
+        selectRegionPreset({}, {});
+        return;
+    }
+    // A deleted preset must never reconnect by coincidentally matching coordinates.
+    if (regionPresetCombo_->currentIndex() > regionPresets_.size()) { return; }
+
+    int bestIndex = -1;
+    int bestDistance = std::numeric_limits<int>::max();
+    for (int index = 0; index < regionPresets_.size(); ++index) {
+        const auto& preset = regionPresets_.at(index);
+        const auto& rect = preset.region;
+        const int distance = qAbs(rect.x() - currentRegion_.x())
+            + qAbs(rect.y() - currentRegion_.y())
+            + qAbs(rect.width() - currentRegion_.width())
+            + qAbs(rect.height() - currentRegion_.height());
+        if (distance < bestDistance || (distance == bestDistance && preset.id == currentRegionPresetId_)) {
+            bestDistance = distance;
+            bestIndex = index;
         }
     }
-    if (currentRegion_.isValid() && !currentRegion_.isEmpty()) {
-        int bestIndex = -1;
-        int bestDistance = std::numeric_limits<int>::max();
-        for (int index = 0; index < regionPresets_.size(); ++index) {
-            const QRect& preset = regionPresets_[index].region;
-            if (rectsNearlyEqual(preset, currentRegion_, 0)) {
-                currentRegionPresetName_ = regionPresets_[index].name;
-                regionPresetCombo_->setCurrentIndex(index + 1);
-                return;
-            }
-            const int distance = qAbs(preset.x() - currentRegion_.x())
-                + qAbs(preset.y() - currentRegion_.y())
-                + qAbs(preset.width() - currentRegion_.width())
-                + qAbs(preset.height() - currentRegion_.height());
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                bestIndex = index;
-            }
-        }
-        if (bestIndex >= 0
-            && rectsNearlyEqual(
-                regionPresets_[bestIndex].region, currentRegion_, kPresetMatchTolerance)) {
-            currentRegionPresetName_ = regionPresets_[bestIndex].name;
-            regionPresetCombo_->setCurrentIndex(bestIndex + 1);
+    if (bestIndex >= 0) {
+        const auto& preset = regionPresets_.at(bestIndex);
+        if (rectsNearlyEqual(preset.region, currentRegion_, kPresetMatchTolerance)) {
+            selectRegionPreset(preset.id, preset.name);
             return;
         }
     }
-    currentRegionPresetName_.clear();
-    regionPresetCombo_->setCurrentIndex(0);
+    selectRegionPreset({}, {});
 }

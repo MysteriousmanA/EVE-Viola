@@ -23,8 +23,8 @@ struct LayoutMember {
 
 QString layoutGroupKey(const ReplicaRow& row, const ReplicaWindow& window)
 {
-    const auto name = row.currentRegionPresetName();
-    if (!name.isEmpty()) { return QStringLiteral("preset/") + name.toCaseFolded(); }
+    const auto id = row.currentRegionPresetId();
+    if (!id.isEmpty()) { return QStringLiteral("preset/") + id; }
     const auto region = window.capturedRegion().value_or(QRect{});
     return QStringLiteral("rect/%1/%2/%3/%4")
         .arg(region.x()).arg(region.y()).arg(region.width()).arg(region.height());

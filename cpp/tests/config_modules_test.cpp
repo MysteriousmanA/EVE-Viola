@@ -95,7 +95,7 @@ private slots:
         QCOMPARE(config.replicas.size(), 1);
         QCOMPARE(config.replicas.first().id, saved.id);
         QCOMPARE(config.replicas.first().colorLogicSlotRule[0], 0);
-        const QString regionId = logicRegionPresetId(regionName);
+        const QString regionId = logicRegionPresetId(config.regionPresets.first());
         QCOMPARE(config.colorRules.first().targetReplicaId, regionId);
         QCOMPARE(config.colorRules.first().windowConditions.size(), 1);
         QCOMPARE(config.colorRules.first().windowConditions.first().replicaId, regionId);

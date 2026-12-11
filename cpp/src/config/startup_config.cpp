@@ -2,7 +2,7 @@
 
 #include "config/config_types.h"
 #include "features/color_rule/color_rule_config.h"
-#include "features/color_rule/logic_binding_plan.h"
+#include "config/logic_migration.h"
 #include "features/region_preset/preset_service.h"
 
 void prepareStartupConfig(AppConfig& config)

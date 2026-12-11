@@ -68,6 +68,14 @@ void MainWindow::presentReplica(ReplicaWindow* createdWindow, ReplicaRow* row,
     connectReplicaSignals(createdWindow, row);
     ReplicaBinding::attach(replicaController_, *createdWindow, *row, createdWindow,
         [this] { return replicaRestore_->inProgress(); });
+    // Resolve logic bindings only after the row and controller agree on the preset.
+    const auto refreshRegion = [this] {
+        refreshReplicaFilters();
+        refreshReplicaGroups();
+        colorLogic_->refreshWindows();
+    };
+    connect(row, &ReplicaRow::regionPresetChanged, this, refreshRegion);
+    connect(createdWindow, &ReplicaWindow::regionCaptureChanged, this, refreshRegion);
     row->setWindowSize(createdWindow->size());
     connect(row, &ReplicaRow::saveRegionPresetRequested, this, [this, id] {
         saveRegionPresetFromReplica(id);

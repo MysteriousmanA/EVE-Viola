@@ -103,7 +103,7 @@ void ColorRulePage::setRules(const QList<ColorRule> &rules)
                 }
             }
             return id.isEmpty() ? QStringLiteral("未绑定")
-                : QStringLiteral("缺失区域预设 · %1").arg(id.left(8));
+                : missingRegionLabel(id);
         };
         QStringList conditions;
         for (const auto& condition : rule.windowConditions) {

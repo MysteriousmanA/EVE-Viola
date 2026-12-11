@@ -1,4 +1,5 @@
 #include "config/json_document_io.h"
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -15,7 +16,7 @@ bool fail(QString* error, const QString& message)
 
 QString sectionFilePath(const QString& directory, const QString& name)
 {
-    return directory + QStringLiteral("/") + name;
+    return QDir(directory).filePath(name);
 }
 
 bool readJsonObject(const QString& path, QJsonObject* object, QString* error)
@@ -26,13 +27,20 @@ bool readJsonObject(const QString& path, QJsonObject* object, QString* error)
         return true;
     }
     if (!file.open(QIODevice::ReadOnly)) {
-        return fail(error, QStringLiteral("无法读取配置文件：%1").arg(file.errorString()));
+        return fail(error, QStringLiteral("无法读取配置文件 %1，%2").arg(path, file.errorString()));
+    }
+    const auto bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return fail(error, QStringLiteral("读取配置文件失败 %1，%2").arg(path, file.errorString()));
     }
     QJsonParseError parseError;
-    const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        return fail(error,
-                    QStringLiteral("配置文件不是有效 JSON：%1").arg(parseError.errorString()));
+    const auto document = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        return fail(error, QStringLiteral("配置文件 %1 的 JSON 无效，位置 %2，%3")
+                               .arg(path).arg(parseError.offset).arg(parseError.errorString()));
+    }
+    if (!document.isObject()) {
+        return fail(error, QStringLiteral("配置文件 %1 的根节点必须是 JSON 对象").arg(path));
     }
     *object = document.object();
     return true;
@@ -42,14 +50,14 @@ bool writeJsonObjectAtomically(const QString& path, const QJsonObject& object, Q
 {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        return fail(error, QStringLiteral("无法写入配置文件：%1").arg(file.errorString()));
+        return fail(error, QStringLiteral("无法写入配置文件 %1，%2").arg(path, file.errorString()));
     }
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
     if (file.write(bytes) != bytes.size()) {
-        return fail(error, QStringLiteral("写入配置文件失败：%1").arg(file.errorString()));
+        return fail(error, QStringLiteral("写入配置文件失败 %1，%2").arg(path, file.errorString()));
     }
     if (!file.commit()) {
-        return fail(error, QStringLiteral("保存配置文件失败：%1").arg(file.errorString()));
+        return fail(error, QStringLiteral("保存配置文件失败 %1，%2").arg(path, file.errorString()));
     }
     return true;
 }

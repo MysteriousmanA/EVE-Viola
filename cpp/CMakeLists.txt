@@ -68,6 +68,12 @@ add_library(eve_viola_domain STATIC
     src/config/serialization/quick_switch_json.cpp
     src/config/json_document_io.h
     src/config/json_document_io.cpp
+    src/config/config_schema.h
+    src/config/region_reference.h
+    src/config/logic_migration.h
+    src/config/logic_migration.cpp
+    src/config/config_transaction.h
+    src/config/config_transaction.cpp
     src/config/serialization/application_options_json.h
     src/config/serialization/application_options_json.cpp
     src/config/json_config_store.cpp
@@ -116,6 +122,14 @@ add_library(eve_viola_domain STATIC
 target_compile_features(eve_viola_domain PUBLIC cxx_std_20)
 target_include_directories(eve_viola_domain PUBLIC src)
 target_link_libraries(eve_viola_domain PUBLIC Qt6::Core Qt6::Gui)
+
+add_executable(cpp_config_transaction_test tests/config_transaction_test.cpp)
+set_target_properties(cpp_config_transaction_test PROPERTIES AUTOMOC ON)
+target_link_libraries(cpp_config_transaction_test PRIVATE eve_viola_domain Qt6::Test)
+add_test(NAME cpp_config_transaction_test COMMAND cpp_config_transaction_test)
+set_tests_properties(cpp_config_transaction_test PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
 
 add_executable(cpp_config_modules_test tests/config_modules_test.cpp)
 set_target_properties(cpp_config_modules_test PROPERTIES AUTOMOC ON)

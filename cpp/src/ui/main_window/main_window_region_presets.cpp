@@ -2,8 +2,6 @@
 #include "ui/color_logic_coordinator.h"
 
 #include <QStatusBar>
-#include "features/color_rule/color_logic_window_index.h"
-#include "features/color_rule/logic_binding_plan.h"
 #include "features/region_preset/region_preset_config.h"
 #include "ui/pages/region_preset/region_preset_page.h"
 #include "ui/pages/region_preset/region_preset_controller.h"
@@ -23,20 +21,12 @@ QWidget* MainWindow::buildRegionPresetPage()
         });
     connect(regionCaptureController_, &RegionCaptureController::regionsAccepted,
         regionPresetController_, &RegionPresetController::updateRegions);
-    connect(regionPresetController_, &RegionPresetController::regionsChanged,
-        this, &MainWindow::updatePresetRegions);
+    connect(regionPresetController_, &RegionPresetController::presetEdited,
+        this, &MainWindow::applyPresetEdit);
     connect(regionPresetController_, &RegionPresetController::presetRenamed, this,
-        [this](const QString& previousName, const QString& name) {
-            for (auto* row : registry().rows()) {
-                if (row->currentRegionPresetName() != previousName) { continue; }
-                row->setRegionPresets(config_.regionPresets);
-                row->setCurrentRegionPresetName(name);
-                replicaController_.update(row->replicaId(), [&](ReplicaConfig& state) {
-                    state.regionPresetName = name;
-                });
-            }
+        [this](const QString& id, const QString& name) {
             auto dormant = replicaController_.takeDormantMatching([&](const ReplicaConfig& state) {
-                return state.regionPresetName == previousName;
+                return state.regionPresetId == id;
             });
             for (auto& state : dormant) {
                 state.regionPresetName = name;
@@ -46,25 +36,6 @@ QWidget* MainWindow::buildRegionPresetPage()
     connect(regionPresetController_, &RegionPresetController::persistRequested, this, &MainWindow::persistConfiguration);
     connect(regionPresetController_, &RegionPresetController::replicaPersistRequested, this, &MainWindow::schedulePersistReplicas);
     connect(regionPresetController_, &RegionPresetController::statusMessage, this, [this](const QString& message, int timeout) { statusBar()->showMessage(message, timeout); });
-    connect(regionPresetController_, &RegionPresetController::presetReplaced, this,
-        [this](const QString& previousName, const RegionPreset& preset) {
-            for (auto* row : registry().rows()) {
-                if (row && row->currentRegionPresetName().compare(previousName, Qt::CaseInsensitive) == 0) {
-                    if (auto* replica = registry().window(row->replicaId())) {
-                        replica->applyRegionPreset(preset);
-                        row->setCurrentRegionPresetName(preset.name);
-                    }
-                }
-            }
-        });
-    connect(regionPresetController_, &RegionPresetController::intervalChanged, this,
-        [this](const QString& name, int interval) {
-            for (auto* row : registry().rows()) {
-                if (row && row->currentRegionPresetName().compare(name, Qt::CaseInsensitive) == 0) {
-                    if (auto* replica = registry().window(row->replicaId())) { replica->setStatisticsInterval(interval); }
-                }
-            }
-        });
     connect(
         regionPresetPage_, &RegionPresetPage::renameRequested,
         regionPresetController_, &RegionPresetController::renameRegionPresetAt);
@@ -77,43 +48,63 @@ QWidget* MainWindow::buildRegionPresetPage()
     return regionPresetPage_;
 }
 
-void MainWindow::updatePresetRegions(const RegionPreset& preset, const QRect& previousMonitor)
+void MainWindow::applyPresetEdit(const RegionPreset& preset, const QRect& previousMonitor, RegionPresetEdit edit)
 {
-    regionPresetPage_->setPresets(config_.regionPresets);
-    for (auto* window : registry().windows()) { window->setRegionPresets(config_.regionPresets); }
-    for (auto* row : registry().rows()) { row->updateRegionPreset(preset); }
-    if (previousMonitor == preset.region) {
+    const bool applyInterval = edit != RegionPresetEdit::Regions;
+    const bool moveMonitor = edit == RegionPresetEdit::Replace || previousMonitor != preset.region;
+    if (!applyInterval) {
+        // A display-only edit must preserve custom selections and live samples.
+        regionPresetPage_->setPresets(config_.regionPresets);
+        for (auto* window : registry().windows()) { window->setRegionPresets(config_.regionPresets); }
+        for (auto* row : registry().rows()) { row->updateRegionPreset(preset); }
+    }
+    if (!moveMonitor && !applyInterval) {
         colorLogic_->refreshReplicaPresetSettings(false);
         return;
     }
 
-    const auto names = logicRegionPresetNames(config_.regionPresets);
-    const auto bindings = boundPresetNamesByWindow(config_.logicBindings, names);
+    const auto bindings = boundRegionPresetIds(config_.logicBindings, config_.regionPresets);
     const auto followsPreset = [&](const ReplicaConfig& state, const QHash<QString, QString>& bound) {
         // A logic window can have a separately fine-tuned monitor. Keep that override.
-        return bound.value(state.id, state.regionPresetName) == preset.name
-            && (state.regionPresetName == preset.name || state.capturedRegion == previousMonitor);
+        if (bound.contains(state.id) && state.capturedRegion != previousMonitor) { return false; }
+        return bound.value(state.id, state.regionPresetId) == preset.id
+            && (state.regionPresetId == preset.id
+                || (state.regionPresetId.isEmpty() && state.capturedRegion == previousMonitor));
+    };
+    const auto updateSaved = [&](ReplicaConfig& state) {
+        if (moveMonitor) {
+            state.capturedRegion = preset.region;
+            state.regionPresetId = preset.id;
+            state.regionPresetName = preset.name;
+        }
+        if (applyInterval) { state.statisticsIntervalMs = preset.statisticsIntervalMs; }
     };
     for (auto& slot : config_.presets) {
-        const auto bound = slot.logicBindings ? boundPresetNamesByWindow(*slot.logicBindings, names) : bindings;
+        const auto bound = slot.logicBindings
+            ? boundRegionPresetIds(*slot.logicBindings, config_.regionPresets) : bindings;
         for (auto& state : slot.replicas) {
-            if (followsPreset(state, bound)) { state.capturedRegion = preset.region; }
+            if (followsPreset(state, bound)) { updateSaved(state); }
         }
     }
     auto dormant = replicaController_.takeDormantMatching(
         [&](const ReplicaConfig& state) { return followsPreset(state, bindings); });
     for (auto& state : dormant) {
-        state.capturedRegion = preset.region;
+        updateSaved(state);
         replicaController_.appendDormant(state);
     }
     for (const auto id : replicaController_.ids()) {
         auto* window = registry().window(id);
         if (!window || !followsPreset(replicaController_.desiredConfig(id), bindings)) { continue; }
-        auto updated = preset;
-        updated.statisticsIntervalMs = window->statisticsIntervalMs();
-        window->applyRegionPreset(updated);
+        if (moveMonitor) {
+            auto updated = preset;
+            if (!applyInterval) { updated.statisticsIntervalMs = window->statisticsIntervalMs(); }
+            window->applyRegionPreset(updated);
+        } else if (applyInterval) {
+            window->setStatisticsInterval(preset.statisticsIntervalMs);
+        }
     }
-    colorLogic_->refreshReplicaPresetSettings(false);
+    if (applyInterval) { refreshRegionPresets(); }
+    else { colorLogic_->refreshReplicaPresetSettings(false); }
 }
 
 void MainWindow::saveRegionPresetFromReplica(ReplicaId id)
@@ -134,6 +125,9 @@ void MainWindow::refreshRegionPresets()
     }
     for (auto* row : registry().rows()) {
         row->setRegionPresets(config_.regionPresets);
+        replicaController_.update(row->replicaId(), [row](ReplicaConfig& state) {
+            row->writeRegionPreset(state);
+        });
     }
     refreshReplicaFilters();
     refreshReplicaGroups();

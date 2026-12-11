@@ -55,6 +55,7 @@ class HomeController;
 class ReplicaListPage;
 class RegionPresetPage;
 class RegionPresetController;
+enum class RegionPresetEdit;
 class ColorLogicCoordinator;
 class WindowColorLogicRuntime;
 class QuickSwitchPage;
@@ -148,7 +149,7 @@ private:
     void saveRegionPresetFromReplica(ReplicaId id);
     void refreshConfigurationPages();
     void refreshRegionPresets();
-    void updatePresetRegions(const RegionPreset& preset, const QRect& previousMonitor);
+    void applyPresetEdit(const RegionPreset& preset, const QRect& previousMonitor, RegionPresetEdit edit);
     void persistConfiguration();
 
     NativeGateway& gateway_;

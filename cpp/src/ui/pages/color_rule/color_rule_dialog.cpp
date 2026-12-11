@@ -137,7 +137,7 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         }
         int selected = editor.window->findData(initialCondition.replicaId);
         if (selected < 0 && !initialCondition.replicaId.isEmpty()) {
-            editor.window->addItem(QStringLiteral("缺失区域预设 · %1").arg(initialCondition.replicaId.left(8)),
+            editor.window->addItem(missingRegionLabel(initialCondition.replicaId),
                 initialCondition.replicaId);
             selected = editor.window->count() - 1;
         }
@@ -249,6 +249,11 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         action->addItem(option.label, static_cast<int>(option.value));
     }
     action->setCurrentIndex(action->findData(static_cast<int>(initial.postTriggerAction)));
+    // Editing another field must not erase an action introduced by a newer build.
+    auto unknownFeedback = initial.unknownFeedbackId;
+    auto unknownAction = initial.unknownPostActionId;
+    QObject::connect(feedback, &QComboBox::activated, &dialog, [&] { unknownFeedback.clear(); });
+    QObject::connect(action, &QComboBox::activated, &dialog, [&] { unknownAction.clear(); });
 
     form->addRow(QStringLiteral("备注"), note);
     form->addRow(conditionsLayout);
@@ -476,9 +481,11 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     }
     result.triggerConditionRelation = static_cast<TriggerConditionRelation>(relation->currentData().toInt());
     result.triggerFeedback = feedbackType;
+    if (feedbackType == initial.triggerFeedback) { result.unknownFeedbackId = unknownFeedback; }
     result.triggerFeedbackAudio = audioPath->text().trimmed();
     result.triggerLimitSeconds = limitSeconds->value();
     result.triggerLimitCount = limitEnabled->isChecked() ? limitCount->value() : 0;
     result.postTriggerAction = actionType;
+    if (actionType == initial.postTriggerAction) { result.unknownPostActionId = unknownAction; }
     return result;
 }

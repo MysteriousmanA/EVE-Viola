@@ -1,6 +1,7 @@
 #include "ui/replica_window.h"
 
 #include <memory>
+#include <utility>
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QMenu>
@@ -42,8 +43,13 @@ QMenu* ReplicaWindow::buildContextMenu()
                 .arg(preset.region.height())
                 .arg(preset.region.x())
                 .arg(preset.region.y()));
-        connect(action, &QAction::triggered, this, [this, preset] {
-            applyRegionPreset(preset);
+        connect(action, &QAction::triggered, this, [this, id = preset.id] {
+            for (const auto& current : std::as_const(regionPresets_)) {
+                if (current.id != id) { continue; }
+                const auto selected = current;
+                applyRegionPreset(selected);
+                return;
+            }
         });
     }
 

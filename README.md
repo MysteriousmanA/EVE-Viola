@@ -145,7 +145,11 @@ EVE-Viola 只允许同一个安装目录同时运行一个实例。程序已最�
 
 预设的“摸鱼模式”隐藏小窗，只监控和提醒。“勿扰模式”隐藏小窗并关闭监控。旧配置会保留当前模式及原有推送偏好。推送无需上传头像，连接方法见 [AstrBot 配置说明](docs/astrbot_notifications.md)。右键菜单中的“停止软件”会保存配置并退出程序。
 
-区域预设、图色规则、小窗列表等缓存保存在程序根目录的 `cache` 文件夹下，按类别拆分为多个 JSON：`regionPresets.json`、`colorRules.json`、`replicas.json`，以及三个预设栏各自的 `preset1.json`、`preset2.json`、`preset3.json`。桌宠设置单独保存在 `desktopPet.json`，上传的头像缓存为 `desktopPetSource.png`；两类设置都使用原子替换写入。主配置遇到损坏的 JSON 时会保留原文件并提示错误。
+配置保存在程序根目录的 `cache` 文件夹。主配置包括 `regionPresets.json`、`colorRules.json`、`replicas.json`、`pagePartition.json` 和三个预设栏的 `preset1.json` 至 `preset3.json`。桌宠设置和头像分别存放在 `desktopPet.json` 和 `desktopPetSource.png`。
+
+升级前请退出程序并备份整个 `cache`。新版能读取旧配置，下次保存时写入格式版本 2。区域预设改名后仍保留关联。删除后即使重建同名预设，也需要手动重新选择。旧程序可能无法识别新引用，回退时请恢复升级前的备份。
+
+请确保配置目录可写，避免多个版本同时操作。主配置保存中断后，程序会在下次读写时尝试完成保存。遇到错误请保留 `.config-transaction.json` 和其他配置文件，解除文件占用后重启。遇到文件损坏、外部修改冲突或不支持的版本时，程序会提示错误并停止覆盖。
 
 **图色配置兼容性。** 旧配置可以直接加载。保存时，程序会用固定英文标识记录反馈方式和后续动作，界面仍显示中文。如果需要切回仅支持中文配置的旧程序，请在升级前备份 `cache`，降级时恢复备份。旧程序读取新标识时可能将规则恢复为“无”反馈和“正向循环”。
 

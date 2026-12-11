@@ -75,22 +75,38 @@ void ColorLogicCoordinator::refreshRules()
     refreshWindows();
 }
 
+QHash<QString, QString> boundRegionPresetIds(
+    const QList<LogicBindingConfig>& bindings, const QList<RegionPreset>& presets)
+{
+    QHash<QString, QString> ids;
+    for (const auto& preset : presets) {
+        ids.insert(logicRegionPresetId(preset), preset.id);
+    }
+    return boundPresetNamesByWindow(bindings, ids);
+}
+
 void ColorLogicCoordinator::refreshReplicaPresetSettings(bool updateColors)
 {
-    const auto boundPresets = boundPresetNamesByWindow(
-        config_.logicBindings, logicRegionPresetNames(config_.regionPresets));
-    QHash<QString, QMargins> margins;
+    const auto boundPresets = boundRegionPresetIds(config_.logicBindings, config_.regionPresets);
+    QHash<QString, RegionPreset> presets;
     for (const auto& preset : std::as_const(config_.regionPresets)) {
-        margins.insert(preset.name, preset.displayMargins);
+        presets.insert(preset.id, preset);
     }
     for (auto* window : registry_.windows()) {
         const auto id = window->replicaId();
         const auto saved = replicas_.desiredConfig(id);
-        auto* row = registry_.row(id);
-        const auto name = boundPresets.value(saved.id, row ? row->currentRegionPresetName() : QString{});
-        window->setDisplayMargins(margins.value(name));
+        // Restore sets the desired ID before capture signals can infer a different
+        // preset with the same rectangle. Only an unassigned row needs that inference.
+        auto selectedId = saved.regionPresetId;
+        if (selectedId.isEmpty()) {
+            if (const auto* row = registry_.row(id)) { selectedId = row->currentRegionPresetId(); }
+        }
+        const auto presetId = boundPresets.value(saved.id, selectedId);
+        const auto preset = presets.constFind(presetId);
+        window->setDisplayMargins(preset == presets.cend() ? QMargins{} : preset->displayMargins);
         if (updateColors) {
-            window->setStatisticsColors(regionColorTolerances(config_.regionPresets, config_.colorTolerances, name));
+            window->setStatisticsColors(preset == presets.cend() || preset->colorTolerances.isEmpty()
+                ? config_.colorTolerances : preset->colorTolerances);
         }
     }
 }

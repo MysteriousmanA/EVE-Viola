@@ -16,6 +16,10 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const QList<Co
     bool complete = plan.error.isEmpty() && !plan.windows.isEmpty() && !binding.sourceTitle.isEmpty();
     QSet<QString> matchedIds;
     for (const auto& required : plan.windows) {
+        QString templateId;
+        for (const auto& preset : regionPresets) {
+            if (preset.id == required.regionPresetId) { templateId = logicRegionPresetId(preset); break; }
+        }
         const ReplicaConfig* matched = nullptr;
         for (const auto& replica : replicas) {
             if (replica.id == required.id && replica.sourceTitle == binding.sourceTitle) {
@@ -24,23 +28,19 @@ LogicBindingConfig bindingForSnapshot(LogicBindingConfig binding, const QList<Co
             }
         }
         // Old presets may predate explicit template-to-window associations.
-        const auto templateId = [&] {
-            for (const auto& preset : regionPresets) {
-                const auto id = logicRegionPresetId(preset.name);
-                if (binding.windowIds.value(id, QStringLiteral("logic:%1:%2").arg(binding.id, id)) == required.id) {
-                    return id;
-                }
-            }
-            return QString{};
-        }();
         if (!matched && (inferLegacyState || !binding.windowIds.contains(templateId))) {
+            bool ambiguous = false;
+            bool foundGenerated = false;
             for (const auto& replica : replicas) {
-                if (replica.sourceTitle == binding.sourceTitle && replica.capturedRegion == required.capturedRegion
-                    && !matchedIds.contains(replica.id)) {
-                    if (matched) { matched = nullptr; break; } // Ambiguous ownership.
-                    matched = &replica;
-                }
+                if (replica.sourceTitle != binding.sourceTitle || matchedIds.contains(replica.id)) { continue; }
+                if (!replica.regionPresetId.isEmpty() && replica.regionPresetId != required.regionPresetId) { continue; }
+                const bool generated = replica.id.startsWith(QStringLiteral("logic:")) && !replica.regionPresetId.isEmpty();
+                if (!generated && (foundGenerated || replica.capturedRegion != required.capturedRegion)) { continue; }
+                ambiguous = matched && foundGenerated == generated;
+                matched = &replica;
+                foundGenerated = generated;
             }
+            if (ambiguous) { matched = nullptr; }
         }
         if (!matched || matchedIds.contains(matched->id) || templateId.isEmpty()) {
             complete = false;

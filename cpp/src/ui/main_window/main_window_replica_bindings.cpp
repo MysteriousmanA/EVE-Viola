@@ -8,10 +8,9 @@
 
 void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
 {
-    connect(window, &ReplicaWindow::regionPresetApplied, row, &ReplicaRow::setCurrentRegionPresetName);
+    connect(window, &ReplicaWindow::regionPresetApplied, row, &ReplicaRow::setCurrentRegionPreset);
     connect(window, &ReplicaWindow::displaySourceSizeChanged, row, &ReplicaRow::setDisplaySourceSize);
-    connect(row, &ReplicaRow::regionPresetNameChanged, colorLogic_.get(), &ColorLogicCoordinator::refreshWindows);
-    connect(row, &ReplicaRow::regionPresetNameChanged, this, &MainWindow::schedulePersistReplicas);
+    connect(row, &ReplicaRow::regionPresetChanged, this, &MainWindow::schedulePersistReplicas);
     connect(
         row,
         &ReplicaRow::replicaVisibilityChanged,
@@ -83,27 +82,12 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         row,
         &ReplicaRow::regionPresetSelected,
         window,
-        [this, window, row](const RegionPreset& preset) {
-            window->applyRegionPreset(preset);
-            row->setCurrentRegionPresetName(preset.name);
-            refreshReplicaFilters();
-            refreshReplicaGroups();
-            colorLogic_->refreshWindows();
-        });
+        &ReplicaWindow::applyRegionPreset);
     connect(
         window,
         &ReplicaWindow::regionCaptured,
         row,
         &ReplicaRow::setCurrentRegion);
-    connect(
-        window,
-        &ReplicaWindow::regionCaptureChanged,
-        this,
-        [this](const QString&) {
-            refreshReplicaFilters();
-            refreshReplicaGroups();
-            colorLogic_->refreshWindows();
-        });
     connect(
         window,
         &ReplicaWindow::positionChanged,

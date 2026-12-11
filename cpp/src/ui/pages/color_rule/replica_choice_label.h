@@ -1,12 +1,21 @@
 #pragma once
 #include <QHash>
 #include "config/config_types.h"
+#include "config/region_reference.h"
+
+inline QString missingRegionLabel(const QString& reference)
+{
+    using namespace RegionReference;
+    const auto hint = reference.startsWith(missingPrefix) ? reference.mid(missingPrefix.size())
+        : reference.mid(reference.startsWith(idPrefix) ? idPrefix.size() : 0, 8);
+    return QStringLiteral("缺失区域预设 · %1").arg(hint);
+}
 
 inline QString colorLogicReplicaLabel(const ReplicaConfig& replica, int index,
     const QHash<QString, QString>& presetNames)
 {
     QString region = presetNames.value(replica.id);
-    if (replica.id.startsWith(QStringLiteral("region-preset:")) && !region.isEmpty()) { return region; }
+    if (replica.id.startsWith(RegionReference::idPrefix) && !region.isEmpty()) { return region; }
     if (region.isEmpty()) {
         const auto& r = replica.capturedRegion;
         region = r.isValid() && !r.isEmpty()

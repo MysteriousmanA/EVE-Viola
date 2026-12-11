@@ -139,7 +139,7 @@ signals:
     void regionCaptureChanged(const QString& description);
     void closed(ReplicaId replicaId);
     void regionCaptured(const QRect& sourceRegion);
-    void regionPresetApplied(const QString& name);
+    void regionPresetApplied(const QString& id, const QString& name);
     void displaySourceSizeChanged(const QSize& size);
     void pixelStatisticsChanged(qint64 redCount, qint64 whiteCount);
     void colorStatisticsChanged(const PixelStatistics& statistics);

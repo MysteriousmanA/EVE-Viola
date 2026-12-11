@@ -14,6 +14,9 @@ class QWidget;
 class WindowCatalog;
 class WindowColorLogicRuntime;
 
+[[nodiscard]] QHash<QString, QString> boundRegionPresetIds(
+    const QList<LogicBindingConfig>& bindings, const QList<RegionPreset>& presets);
+
 // Coordinates the rule editor, account bindings and live replica targets.
 // The host owns the pages and decides when to save or resume game monitoring.
 class ColorLogicCoordinator final : public QObject {

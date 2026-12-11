@@ -113,7 +113,7 @@ void ReplicaWindow::applyRegionPreset(const RegionPreset& preset)
         capturedRegion_ = preset.region;
         displayMargins_ = preset.displayMargins;
         emit regionCaptured(preset.region);
-        emit regionPresetApplied(preset.name);
+        emit regionPresetApplied(preset.id, preset.name);
         emit displaySourceSizeChanged(displaySourceRegion().size());
         emit regionCaptureChanged(regionDescription());
         setStatisticsInterval(preset.statisticsIntervalMs);
@@ -129,7 +129,7 @@ void ReplicaWindow::applyRegionPreset(const RegionPreset& preset)
     applyContentAspectRatio();
     updateThumbnail();
     emit regionCaptured(preset.region);
-    emit regionPresetApplied(preset.name);
+    emit regionPresetApplied(preset.id, preset.name);
     emit regionCaptureChanged(regionDescription());
     emit pixelStatisticsUnavailable();
     setStatisticsInterval(preset.statisticsIntervalMs);

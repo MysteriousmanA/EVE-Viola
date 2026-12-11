@@ -9,11 +9,111 @@
 
 #include "config/app_config.h"
 #include "features/color_rule/color_rule_actions.h"
+#include "features/color_rule/logic_binding_plan.h"
 
 class AppConfigTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void legacySectionsAcquireStableReferencesOnlyOnSave()
+    {
+        QTemporaryDir directory;
+        const auto write = [&](const QString& name, const QByteArray& bytes) {
+            QFile file(directory.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const QByteArray regions = R"({"regionPresets":[{"name":"Area","width":20,"height":10}]})";
+        QVERIFY(write("regionPresets.json", regions));
+        QVERIFY(write("colorRules.json", R"({
+            "schemaVersion":1,
+            "colorRules":[{"number":1,"targetReplicaId":"region-preset:Area",
+                "triggerFeedbackType":"future-sound","postTriggerAction":"future-step",
+                "windowConditions":[{"pixel":"red","expression":">=1","replicaId":"region-preset:Area"}]}],
+            "logicBindings":[{"id":"b","ruleNumber":1,"windowIds":{"region-preset:Area":"old-window"}}]
+        })"));
+        QVERIFY(write("preset1.json", R"({
+            "hasConfig":true,"replicas":[{"id":"old-window","regionPresetName":"Area",
+                "capturedRegion":{"x":4,"y":3,"width":17,"height":9}},
+                {"id":"ordinary","regionPresetName":"AREA"}],
+            "logicBindings":[{"id":"b","ruleNumber":1,"windowIds":{"region-preset:Area":"old-window"}}]
+        })"));
+        JsonConfigStore store(directory.path());
+        QString error;
+        AppConfig config, again;
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QVERIFY2(store.load(again, &error), qPrintable(error));
+        QCOMPARE(config.regionPresets.size(), 1);
+        const auto id = config.regionPresets.first().id;
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(again.regionPresets, config.regionPresets);
+        const auto key = logicRegionPresetId(config.regionPresets.first());
+        QCOMPARE(config.colorRules.first().targetReplicaId, key);
+        QCOMPARE(config.colorRules.first().windowConditions.first().replicaId, key);
+        QCOMPARE(config.logicBindings.first().windowIds.value(key), QStringLiteral("old-window"));
+        QVERIFY(config.presets[0].logicBindings.has_value());
+        QCOMPARE(config.presets[0].logicBindings->first().windowIds.value(key), QStringLiteral("old-window"));
+        QCOMPARE(config.presets[0].replicas.first().regionPresetId, id);
+        QCOMPARE(config.replicas.first().regionPresetId, id);
+        QCOMPARE(config.replicas.last().regionPresetId, id);
+        QCOMPARE(config.replicas.last().regionPresetName, QStringLiteral("Area"));
+        QCOMPARE(config.replicas.first().capturedRegion, QRect(4, 3, 17, 9));
+        QCOMPARE(config.colorRules.first().triggerFeedback, TriggerFeedback::None);
+        QCOMPARE(config.colorRules.first().postTriggerAction, PostTriggerAction::Loop);
+        QFile file(directory.filePath("regionPresets.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), regions);
+        file.close();
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(file.readAll()).object().value("schemaVersion").toInt(), 2);
+        file.close();
+        QVERIFY2(store.load(again, &error), qPrintable(error));
+        QCOMPARE(again.regionPresets.first().id, id);
+        QCOMPARE(again.colorRules.first().unknownFeedbackId, QStringLiteral("future-sound"));
+        QCOMPARE(again.colorRules.first().unknownPostActionId, QStringLiteral("future-step"));
+        again.colorRules.first().triggerFeedback = TriggerFeedback::Popup;
+        again.colorRules.first().postTriggerAction = PostTriggerAction::Jump;
+        QVERIFY2(store.save(again, &error), qPrintable(error));
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.colorRules.first().triggerFeedback, TriggerFeedback::Popup);
+        QCOMPARE(config.colorRules.first().postTriggerAction, PostTriggerAction::Jump);
+        QVERIFY(config.colorRules.first().unknownFeedbackId.isEmpty());
+        QVERIFY(config.colorRules.first().unknownPostActionId.isEmpty());
+    }
+
+    void invalidVersionsAndIdentitiesRejectTheWholeBatch()
+    {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        config.regionPresets = {{"Keep", QRect(0, 0, 20, 10)}};
+        const auto original = config.regionPresets;
+        QString error;
+        const QList<QByteArray> invalid{
+            R"({"schemaVersion":3})", R"({"schemaVersion":"2"})", R"({"schemaVersion":1.5})",
+            R"({"schemaVersion":2,"regionPresets":[{"name":"A","width":1,"height":1}]})",
+            R"({"schemaVersion":2,"regionPresets":[{"id":"same"},{"id":"same"}]})"
+        };
+        for (const auto& bytes : invalid) {
+            QFile file(directory.filePath("preset3.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            QVERIFY(!store.load(config, &error));
+            QVERIFY(!error.isEmpty());
+            QCOMPARE(config.regionPresets, original);
+            QVERIFY(!store.save(config, &error));
+            QVERIFY(!QFile::exists(directory.filePath("regionPresets.json")));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), bytes);
+        }
+        QTemporaryDir clean;
+        config.regionPresets.append(original.first());
+        config.regionPresets.last().name = "Other";
+        QVERIFY(!JsonConfigStore(clean.path()).save(config, &error));
+        QVERIFY(!QFile::exists(clean.filePath("regionPresets.json")));
+    }
+
     void retiredAdvancedLogicConfigurationIsIgnored()
     {
         QTemporaryDir directory;

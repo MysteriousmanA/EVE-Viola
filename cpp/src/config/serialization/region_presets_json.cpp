@@ -29,6 +29,7 @@ QList<PixelColorTarget> parseColorTolerances(const QJsonArray& array)
 QJsonObject regionPresetToJson(const RegionPreset& preset)
 {
     QJsonObject object{
+        {QStringLiteral("id"), preset.id},
         {QStringLiteral("name"), preset.name},
         {QStringLiteral("x"), preset.region.x()},
         {QStringLiteral("y"), preset.region.y()},
@@ -57,7 +58,7 @@ QList<RegionPreset> parseRegionPresets(const QJsonArray& array)
             statisticsIntervalMs = kDefaultStatisticsIntervalMs;
         }
         const auto margins = object.value(QStringLiteral("displayMargins")).toObject();
-        const RegionPreset preset{
+        RegionPreset preset{
             object.value(QStringLiteral("name")).toString().trimmed(),
             QRect(object.value(QStringLiteral("x")).toInt(),
                   object.value(QStringLiteral("y")).toInt(),
@@ -71,6 +72,12 @@ QList<RegionPreset> parseRegionPresets(const QJsonArray& array)
                      qMax(0, margins.value(QStringLiteral("bottom")).toInt())),
         };
         if (!preset.name.isEmpty() && preset.region.width() > 0 && preset.region.height() > 0) {
+            preset.id = object.value(QStringLiteral("id")).toString().trimmed();
+            if (preset.id.isEmpty()) {
+                // Repeated reads of a legacy cache must agree even before its first save.
+                static const QUuid legacyNamespace(QStringLiteral("{4e1d27d0-81d7-4bc5-909d-94ed029e7c06}"));
+                preset.id = QUuid::createUuidV5(legacyNamespace, preset.name).toString(QUuid::WithoutBraces);
+            }
             result.append(preset);
         }
     }

@@ -41,11 +41,15 @@ QJsonObject colorRuleToJson(const ColorRule& rule)
         {QStringLiteral("triggerConditionRelation"),
          rule.triggerConditionRelation == TriggerConditionRelation::Or
              ? QStringLiteral("or") : QStringLiteral("and")},
-        {QStringLiteral("triggerFeedbackType"), triggerFeedbackId(rule.triggerFeedback)},
+        {QStringLiteral("triggerFeedbackType"),
+         rule.triggerFeedback == TriggerFeedback::None && !rule.unknownFeedbackId.isEmpty()
+             ? rule.unknownFeedbackId : triggerFeedbackId(rule.triggerFeedback)},
         {QStringLiteral("triggerFeedbackAudio"), rule.triggerFeedbackAudio},
         {QStringLiteral("triggerLimitSeconds"), rule.triggerLimitSeconds},
         {QStringLiteral("triggerLimitCount"), rule.triggerLimitCount},
-        {QStringLiteral("postTriggerAction"), postTriggerActionId(rule.postTriggerAction)},
+        {QStringLiteral("postTriggerAction"),
+         rule.postTriggerAction == PostTriggerAction::Loop && !rule.unknownPostActionId.isEmpty()
+             ? rule.unknownPostActionId : postTriggerActionId(rule.postTriggerAction)},
     };
 }
 
@@ -68,6 +72,7 @@ QList<ColorRule> parseColorRules(const QJsonArray& array, int* nextNumber)
                 conditionObject.value(QStringLiteral("pixel")).toString(),
                 conditionObject.value(QStringLiteral("expression")).toString(),
                 qBound(-1, conditionObject.value(QStringLiteral("tolerance")).toInt(-1), 255),
+                conditionObject.value(QStringLiteral("replicaId")).toString(),
             };
         };
         ColorRule rule;
@@ -103,16 +108,18 @@ QList<ColorRule> parseColorRules(const QJsonArray& array, int* nextNumber)
                 object.value(QStringLiteral("triggerCondition")).toString(),
             };
         }
-        rule.triggerFeedback =
-            triggerFeedbackFromName(feedbackName).value_or(TriggerFeedback::None);
+        const auto feedback = triggerFeedbackFromName(feedbackName);
+        rule.triggerFeedback = feedback.value_or(TriggerFeedback::None);
+        if (!feedback) { rule.unknownFeedbackId = feedbackName; }
         rule.triggerFeedbackAudio = object.value(QStringLiteral("triggerFeedbackAudio")).toString();
         rule.triggerLimitSeconds = qBound(1,
             object.value(QStringLiteral("triggerLimitSeconds")).toInt(rule.triggerLimitSeconds),
             ColorRule::maxLimitSeconds);
         rule.triggerLimitCount = qBound(0,
             object.value(QStringLiteral("triggerLimitCount")).toInt(), ColorRule::maxLimitCount);
-        rule.postTriggerAction =
-            postTriggerActionFromName(actionName).value_or(PostTriggerAction::Loop);
+        const auto action = postTriggerActionFromName(actionName);
+        rule.postTriggerAction = action.value_or(PostTriggerAction::Loop);
+        if (!action) { rule.unknownPostActionId = actionName; }
         if (rule.number > 0) {
             result.append(rule);
             if (nextNumber != nullptr) {

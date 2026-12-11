@@ -38,7 +38,9 @@ public:
     void setCollapsedStatistics(int active, int total, const QString& details,
                                 const StatisticsWorkloadEstimate& workload);
     void setCollapsedMembers(const QList<ReplicaRow*>& members);
+    [[nodiscard]] QString currentRegionPresetId() const noexcept { return currentRegionPresetId_; }
     [[nodiscard]] QString currentRegionPresetName() const noexcept;
+    void writeRegionPreset(ReplicaConfig& config) const;
     [[nodiscard]] QString currentRegionFilterName() const;
     [[nodiscard]] QComboBox* sourceCombo() const noexcept;
     [[nodiscard]] QList<PixelColorTarget> statisticsColors() const { return statisticsColors_; }
@@ -52,6 +54,7 @@ public slots:
     void setRegionPresets(const QList<RegionPreset>& presets);
     void updateRegionPreset(const RegionPreset& updated);
     void setCurrentRegion(const QRect& region);
+    void setCurrentRegionPreset(const QString& id, const QString& name);
     void setCurrentRegionPresetName(const QString& name);
     void setWindowPosition(const QPoint& pos);
     void setWindowSize(const QSize& size);
@@ -76,7 +79,7 @@ signals:
     void replicaVisibilityChanged(bool visible);
     void saveRegionPresetRequested();
     void regionRecaptureRequested();
-    void regionPresetNameChanged();
+    void regionPresetChanged();
     void sourceSelectionRequested(const WindowInfo& window);
     void sourceOptionsRequested();
     void regionEditRequested(const QRect& region);
@@ -110,7 +113,8 @@ private:
     void initializeActionControls();
     void buildRowLayout();
 
-    void syncRegionPresetCombo(const QString& preferredName = QString());
+    void selectRegionPreset(const QString& id, const QString& name);
+    void matchCurrentRegion();
     void refreshWindowScale(bool force = false);
 
     ReplicaId replicaId_{};
@@ -134,6 +138,7 @@ private:
     QPoint dragStartPosition_{};
     QComboBox* regionPresetCombo_{};
     QList<RegionPreset> regionPresets_;
+    QString currentRegionPresetId_;
     QString currentRegionPresetName_;
     QRect currentRegion_;
     QPushButton* closeButton_{};

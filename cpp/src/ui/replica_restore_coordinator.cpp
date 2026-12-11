@@ -28,6 +28,13 @@ namespace {
 constexpr int kRegionRestoreRetryIntervalMs = 1000;
 constexpr int kRegionRestoreRetryCount = 5;
 
+void restoreRegionPreset(ReplicaRow* row, const ReplicaConfig& config)
+{
+    if (row && (!config.regionPresetId.isEmpty() || !config.regionPresetName.isEmpty())) {
+        row->setCurrentRegionPreset(config.regionPresetId, config.regionPresetName);
+    }
+}
+
 void setSourceManaged(ReplicaRow* row, bool managed)
 {
     if (!row) { return; }
@@ -154,6 +161,7 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
                 window->selectSource(selected.value());
                 if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {
                     window->setCapturedRegion(config.capturedRegion);
+                    restoreRegionPreset(registry.row(replicaId), config);
                 }
             }
         } else {
@@ -213,9 +221,7 @@ void ReplicaRestoreCoordinator::restorePending(const QList<WindowInfo>& availabl
             }
             if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()) {
                 window->setCapturedRegion(desired.capturedRegion);
-                if (auto* row = registry.row(id); row && !desired.regionPresetName.isEmpty()) {
-                    row->setCurrentRegionPresetName(desired.regionPresetName);
-                }
+                restoreRegionPreset(registry.row(id), desired);
             }
             if (desired.size.isValid() && !desired.size.isEmpty()) {
                 window->resize(desired.size);
@@ -252,9 +258,7 @@ void ReplicaRestoreCoordinator::retryReplicaRegionRestore(ReplicaId id, int rema
         return;
     }
     window->setCapturedRegion(desired.capturedRegion);
-    if (auto* row = registry.row(id); row && !desired.regionPresetName.isEmpty()) {
-        row->setCurrentRegionPresetName(desired.regionPresetName);
-    }
+    restoreRegionPreset(registry.row(id), desired);
     if (window->capturedRegion() == std::optional<QRect>(desired.capturedRegion)) {
         window->moveTo(desired.position);
         return;
@@ -319,7 +323,7 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {
         window->setCapturedRegion(config.capturedRegion);
     }
-    if (!config.regionPresetName.isEmpty()) { row->setCurrentRegionPresetName(config.regionPresetName); }
+    restoreRegionPreset(row, config);
     row->setVisibilityChecked(config.visible);
     row->setCollapsed(config.collapsed);
     if (config.size.isValid() && !config.size.isEmpty()) {
@@ -330,7 +334,7 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     auto restored = replicaController_.desiredConfig(window->replicaId());
     if (window->source()) { restored.sourceTitle = window->source()->title; }
     restored.position = window->pos();
-    restored.regionPresetName = row->currentRegionPresetName();
+    row->writeRegionPreset(restored);
     restored.size = window->size();
     restored.colorLogicSlotRule[0] = window->colorLogicSlotRule(1);
     restored.colorLogicSlotRule[1] = window->colorLogicSlotRule(2);

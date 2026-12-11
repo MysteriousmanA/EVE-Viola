@@ -52,6 +52,10 @@ LogicReplicaPlan planLogicReplicas(
                             && other.sourceTitle != binding.sourceTitle) { return false; }
                     }
                 }
+                if (!knownPreset && !candidate.regionPresetId.isEmpty()) {
+                    if (candidate.regionPresetId != window.regionPresetId) { return false; }
+                    knownPreset = candidate.id.startsWith(QStringLiteral("logic:"));
+                }
                 if (!knownPreset && candidate.id.startsWith(QStringLiteral("logic:"))) {
                     if (!candidate.id.endsWith(QStringLiteral(":") + templateId)) { return false; }
                     knownPreset = true;

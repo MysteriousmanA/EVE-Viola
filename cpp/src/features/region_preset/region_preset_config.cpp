@@ -1,5 +1,5 @@
 #include "features/region_preset/region_preset_config.h"
-#include "features/color_rule/logic_binding_plan.h"
+#include <QUuid>
 
 bool addRegionPreset(QList<RegionPreset>& presets, RegionPreset preset)
 {
@@ -11,6 +11,10 @@ bool addRegionPreset(QList<RegionPreset>& presets, RegionPreset preset)
         if (current.name.compare(preset.name, Qt::CaseInsensitive) == 0) {
             return false;
         }
+    }
+    if (preset.id.isEmpty()) { preset.id = QUuid::createUuid().toString(QUuid::WithoutBraces); }
+    for (const auto& current : presets) {
+        if (current.id == preset.id) { return false; }
     }
     presets.append(std::move(preset));
     return true;
@@ -28,26 +32,14 @@ bool renameRegionPreset(AppConfig& config, int index, const QString& name)
             return false;
         }
     }
-    const QString oldId = logicRegionPresetId(config.regionPresets[index].name);
-    const QString newId = logicRegionPresetId(trimmed);
-    for (auto& rule : config.colorRules) {
-        for (auto& condition : rule.windowConditions) {
-            if (condition.replicaId == oldId) { condition.replicaId = newId; }
-        }
-        if (rule.targetReplicaId == oldId) { rule.targetReplicaId = newId; }
-        for (auto& setting : rule.windowSwitches) {
-            if (setting.replicaId == oldId) { setting.replicaId = newId; }
-        }
-    }
-    for (auto& binding : config.logicBindings) {
-        if (binding.windowIds.contains(oldId)) {
-            binding.windowIds.insert(newId, binding.windowIds.take(oldId));
-        }
-    }
-    config.regionPresets[index].name = trimmed;
+    auto& preset = config.regionPresets[index];
+    const auto oldName = preset.name;
+    preset.name = trimmed;
     const auto renameReplicas = [&](QList<ReplicaConfig>& replicas) {
         for (auto& replica : replicas) {
-            if (logicRegionPresetId(replica.regionPresetName) == oldId) {
+            if (replica.regionPresetId == preset.id ||
+                (replica.regionPresetId.isEmpty() && replica.regionPresetName == oldName)) {
+                replica.regionPresetId = preset.id;
                 replica.regionPresetName = trimmed;
             }
         }

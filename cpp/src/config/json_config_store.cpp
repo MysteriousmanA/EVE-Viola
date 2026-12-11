@@ -9,12 +9,35 @@
 #include "config/serialization/presets_json.h"
 #include "config/serialization/quick_switch_json.h"
 #include "config/serialization/application_options_json.h"
+#include "config/config_schema.h"
+#include "config/config_transaction.h"
+#include "config/logic_migration.h"
+#include <QJsonArray>
 #include <QDir>
 #include <QFile>
 #include <QSet>
 
 using namespace ConfigDocumentIO;
 using namespace ConfigSerialization;
+
+namespace {
+bool validatePresetIds(const QList<RegionPreset>& presets, QString* error)
+{
+    QSet<QString> ids;
+    for (const auto& preset : presets) {
+        if (preset.id.trimmed().isEmpty() || preset.id != preset.id.trimmed() || ids.contains(preset.id)) {
+            return fail(error, QStringLiteral("区域预设标识为空、格式无效或重复：%1").arg(preset.name));
+        }
+        ids.insert(preset.id);
+    }
+    return true;
+}
+
+bool readSection(const QString& path, QJsonObject* root, QString* error)
+{
+    return readJsonObject(path, root, error) && validateSchema(*root, path, error);
+}
+} // namespace
 
 JsonConfigStore::JsonConfigStore(QString directoryPath) : directoryPath_(std::move(directoryPath))
 {
@@ -31,6 +54,12 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
         error->clear();
     }
     AppConfig loaded;
+    if (!QFile::exists(directoryPath_) && !QDir(directoryPath_).exists()) {
+        config = std::move(loaded);
+        return true;
+    }
+    ConfigTransaction transaction(directoryPath_);
+    if (!transaction.beginRead(error)) { return false; }
     QJsonObject root;
     const QString regionPresetsPath =
         sectionFilePath(directoryPath_, QStringLiteral("regionPresets.json"));
@@ -39,7 +68,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     const QString replicasPath = sectionFilePath(directoryPath_, QStringLiteral("replicas.json"));
     const QString pagePartitionPath =
         sectionFilePath(directoryPath_, QStringLiteral("pagePartition.json"));
-    if (!readJsonObject(regionPresetsPath, &root, error)) {
+    if (!readSection(regionPresetsPath, &root, error)) {
         return false;
     }
     const bool hasRegionPresetsSection = root.contains(QStringLiteral("regionPresets"));
@@ -47,7 +76,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     if (!tolerances.isEmpty()) { loaded.colorTolerances = tolerances; }
     loaded.regionPresets =
         parseRegionPresets(root.value(QStringLiteral("regionPresets")).toArray());
-    if (!readJsonObject(colorRulesPath, &root, error)) {
+    if (!readSection(colorRulesPath, &root, error)) {
         return false;
     }
     const bool hasColorRulesSection = root.contains(QStringLiteral("colorRules"));
@@ -56,11 +85,11 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     loaded.logicBindings = parseLogicBindings(root.value(QStringLiteral("logicBindings")).toArray());
     loaded.nextColorRuleNumber = qMax(loaded.nextColorRuleNumber,
                                       root.value(QStringLiteral("nextColorRuleNumber")).toInt(1));
-    if (!readJsonObject(pagePartitionPath, &root, error)) {
+    if (!readSection(pagePartitionPath, &root, error)) {
         return false;
     }
     loaded.pagePartition = parsePagePartitionConfig(root);
-    if (!readJsonObject(replicasPath, &root, error)) {
+    if (!readSection(replicasPath, &root, error)) {
         return false;
     }
     const bool hasReplicasSection = root.contains(QStringLiteral("replicas"));
@@ -71,7 +100,7 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
     parseQuickSwitchConfig(root, loaded.quickSwitch);
     std::array<QJsonObject, kPresetCount> presetRoots;
     for (int index = 0; index < kPresetCount; ++index) {
-        if (!readJsonObject(
+        if (!readSection(
                 sectionFilePath(directoryPath_, QStringLiteral("preset%1.json").arg(index + 1)),
                 &root, error)) {
             return false;
@@ -127,12 +156,15 @@ bool JsonConfigStore::load(AppConfig& config, QString* error) const
             }
         }
     }
+    if (!validatePresetIds(loaded.regionPresets, error)) { return false; }
+    migrateNamedRegionReferences(loaded);
     normalizeLogicBindings(loaded.logicBindings, loaded.presets);
+    if (!transaction.verifyRead(error)) { return false; }
     config = std::move(loaded);
     return true;
 }
 
-bool JsonConfigStore::save(const AppConfig& config, QString* error) const
+bool JsonConfigStore::save(const AppConfig& source, QString* error) const
 {
     if (error != nullptr) {
         error->clear();
@@ -142,10 +174,14 @@ bool JsonConfigStore::save(const AppConfig& config, QString* error) const
         return fail(error, QStringLiteral("无法创建配置目录：%1").arg(directory.path()));
     }
 
+    ConfigTransaction transaction(directoryPath_);
+    if (!transaction.begin(error) || !validatePresetIds(source.regionPresets, error)) { return false; }
+    AppConfig config = source;
+    migrateNamedRegionReferences(config);
+
     struct Section {
         QString name;
         QJsonObject object;
-        bool changed = false;
     };
     QList<Section> sections{
         {QStringLiteral("regionPresets.json"), regionPresetsSectionToJson(config.regionPresets)},
@@ -161,19 +197,17 @@ bool JsonConfigStore::save(const AppConfig& config, QString* error) const
 
     // Read each section once, using the same snapshot for validation and change
     // detection. Validate the entire batch before replacing any existing file.
+    QMap<QString, SectionChange> changes;
     for (auto& section : sections) {
+        section.object.insert(QStringLiteral("schemaVersion"), currentSchemaVersion);
         const auto path = sectionFilePath(directoryPath_, section.name);
         QJsonObject previous;
-        if (!readJsonObject(path, &previous, error)) {
+        if (!readSection(path, &previous, error)) {
             return false;
         }
-        section.changed = previous != section.object || !QFile::exists(path);
-    }
-    for (const auto& section : sections) {
-        if (section.changed && !writeJsonObjectAtomically(
-                sectionFilePath(directoryPath_, section.name), section.object, error)) {
-            return false;
+        if (previous != section.object || !QFile::exists(path)) {
+            changes.insert(section.name, {previous, section.object});
         }
     }
-    return true;
+    return transaction.commit(changes, error);
 }

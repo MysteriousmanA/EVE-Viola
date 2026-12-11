@@ -64,6 +64,7 @@
 #include "ui/logic_binding_runtime.h"
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
+#include "config/logic_migration.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/pages/quick_switch/quick_function_keys_page.h"
 #include "ui/pages/quick_switch/quick_switch_controller.h"
@@ -220,7 +221,7 @@ AppConfig singleSamplingBindingConfig()
     ColorRule rule;
     rule.number = 1;
     rule.windowConditions = {{QStringLiteral("红色"), ">=3", -1,
-                              logicRegionPresetId(QStringLiteral("shared"))}};
+                              logicRegionPresetId(config.regionPresets.first())}};
     config.colorRules = {rule};
     LogicBindingConfig binding;
     binding.ruleNumber = rule.number;
@@ -326,7 +327,7 @@ private slots:
         JsonConfigStore store(directory.path());
         AppConfig config;
         config.regionPresets = {{"Area", QRect(0, 0, 2, 1)}};
-        const auto regionId = logicRegionPresetId("Area");
+        const auto regionId = logicRegionPresetId(config.regionPresets.first());
         ColorRule red; red.number = 1; red.targetReplicaId = regionId;
         red.windowConditions = {{QStringLiteral("红色"), ">=2", -1, regionId}};
         red.postTriggerAction = PostTriggerAction::ReverseWait;
@@ -839,7 +840,7 @@ private slots:
         QTemporaryDir directory;
         AppConfig config;
         config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 2, 1)}};
-        const auto preset = logicRegionPresetId(QStringLiteral("护盾"));
+        const auto preset = logicRegionPresetId(config.regionPresets.first());
         ColorRule rule; rule.number = 1; rule.targetReplicaId = preset;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, preset}};
         config.colorRules = {rule};
@@ -1039,7 +1040,7 @@ private slots:
         AppConfig saved; QVERIFY2(store.load(saved, &error), qPrintable(error));
         QCOMPARE(saved.logicBindings.size(), 1);
         QCOMPARE(saved.logicBindings.first().sourceTitle, QStringLiteral("EVE - A"));
-        QCOMPARE(saved.colorRules.first().windowConditions.first().replicaId, logicRegionPresetId(QStringLiteral("护盾")));
+        QCOMPARE(saved.colorRules.first().windowConditions.first().replicaId, logicRegionPresetId(saved.regionPresets.first()));
         mockWindowCount = 0;
     }
 
@@ -1143,12 +1144,12 @@ private slots:
     {
         QTemporaryDir directory;
         AppConfig config;
-        const auto presetId = logicRegionPresetId(QStringLiteral("护盾"));
         ReplicaConfig replica; replica.id = "existing";
         replica.sourceTitle = QStringLiteral("EVE - A"); replica.capturedRegion = QRect(0, 0, 2, 1);
         replica.position = QPoint(210, 220); replica.size = QSize(180, 90);
         config.replicas = {replica};
         config.regionPresets = {{QStringLiteral("护盾"), replica.capturedRegion}};
+        const auto presetId = logicRegionPresetId(config.regionPresets.first());
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, presetId}};
         ColorRule other = rule; other.number = 2;
@@ -1212,8 +1213,8 @@ private slots:
         QTemporaryDir directory;
         AppConfig config;
         config.restoreWindowsWithGame = restoreWithGame;
-        const auto presetId = logicRegionPresetId(QStringLiteral("护盾"));
         config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 2, 1)}};
+        const auto presetId = logicRegionPresetId(config.regionPresets.first());
         config.regionPresets.first().displayMargins = QMargins(0, 0, 3, 3);
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, presetId}};
@@ -1273,8 +1274,8 @@ private slots:
             {QStringLiteral("速度"), QRect(2, 0, 2, 1)}};
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {
-            {QStringLiteral("红色"), QStringLiteral(">=2"), -1, logicRegionPresetId(QStringLiteral("护盾"))},
-            {QStringLiteral("红色"), QStringLiteral(">=2"), -1, logicRegionPresetId(QStringLiteral("速度"))}};
+            {QStringLiteral("红色"), QStringLiteral(">=2"), -1, logicRegionPresetId(config.regionPresets.first())},
+            {QStringLiteral("红色"), QStringLiteral(">=2"), -1, logicRegionPresetId(config.regionPresets[1])}};
         config.colorRules = {rule};
         LogicBindingConfig binding; binding.id = "exiting-account"; binding.ruleNumber = 1;
         binding.sourceTitle = QStringLiteral("EVE - A");
@@ -1319,7 +1320,7 @@ private slots:
         QTemporaryDir directory;
         AppConfig config;
         config.regionPresets = {{QStringLiteral("local"), QRect(0, 0, 2, 1), 3000}};
-        const auto region = logicRegionPresetId(QStringLiteral("local"));
+        const auto region = logicRegionPresetId(config.regionPresets.first());
         ColorRule warning; warning.number = 41;
         warning.windowConditions = {{QStringLiteral("红色"), ">=2", -1, region}};
         warning.windowSwitches = {{region, QColor(Qt::green), 72}};
@@ -1406,7 +1407,7 @@ private slots:
         AppConfig config;
         config.regionPresets = {{QStringLiteral("local"), QRect(0, 0, 2, 1), 3000}};
         ColorRule first; first.number = 10;
-        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, logicRegionPresetId("local")}};
+        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, logicRegionPresetId(config.regionPresets.first())}};
         ColorRule second = first; second.number = 20;
         ColorRule broken = first; broken.number = 30;
         broken.windowConditions.first().replicaId = "deleted";
@@ -1460,7 +1461,7 @@ private slots:
         AppConfig config;
         config.regionPresets = {{QStringLiteral("local"), QRect(0, 0, 2, 1), 3000}};
         ColorRule first; first.number = 10;
-        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, logicRegionPresetId("local")}};
+        first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, logicRegionPresetId(config.regionPresets.first())}};
         first.postTriggerAction = PostTriggerAction::ReverseWait;
         ColorRule second = first; second.number = 20;
         second.windowConditions.first().pixel = QStringLiteral("白色");
@@ -1744,7 +1745,7 @@ private slots:
         QTemporaryDir directory;
         AppConfig config;
         config.regionPresets = {{QStringLiteral("shared"), QRect(0, 0, 2, 1), 3000}};
-        const auto region = logicRegionPresetId(QStringLiteral("shared"));
+        const auto region = logicRegionPresetId(config.regionPresets.first());
         ColorRule first; first.number = 1;
         first.windowConditions = {{QStringLiteral("红色"), ">=2", -1, region}};
         ColorRule second = first; second.number = 2;
@@ -2021,9 +2022,9 @@ private slots:
         ColorRule rule; rule.number = 1;
         rule.postTriggerAction = PostTriggerAction::Loop;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1,
-            logicRegionPresetId(QStringLiteral("采样"))}};
-        rule.windowSwitches = {{logicRegionPresetId(QStringLiteral("边框一")), QColor(46, 204, 64), 0},
-            {logicRegionPresetId(QStringLiteral("边框二")), QColor(80, 160, 255), 0}};
+            logicRegionPresetId(config.regionPresets.first())}};
+        rule.windowSwitches = {{logicRegionPresetId(config.regionPresets[1]), QColor(46, 204, 64), 0},
+            {logicRegionPresetId(config.regionPresets[2]), QColor(80, 160, 255), 0}};
         config.colorRules = {rule};
         LogicBindingConfig a; a.id = "A"; a.ruleNumber = 1; a.sourceTitle = "EVE - A";
         LogicBindingConfig b = a; b.id = "B"; b.sourceTitle = "EVE - B";
@@ -2089,7 +2090,7 @@ private slots:
         QTemporaryDir directory;
         AppConfig config;
         config.regionPresets = {{QStringLiteral("本地"), QRect(0, 0, 2, 1)}};
-        const auto preset = logicRegionPresetId(QStringLiteral("本地"));
+        const auto preset = logicRegionPresetId(config.regionPresets.first());
         ColorRule warning; warning.number = 31;
         warning.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, preset}};
         warning.windowSwitches = {{preset, QColor(46, 204, 64), 32}};
@@ -2381,9 +2382,9 @@ private slots:
         const QRect region(10, 20, 100, 50);
         config.regionPresets = {{QStringLiteral("护盾"), region}, {QStringLiteral("本地"), region}};
         ColorRule rule; rule.number = 1;
-        rule.targetReplicaId = logicRegionPresetId(QStringLiteral("本地"));
+        rule.targetReplicaId = logicRegionPresetId(config.regionPresets[1]);
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1,
-            logicRegionPresetId(QStringLiteral("护盾"))}};
+            logicRegionPresetId(config.regionPresets.first())}};
         config.colorRules = {rule};
         QString error;
         QVERIFY2(store.save(config, &error), qPrintable(error));
@@ -4168,6 +4169,7 @@ private slots:
         const auto origin = screen->availableGeometry().topLeft();
         const QList<QPoint> offsets{{70, 70}, {180, 76}, {380, 65}, {386, 145}};
         const QRect region(0, 0, 120, 80);
+        const QList<RegionPreset> presets{{"Local", region}, {"Waves", region}};
         QList<ReplicaWindow*> windows;
         for (int i = 0; i < offsets.size(); ++i) {
             auto* window = manager.createReplica();
@@ -4175,7 +4177,7 @@ private slots:
             window->resize(region.size());
             window->move(origin + offsets[i]);
             auto* row = manager.replicaRows().last();
-            row->setRegionPresets({{"Local", region}, {"Waves", region}});
+            row->setRegionPresets(presets);
             row->setCurrentRegionPresetName(i < 2 ? "Local" : "Waves");
             windows.append(window);
         }
@@ -5514,6 +5516,51 @@ private slots:
         QCOMPARE(combo->currentIndex(), 1);
     }
 
+    void deletedRegionDoesNotRebindUntilExplicitSelection()
+    {
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        const QRect region(20, 30, 180, 80);
+        const RegionPreset removed{"Area", region};
+        RegionPreset replacement{"Area", region};
+        replacement.displayMargins = QMargins(5, 6, 7, 8);
+        QVERIFY(removed.id != replacement.id);
+        ReplicaConfig replica;
+        replica.id = "keep-window";
+        replica.capturedRegion = region;
+        replica.regionPresetId = removed.id;
+        replica.regionPresetName = removed.name;
+        AppConfig config;
+        config.regionPresets = {replacement};
+        config.replicas = {replica};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        NativeGateway gateway(functions());
+        {
+            MainWindow manager(gateway, directory.path());
+            QCOMPARE(manager.replicaRows().size(), 1);
+            auto* row = manager.replicaRows().first();
+            auto* combo = row->findChild<QComboBox*>(QStringLiteral("currentRegionPreset"));
+            QVERIFY(combo);
+            QCOMPARE(row->currentRegionPresetId(), removed.id);
+            QCOMPARE(row->currentRegionPresetName(), removed.name);
+            QVERIFY(combo->currentText().contains(QStringLiteral("已删除")));
+            QCOMPARE(manager.replicaWindows().first()->displaySourceRegion(), region);
+            const int index = combo->findData(replacement.id);
+            QVERIFY(index > 0);
+            combo->setCurrentIndex(index);
+            QVERIFY(QMetaObject::invokeMethod(combo, "activated", Qt::DirectConnection, Q_ARG(int, index)));
+            QCOMPARE(row->currentRegionPresetId(), replacement.id);
+            QCOMPARE(manager.replicaWindows().first()->displaySourceRegion(),
+                     region.marginsAdded(replacement.displayMargins));
+            manager.close();
+        }
+        QVERIFY2(store.load(config, &error), qPrintable(error));
+        QCOMPARE(config.replicas.size(), 1);
+        QCOMPARE(config.replicas.first().id, replica.id);
+        QCOMPARE(config.replicas.first().regionPresetId, replacement.id);
+    }
+
     void regionEditsUpdateOnlySelectedPresetAndSurviveRestart()
     {
         const auto restoreSources = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
@@ -5682,8 +5729,8 @@ private slots:
         QVERIFY(directory.isValid());
         AppConfig config;
         config.restoreWindowsWithGame = true;
-        const auto presetId = logicRegionPresetId(QStringLiteral("batch-region"));
         config.regionPresets = {{QStringLiteral("batch-region"), QRect(0, 0, 2, 1)}};
+        const auto presetId = logicRegionPresetId(config.regionPresets.first());
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, presetId}};
         config.colorRules = {rule};
@@ -5753,8 +5800,8 @@ private slots:
         saved.capturedRegion = QRect(0, 0, 1, 1);
         config.presets[0].hasConfig = true;
         config.presets[0].replicas = {saved};
-        const auto regionId = logicRegionPresetId(QStringLiteral("extra-region"));
         config.regionPresets = {{QStringLiteral("extra-region"), QRect(2, 0, 2, 1)}};
+        const auto regionId = logicRegionPresetId(config.regionPresets.first());
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, regionId}};
         config.colorRules = {rule};

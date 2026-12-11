@@ -27,7 +27,7 @@ RegionPresetController::RegionPresetController(QList<RegionPreset>& presets, Ren
     : QObject(host), presets_(presets), rename_(std::move(rename)), host_(host)
 {
 }
-void RegionPresetController::saveRegionPreset(const QRect &region, int statisticsIntervalMs,
+void RegionPresetController::saveRegionPreset(QRect region, int statisticsIntervalMs,
                                               QMargins displayMargins)
 {
     QString defaultName = nextRegionPresetName(presets_);
@@ -56,25 +56,21 @@ void RegionPresetController::saveRegionPreset(const QRect &region, int statistic
                          });
         break;
     }
-    const RegionPreset replacement{
-        existingPreset == presets_.end() ? name : existingPreset->name,
-        region,
-        statisticsIntervalMs,
-        existingPreset == presets_.end() ? QList<PixelColorTarget>{}
-                                                     : existingPreset->colorTolerances,
-        displayMargins,
-    };
     const bool replacing = existingPreset != presets_.end();
     if (replacing) {
-        const QString existingName = existingPreset->name;
-        emit presetReplaced(existingName, replacement);
-        *existingPreset = replacement;
-    } else if (!addRegionPreset(presets_, replacement)) {
+        const auto previousMonitor = existingPreset->region;
+        existingPreset->region = region;
+        existingPreset->statisticsIntervalMs = statisticsIntervalMs;
+        existingPreset->displayMargins = displayMargins;
+        const auto updated = *existingPreset;
+        emit presetEdited(updated, previousMonitor, RegionPresetEdit::Replace);
+    } else if (!addRegionPreset(presets_, {name, region, statisticsIntervalMs, {}, displayMargins})) {
         QMessageBox::warning(host_, QStringLiteral("无法保存预设"),
                              QStringLiteral("预设名称已存在。"));
         return;
+    } else {
+        emit presetsChanged();
     }
-    emit presetsChanged();
     emit persistRequested();
     emit statusMessage(
         replacing ? QStringLiteral("区域预设已更新") : QStringLiteral("已新增区域预设"), 3000);
@@ -84,14 +80,14 @@ void RegionPresetController::updateRegions(const RegionPreset &original, const Q
 {
     if (monitor.isEmpty()) { return; }
     for (auto &preset : presets_) {
-        if (preset.name != original.name || preset.region != original.region
+        if (preset.id != original.id || preset.region != original.region
             || preset.displayMargins != original.displayMargins) { continue; }
         if (preset.region == monitor && preset.displayMargins == margins) { return; }
         const auto previousMonitor = preset.region;
         preset.region = monitor;
         preset.displayMargins = margins;
         const auto updated = preset;
-        emit regionsChanged(updated, previousMonitor);
+        emit presetEdited(updated, previousMonitor, RegionPresetEdit::Regions);
         emit persistRequested();
         emit statusMessage(QStringLiteral("区域预设已更新"), 3000);
         return;
@@ -104,21 +100,21 @@ void RegionPresetController::renameRegionPresetAt(int row)
     if (row < 0 || row >= presets_.size()) {
         return;
     }
+    const auto id = presets_.at(row).id;
     bool accepted = false;
     const QString name =
         EditorDialogs::getText(host_, QStringLiteral("重命名区域预设"), QStringLiteral("预设名称"),
                               QLineEdit::Normal, presets_[row].name, &accepted)
             .trimmed();
-    if (!accepted || name.isEmpty()) {
+    if (!accepted || name.isEmpty() || row >= presets_.size() || presets_.at(row).id != id) {
         return;
     }
-    const auto previousName = presets_[row].name;
     if (!rename_(row, name)) {
         QMessageBox::warning(host_, QStringLiteral("无法重命名"),
                              QStringLiteral("预设名称已存在。"));
         return;
     }
-    emit presetRenamed(previousName, name);
+    emit presetRenamed(id, name);
     emit presetsChanged();
     emit persistRequested();
 }
@@ -127,13 +123,14 @@ void RegionPresetController::deleteRegionPresetAt(int row)
     if (row < 0 || row >= presets_.size()) {
         return;
     }
+    const auto id = presets_.at(row).id;
     if (QMessageBox::question(
             host_, QStringLiteral("删除区域预设"),
             QStringLiteral("确定删除“%1”？").arg(presets_[row].name)) !=
         QMessageBox::Yes) {
         return;
     }
-    if (removeRegionPreset(presets_, row)) {
+    if (row < presets_.size() && presets_.at(row).id == id && removeRegionPreset(presets_, row)) {
         emit presetsChanged();
         emit persistRequested();
     }
@@ -146,7 +143,7 @@ void RegionPresetController::updateRegionPresetInterval(int row, int millisecond
     }
     RegionPreset &preset = presets_[row];
     preset.statisticsIntervalMs = milliseconds;
-    emit intervalChanged(preset.name, milliseconds);
-    emit presetsChanged();
+    const auto updated = preset;
+    emit presetEdited(updated, updated.region, RegionPresetEdit::Interval);
     emit replicaPersistRequested();
 }

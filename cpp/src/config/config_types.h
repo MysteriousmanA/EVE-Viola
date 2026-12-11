@@ -51,6 +51,7 @@ struct RegionPreset {
 
     // Source pixels outside the monitored rectangle, for display only.
     QMargins displayMargins;
+    QString id{QUuid::createUuid().toString(QUuid::WithoutBraces)};
 
     bool operator==(const RegionPreset&) const = default;
 };
@@ -133,7 +134,7 @@ struct ColorRuleCondition {
     QString pixel;
     QString expression;
     int tolerance{-1};
-    QString replicaId; // Definition: region-preset:<name>; runtime: per-instance sampling window ID.
+    QString replicaId; // Definition: stable region preset reference. Runtime: per-instance sampling window ID.
 
     [[nodiscard]] bool isEmpty() const noexcept
     {
@@ -171,6 +172,9 @@ struct ColorRule {
     bool enabled{true};
     int jumpToRule{};
     int definitionNumber{}; // Runtime instance -> reusable rule number; never serialized.
+    // Preserve unrecognized action identifiers when saving unrelated edits.
+    QString unknownFeedbackId;
+    QString unknownPostActionId;
 
     ColorRule() = default;
 
@@ -203,6 +207,7 @@ struct ReplicaConfig {
     QList<PixelColorTarget> statisticsColors{defaultPixelColorTargets()};
     QString id{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     QString regionPresetName;
+    QString regionPresetId;
 
     bool operator==(const ReplicaConfig& other) const
     {
@@ -215,7 +220,8 @@ struct ReplicaConfig {
                visible == other.visible &&
                collapsed == other.collapsed && position == other.position && size == other.size &&
                slotColor1 == other.slotColor1 && slotColor2 == other.slotColor2 &&
-               statisticsColors == other.statisticsColors && regionPresetName == other.regionPresetName;
+               statisticsColors == other.statisticsColors && regionPresetName == other.regionPresetName &&
+               regionPresetId == other.regionPresetId;
     }
 };
 

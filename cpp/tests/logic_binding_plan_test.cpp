@@ -7,6 +7,8 @@
 #include "config/json_config_store.h"
 #include "features/color_rule/color_logic_window_index.h"
 #include "features/color_rule/logic_binding_plan.h"
+#include "config/logic_migration.h"
+#include "features/color_rule/logic_replica_plan.h"
 #include "features/color_rule/runtime_color_rule_compiler.h"
 #include "features/region_preset/region_preset_config.h"
 
@@ -35,10 +37,10 @@ private slots:
         config.regionPresets[1].colorTolerances = {{QStringLiteral("红色"), 7}};
         LogicBindingConfig first;
         first.enabled = false;
-        first.windowIds = {{logicRegionPresetId(boundName), QStringLiteral("bound")},
-            {logicRegionPresetId(QStringLiteral("已删除")), QStringLiteral("missing-preset")}};
+        first.windowIds = {{logicRegionPresetId(config.regionPresets[0]), QStringLiteral("bound")},
+            {logicRegionPresetId(RegionPreset{}), QStringLiteral("missing-preset")}};
         LogicBindingConfig second;
-        second.windowIds.insert(logicRegionPresetId(rowName), QStringLiteral("bound"));
+        second.windowIds.insert(logicRegionPresetId(config.regionPresets[1]), QStringLiteral("bound"));
 
         const auto names = boundPresetNamesByWindow({first, second}, logicRegionPresetNames(config.regionPresets));
         const auto colors = [&](const QString& windowId) {
@@ -83,10 +85,10 @@ private slots:
             QStringLiteral("护盾")), config.colorTolerances);
         QCOMPARE(redTolerance(config, QStringLiteral("本地")), 0);
         auto definition = rule();
-        definition.windowConditions[0].replicaId = logicRegionPresetId(QStringLiteral("护盾"));
+        definition.windowConditions[0].replicaId = logicRegionPresetId(config.regionPresets[0]);
         definition.windowConditions[0].tolerance = 200; // Old per-condition overrides must not win.
         definition.windowConditions[1] = {QStringLiteral("红色"), QStringLiteral(">0"), 200,
-            logicRegionPresetId(QStringLiteral("本地"))};
+            logicRegionPresetId(config.regionPresets[1])};
         LogicBindingConfig binding; binding.ruleNumber = 7; binding.sourceTitle = "EVE - A";
         const auto templates = logicRegionTemplates(config.regionPresets, config.colorTolerances);
         QVERIFY(config.regionPresets.first().colorTolerances.isEmpty());
@@ -113,14 +115,16 @@ private slots:
         config.regionPresets = {{QStringLiteral("护盾"), config.replicas[0].capturedRegion, 750},
             {QStringLiteral("本地"), config.replicas[1].capturedRegion, 1500}};
         migrateLogicRegionReferences(config);
-        QCOMPARE(config.colorRules[0].targetReplicaId, logicRegionPresetId(QStringLiteral("护盾")));
+        const auto shield = logicRegionPresetId(config.regionPresets[0]);
+        QCOMPARE(shield, QStringLiteral("region-preset-id:") + config.regionPresets[0].id);
+        QCOMPARE(config.colorRules[0].targetReplicaId, shield);
         LogicBindingConfig savedBinding; savedBinding.ruleNumber = 7;
-        savedBinding.windowIds.insert(logicRegionPresetId(QStringLiteral("护盾")), "existing-shield");
+        savedBinding.windowIds.insert(shield, "existing-shield");
         config.logicBindings = {savedBinding};
         QVERIFY(renameRegionPreset(config, 0, QStringLiteral("新护盾")));
-        QCOMPARE(config.colorRules[0].windowConditions[0].replicaId, logicRegionPresetId(QStringLiteral("新护盾")));
-        QCOMPARE(config.logicBindings.first().windowIds.value(logicRegionPresetId(QStringLiteral("新护盾"))),
-            QStringLiteral("existing-shield"));
+        QCOMPARE(logicRegionPresetId(config.regionPresets[0]), shield);
+        QCOMPARE(config.colorRules[0].windowConditions[0].replicaId, shield);
+        QCOMPARE(config.logicBindings.first().windowIds.value(shield), QStringLiteral("existing-shield"));
         const auto definitions = config.colorRules;
         config.replicas.clear(); // Presets alone are enough; no ownerless small windows are required.
         migrateLogicRegionReferences(config);
@@ -136,9 +140,164 @@ private slots:
         QVERIFY2(store.save(config, &error), qPrintable(error));
         AppConfig actual; QVERIFY2(store.load(actual, &error), qPrintable(error));
         QCOMPARE(actual.colorRules, config.colorRules);
+        QCOMPARE(actual.logicBindings, config.logicBindings);
+        QCOMPARE(logicRegionPresetId(actual.regionPresets[0]), shield);
         config.regionPresets.removeFirst();
         QVERIFY(!planLogicBinding(binding, definitions, logicRegionTemplates(config.regionPresets), 1).error.isEmpty());
+        config.regionPresets.append({QStringLiteral("新护盾"), QRect(0, 0, 20, 10)});
+        QVERIFY(logicRegionPresetId(config.regionPresets.last()) != shield);
+        QVERIFY(!planLogicBinding(binding, definitions, logicRegionTemplates(config.regionPresets), 1).error.isEmpty());
     }
+    void namedReferencesMigrateOnceAcrossRulesBindingsAndLayouts()
+    {
+        AppConfig config;
+        const auto old = QStringLiteral("region-preset:护盾");
+        const auto gone = QStringLiteral("region-preset:已删除");
+        const auto missing = QStringLiteral("region-preset-missing:已删除");
+        config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 20, 10)}};
+        const auto preset = config.regionPresets.first();
+        const auto id = logicRegionPresetId(preset);
+        auto definition = rule();
+        definition.targetReplicaId = old;
+        definition.windowConditions[0].replicaId = old;
+        definition.windowConditions[1].replicaId = gone;
+        definition.triggerCondition1 = definition.windowConditions[0];
+        definition.triggerCondition2 = definition.windowConditions[1];
+        definition.windowSwitches = {{old, {}, 0}, {gone, {}, 0}};
+        config.colorRules = {definition};
+        LogicBindingConfig binding;
+        binding.ruleNumber = definition.number;
+        binding.sourceTitle = QStringLiteral("EVE - A");
+        binding.windowIds = {{old, QStringLiteral("global")}, {gone, QStringLiteral("missing-window")}};
+        config.logicBindings = {binding};
+        auto& slot = config.presets[1];
+        slot.hasConfig = true;
+        binding.windowIds[old] = QStringLiteral("logic:previous:region-preset:改名前");
+        slot.logicBindings = QList<LogicBindingConfig>{binding};
+        ReplicaConfig saved;
+        saved.id = binding.windowIds.value(old);
+        saved.regionPresetName = QStringLiteral("误识别");
+        slot.replicas = {saved};
+        ReplicaConfig ordinary;
+        ordinary.regionPresetName = preset.name;
+        ReplicaConfig deleted;
+        deleted.regionPresetName = QStringLiteral("已删除");
+        config.replicas = {ordinary, deleted};
+
+        migrateNamedRegionReferences(config);
+        const auto& migrated = config.colorRules.first();
+        QCOMPARE(migrated.targetReplicaId, id);
+        QCOMPARE(migrated.triggerCondition1.replicaId, id);
+        QCOMPARE(migrated.triggerCondition2.replicaId, missing);
+        QCOMPARE(migrated.windowConditions[0].replicaId, id);
+        QCOMPARE(migrated.windowConditions[1].replicaId, missing);
+        QCOMPARE(migrated.windowSwitches[0].replicaId, id);
+        QCOMPARE(migrated.windowSwitches[1].replicaId, missing);
+        QCOMPARE(config.logicBindings.first().windowIds.value(id), QStringLiteral("global"));
+        QCOMPARE(config.logicBindings.first().windowIds.value(missing), QStringLiteral("missing-window"));
+        QVERIFY(!config.logicBindings.first().windowIds.contains(old));
+        QCOMPARE(slot.logicBindings->first().windowIds.value(id), saved.id);
+        QVERIFY(!slot.logicBindings->first().windowIds.contains(old));
+        QCOMPARE(slot.replicas.first().regionPresetId, preset.id);
+        QCOMPARE(slot.replicas.first().regionPresetName, preset.name);
+        QCOMPARE(config.replicas[0].regionPresetId, preset.id);
+        QCOMPARE(config.replicas[1].regionPresetId, missing);
+        QCOMPARE(config.replicas[1].regionPresetName, deleted.regionPresetName);
+
+        config.regionPresets.append({deleted.regionPresetName, preset.region});
+        config.regionPresets[0].name = QStringLiteral("新护盾");
+        QTemporaryDir directory;
+        JsonConfigStore store(directory.path());
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        AppConfig restored;
+        QVERIFY2(store.load(restored, &error), qPrintable(error));
+        QCOMPARE(restored.colorRules, config.colorRules);
+        QCOMPARE(restored.logicBindings, config.logicBindings);
+        QVERIFY(restored.presets[1].logicBindings);
+        QCOMPARE(*restored.presets[1].logicBindings, *slot.logicBindings);
+        QCOMPARE(restored.presets[1].replicas.first().regionPresetName, config.regionPresets[0].name);
+        QCOMPARE(restored.replicas[0].regionPresetName, config.regionPresets[0].name);
+        QCOMPARE(restored.replicas[1].regionPresetId, missing);
+        QVERIFY(!planLogicBinding(restored.logicBindings.first(), restored.colorRules,
+            logicRegionTemplates(restored.regionPresets), 1).error.isEmpty());
+    }
+
+    void generatedWindowWithoutMappingKeepsItsIdentityAndFineTuning()
+    {
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 20, 10)}};
+        const auto preset = config.regionPresets.first();
+        const auto id = logicRegionPresetId(preset);
+        ColorRule definition;
+        definition.number = 1;
+        definition.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1,
+            QStringLiteral("region-preset:护盾")}};
+        config.colorRules = {definition};
+        LogicBindingConfig binding;
+        binding.id = QStringLiteral("instance");
+        binding.ruleNumber = definition.number;
+        binding.sourceTitle = QStringLiteral("EVE - A");
+        config.logicBindings = {binding};
+        ReplicaConfig saved;
+        saved.id = QStringLiteral("logic:instance:region-preset:护盾");
+        saved.sourceTitle = binding.sourceTitle;
+        saved.capturedRegion = QRect(3, 4, 5, 6);
+        saved.position = QPoint(45, 67);
+        config.replicas = {saved};
+        migrateNamedRegionReferences(config);
+        QCOMPARE(config.logicBindings.first().windowIds.value(id), saved.id);
+        QVERIFY(renameRegionPreset(config, 0, QStringLiteral("新护盾")));
+        const auto regions = logicRegionTemplates(config.regionPresets);
+        QCOMPARE(regions.first().regionPresetId, preset.id);
+        QCOMPARE(regions.first().regionPresetName, QStringLiteral("新护盾"));
+        const auto plan = planLogicReplicas(config.replicas, config.logicBindings, config.colorRules,
+            regions, {}, {}, {}, true);
+        QCOMPARE(plan.configurations.size(), 1);
+        QCOMPARE(plan.required.value(saved.id).capturedRegion, saved.capturedRegion);
+        QCOMPARE(plan.required.value(saved.id).position, saved.position);
+
+        // The embedded old name must never restore an explicitly cleared row.
+        config.replicas.first().regionPresetId.clear();
+        config.replicas.first().regionPresetName.clear();
+        config.regionPresets.append({preset.name, preset.region});
+        migrateNamedRegionReferences(config);
+        QVERIFY(config.replicas.first().regionPresetId.isEmpty());
+        QVERIFY(config.replicas.first().regionPresetName.isEmpty());
+        QCOMPARE(config.logicBindings.first().windowIds.value(id), saved.id);
+    }
+
+    void equalRectanglesDoNotOverrideExplicitPresetIdentity()
+    {
+        AppConfig config;
+        const QRect region(0, 0, 20, 10);
+        config.regionPresets = {{QStringLiteral("first"), region}, {QStringLiteral("second"), region}};
+        ReplicaConfig saved;
+        saved.regionPresetId = config.regionPresets[1].id;
+        saved.capturedRegion = QRect(2, 3, 4, 5);
+        saved.sourceTitle = QStringLiteral("EVE - A");
+        config.replicas = {saved};
+        ColorRule definition;
+        definition.number = 1;
+        definition.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=2"), -1, saved.id}};
+        config.colorRules = {definition};
+        migrateLogicBindings(config);
+        QCOMPARE(config.colorRules.first().windowConditions.first().replicaId,
+            logicRegionPresetId(config.regionPresets[1]));
+        const auto restored = planLogicReplicas(config.replicas, config.logicBindings, config.colorRules,
+            logicRegionTemplates(config.regionPresets), {}, {}, {}, true);
+        QCOMPARE(restored.configurations.size(), 1);
+        QCOMPARE(restored.required.value(saved.id).capturedRegion, saved.capturedRegion);
+        config.logicBindings.first().windowIds.clear();
+        config.replicas.first().capturedRegion = region;
+        config.colorRules.first().windowConditions.first().replicaId = logicRegionPresetId(config.regionPresets[0]);
+        const auto plan = planLogicReplicas(config.replicas, config.logicBindings, config.colorRules,
+            logicRegionTemplates(config.regionPresets), {}, {}, {}, true);
+        QCOMPARE(plan.configurations.size(), 2);
+        QVERIFY(!plan.required.contains(saved.id));
+        QCOMPARE(plan.configurations.last().regionPresetId, config.regionPresets[0].id);
+    }
+
     void allWindowsUseOneBindingSourceAndInstancesHaveIndependentKeys() {
         LogicBindingConfig binding; binding.id = "one"; binding.ruleNumber = 7; binding.sourceTitle = "EVE - A";
         const auto first = planLogicBinding(binding, {rule()}, templates(), 100);

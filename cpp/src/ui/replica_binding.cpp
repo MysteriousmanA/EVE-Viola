@@ -32,11 +32,11 @@ void ReplicaBinding::attach(ReplicaController& controller, ReplicaWindow& window
         [commit, &window, &row](const QString&) {
             commit([&window, &row](ReplicaConfig& state) {
                 state.capturedRegion = window.capturedRegion().value_or(QRect{});
-                state.regionPresetName = row.currentRegionPresetName();
+                row.writeRegionPreset(state);
             });
         });
-    QObject::connect(&row, &ReplicaRow::regionPresetNameChanged, lifetime, [commit, &row] {
-        commit([&row](ReplicaConfig& state) { state.regionPresetName = row.currentRegionPresetName(); });
+    QObject::connect(&row, &ReplicaRow::regionPresetChanged, lifetime, [commit, &row] {
+        commit([&row](ReplicaConfig& state) { row.writeRegionPreset(state); });
     });
     QObject::connect(&window, &ReplicaWindow::positionChanged, lifetime,
         [commit](const QPoint& position) { commit([position](ReplicaConfig& state) { state.position = position; }); });

@@ -5,6 +5,7 @@
 #include <QTimer>
 #include "config/json_config_store.h"
 #include "features/color_rule/logic_binding_plan.h"
+#include "config/logic_migration.h"
 #include <QSemaphore>
 #include <QScopeGuard>
 #include <atomic>
@@ -356,10 +357,10 @@ private slots:
         QFETCH(bool, enabled);
         QFETCH(bool, expectedEnabled);
         AppConfig config;
-        const auto firstId = logicRegionPresetId(QStringLiteral("first"));
-        const auto secondId = logicRegionPresetId(QStringLiteral("second"));
         config.regionPresets = {{QStringLiteral("first"), QRect(0, 0, 2, 1)},
             {QStringLiteral("second"), QRect(2, 0, 2, 1)}};
+        const auto firstId = logicRegionPresetId(config.regionPresets[0]);
+        const auto secondId = logicRegionPresetId(config.regionPresets[1]);
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=1"), -1, firstId},
             {QStringLiteral("红色"), QStringLiteral(">=1"), -1, secondId}};
@@ -398,7 +399,7 @@ private slots:
         // An updated definition needing another window cannot grow the preset.
         restored.regionPresets.append({QStringLiteral("third"), QRect(4, 0, 2, 1)});
         restored.colorRules.first().windowConditions.append(
-            {QStringLiteral("红色"), QStringLiteral(">=1"), -1, logicRegionPresetId(QStringLiteral("third"))});
+            {QStringLiteral("红色"), QStringLiteral(">=1"), -1, logicRegionPresetId(restored.regionPresets.last())});
         QVERIFY(PresetService::load(workspace, 0));
         QVERIFY(!restored.logicBindings.first().enabled);
         QCOMPARE(restored.replicas, windows);
@@ -413,8 +414,8 @@ private slots:
     {
         QFETCH(bool, staleMapping);
         AppConfig config;
-        const auto regionId = logicRegionPresetId(QStringLiteral("legacy-region"));
         config.regionPresets = {{QStringLiteral("legacy-region"), QRect(0, 0, 2, 1)}};
+        const auto regionId = logicRegionPresetId(config.regionPresets.first());
         ColorRule rule; rule.number = 1;
         rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=1"), -1, regionId}};
         config.colorRules = {rule};
@@ -444,6 +445,48 @@ private slots:
         config.presets[1].replicas = {window, window};
         config.presets[1].replicas.last().id = QStringLiteral("duplicate-region");
         config.logicBindings.first().windowIds[regionId] = QStringLiteral("stale-again");
+        QVERIFY(PresetService::load(workspace, 1));
+        QVERIFY(!config.logicBindings.first().enabled);
+    }
+    void legacySlotRestoresItsFineTunedGeneratedWindowAfterRename()
+    {
+        AppConfig config;
+        const QRect region(0, 0, 20, 10);
+        config.regionPresets = {{QStringLiteral("first"), region}, {QStringLiteral("second"), region}};
+        const auto id = logicRegionPresetId(config.regionPresets.first());
+        ColorRule rule;
+        rule.number = 1;
+        rule.windowConditions = {{QStringLiteral("红色"), QStringLiteral(">=1"), -1,
+            QStringLiteral("region-preset:first")}};
+        config.colorRules = {rule};
+        LogicBindingConfig binding;
+        binding.id = QStringLiteral("owner");
+        binding.ruleNumber = rule.number;
+        binding.sourceTitle = QStringLiteral("EVE - A");
+        config.logicBindings = {binding};
+        ReplicaConfig other;
+        other.sourceTitle = binding.sourceTitle;
+        other.capturedRegion = region;
+        other.regionPresetName = config.regionPresets.last().name;
+        ReplicaConfig saved;
+        saved.sourceTitle = binding.sourceTitle;
+        saved.id = QStringLiteral("logic:owner:copy:region-preset:first");
+        saved.capturedRegion = QRect(2, 3, 4, 5);
+        config.presets[0].hasConfig = true;
+        config.presets[0].replicas = {other, saved};
+        config.presets[1].hasConfig = true;
+        config.presets[1].replicas = {other};
+
+        migrateNamedRegionReferences(config);
+        config.regionPresets.first().name = QStringLiteral("renamed");
+        migrateNamedRegionReferences(config);
+        QVERIFY(!config.presets[0].logicBindings);
+        QCOMPARE(config.presets[0].replicas.last().regionPresetName, QStringLiteral("renamed"));
+        const auto workspace = presetWorkspace(config);
+        QVERIFY(PresetService::load(workspace, 0));
+        QVERIFY(config.logicBindings.first().enabled);
+        QCOMPARE(config.logicBindings.first().windowIds.value(id), saved.id);
+        QCOMPARE(config.replicas.last().capturedRegion, saved.capturedRegion);
         QVERIFY(PresetService::load(workspace, 1));
         QVERIFY(!config.logicBindings.first().enabled);
     }

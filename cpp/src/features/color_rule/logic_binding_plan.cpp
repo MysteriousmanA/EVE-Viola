@@ -1,17 +1,18 @@
 #include "features/color_rule/logic_binding_plan.h"
+#include "config/region_reference.h"
 #include <QHash>
 #include <QSet>
 
-QString logicRegionPresetId(const QString& name)
+QString logicRegionPresetId(const RegionPreset& preset)
 {
-    return QStringLiteral("region-preset:") + name;
+    return RegionReference::idPrefix + preset.id;
 }
 
 QHash<QString, QString> logicRegionPresetNames(const QList<RegionPreset>& presets)
 {
     QHash<QString, QString> names;
     for (const auto& preset : presets) {
-        names.insert(logicRegionPresetId(preset.name), preset.name);
+        names.insert(logicRegionPresetId(preset), preset.name);
     }
     return names;
 }
@@ -21,7 +22,9 @@ QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& presets)
     QList<ReplicaConfig> result;
     for (const auto& preset : presets) {
         ReplicaConfig window;
-        window.id = logicRegionPresetId(preset.name);
+        window.id = logicRegionPresetId(preset);
+        window.regionPresetId = preset.id;
+        window.regionPresetName = preset.name;
         window.capturedRegion = preset.region;
         window.statisticsIntervalMs = preset.statisticsIntervalMs;
         if (!preset.colorTolerances.isEmpty()) { window.statisticsColors = preset.colorTolerances; }
@@ -36,27 +39,9 @@ QList<ReplicaConfig> logicRegionTemplates(const QList<RegionPreset>& regions,
 {
     auto presets = regions;
     for (auto& preset : presets) {
-        preset.colorTolerances = regionColorTolerances(regions, defaults, preset.name);
+        if (preset.colorTolerances.isEmpty()) { preset.colorTolerances = defaults; }
     }
     return logicRegionTemplates(presets);
-}
-
-void migrateLogicRegionReferences(AppConfig& config)
-{
-    const auto migrate = [&](QString& id) {
-        if (id.startsWith(QStringLiteral("region-preset:"))) { return; }
-        for (const auto& window : config.replicas) {
-            if (window.id != id || !window.capturedRegion.isValid()) { continue; }
-            for (const auto& preset : config.regionPresets) {
-                if (preset.region == window.capturedRegion) { id = logicRegionPresetId(preset.name); return; }
-            }
-        }
-    };
-    for (auto& rule : config.colorRules) {
-        for (auto& condition : rule.windowConditions) { migrate(condition.replicaId); }
-        migrate(rule.targetReplicaId);
-        for (auto& setting : rule.windowSwitches) { migrate(setting.replicaId); }
-    }
 }
 
 LogicBindingPlan planLogicBinding(const LogicBindingConfig& binding,
@@ -122,48 +107,4 @@ LogicBindingPlan planLogicBinding(const LogicBindingConfig& binding,
         plan.rules.append(rule);
     }
     return plan;
-}
-
-void migrateLogicBindings(AppConfig& config)
-{
-    QHash<QString, ReplicaConfig> oldWindows;
-    for (const auto& replica : config.replicas) { oldWindows.insert(replica.id, replica); }
-    const auto makeTemplate = [&](const QString& id) -> QString {
-        if (!oldWindows.contains(id)) { return id; }
-        const auto original = oldWindows.value(id);
-        if (!original.capturedRegion.isValid() || original.capturedRegion.isEmpty()) { return id; }
-        for (const auto& preset : config.regionPresets) {
-            if (preset.region == original.capturedRegion) { return logicRegionPresetId(preset.name); }
-        }
-        QString name = QStringLiteral("迁移区域 %1").arg(config.regionPresets.size() + 1);
-        QSet<QString> names;
-        for (const auto& preset : config.regionPresets) { names.insert(preset.name); }
-        while (names.contains(name)) { name += QStringLiteral("副本"); }
-        config.regionPresets.append({name, original.capturedRegion, original.statisticsIntervalMs});
-        return logicRegionPresetId(name);
-    };
-    for (auto& rule : config.colorRules) {
-        QSet<QString> sources;
-        bool legacy = false;
-        for (const auto& condition : rule.windowConditions) {
-            const auto window = oldWindows.constFind(condition.replicaId);
-            if (window != oldWindows.cend() && !window->sourceTitle.isEmpty()) {
-                sources.insert(window->sourceTitle); legacy = true;
-            }
-        }
-        const auto target = oldWindows.constFind(rule.targetReplicaId);
-        if (target != oldWindows.cend() && !target->sourceTitle.isEmpty()) { legacy = true; sources.insert(target->sourceTitle); }
-        if (!legacy) { continue; }
-        bool exists = false;
-        for (const auto& binding : config.logicBindings) { exists = exists || binding.ruleNumber == rule.number; }
-        if (!exists) {
-            LogicBindingConfig binding; binding.ruleNumber = rule.number;
-            binding.enabled = rule.enabled && sources.size() == 1;
-            if (sources.size() == 1) { binding.sourceTitle = *sources.cbegin(); }
-            config.logicBindings.append(binding);
-        }
-        for (auto& condition : rule.windowConditions) { condition.replicaId = makeTemplate(condition.replicaId); }
-        rule.targetReplicaId = makeTemplate(rule.targetReplicaId);
-        for (auto& setting : rule.windowSwitches) { setting.replicaId = makeTemplate(setting.replicaId); }
-    }
 }

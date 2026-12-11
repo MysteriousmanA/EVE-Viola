@@ -3,13 +3,15 @@
 #include <QObject>
 #include "config/config_types.h"
 class QWidget;
+enum class RegionPresetEdit { Regions, Interval, Replace };
+
 class RegionPresetController final : public QObject
 {
     Q_OBJECT
   public:
     using RenamePreset = std::function<bool(int, const QString&)>;
     RegionPresetController(QList<RegionPreset>& presets, RenamePreset rename, QWidget* host);
-    void saveRegionPreset(const QRect &region, int statisticsIntervalMs,
+    void saveRegionPreset(QRect region, int statisticsIntervalMs,
                           QMargins displayMargins);
     void updateRegions(const RegionPreset &original, const QRect &monitor, const QMargins &margins);
     void renameRegionPresetAt(int row);
@@ -17,12 +19,10 @@ class RegionPresetController final : public QObject
     void updateRegionPresetInterval(int row, int milliseconds);
   signals:
     void presetsChanged();
-    void regionsChanged(const RegionPreset &preset, const QRect &previousMonitor);
-    void presetRenamed(const QString &previousName, const QString &name);
+    void presetEdited(const RegionPreset &preset, const QRect &previousMonitor, RegionPresetEdit edit);
+    void presetRenamed(const QString &id, const QString &name);
     void persistRequested();
     void replicaPersistRequested();
-    void presetReplaced(const QString &previousName, const RegionPreset &preset);
-    void intervalChanged(const QString &name, int milliseconds);
     void statusMessage(const QString &message, int timeout);
 
   private:
