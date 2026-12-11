@@ -6,6 +6,7 @@
 #include <QAbstractItemView>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QHash>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
@@ -17,7 +18,7 @@
 
 void MainWindow::showSyncReplicasDialog(ReplicaId id)
 {
-    const ReplicaWindow* selectedReplica = windows_.value(id);
+    const ReplicaWindow* selectedReplica = registry().window(id);
     if (selectedReplica == nullptr || !selectedReplica->source().has_value()) {
         return;
     }
@@ -44,17 +45,17 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
         return;
     }
 
-    const auto countReplicasForSource = [this](std::uintptr_t hwnd) {
-        int count = 0;
-        for (const ReplicaWindow* replica : windows_) {
-            if (replica != nullptr && replica->source().has_value()
-                && replica->source()->hwnd == hwnd) {
-                ++count;
+    const auto replicaCountsBySource = [this] {
+        QHash<std::uintptr_t, int> counts;
+        for (const auto* replica : registry().windows()) {
+            if (replica && replica->source()) {
+                ++counts[replica->source()->hwnd];
             }
         }
-        return count;
+        return counts;
     };
-    const int replicaCount = countReplicasForSource(sourceHwnd);
+    const auto initialCounts = replicaCountsBySource();
+    const int replicaCount = initialCounts.value(sourceHwnd);
     if (replicaCount == 0) {
         return;
     }
@@ -87,7 +88,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
                 .arg(static_cast<qulonglong>(candidate.hwnd), 0, 16)
                 .toUpper();
         }
-        const int existingCount = countReplicasForSource(candidate.hwnd);
+        const int existingCount = initialCounts.value(candidate.hwnd);
         displayTitle += QStringLiteral("（当前 %1 个小窗）").arg(existingCount);
         auto* item = new QListWidgetItem(displayTitle, windowList);
         item->setData(Qt::UserRole, QVariant::fromValue(candidate));
@@ -108,7 +109,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
     buttons->button(QDialogButtonBox::Ok)->setEnabled(windowList->currentItem() != nullptr);
     connect(windowList, &QListWidget::currentRowChanged, this,
         [buttons, windowList, targetSummary, sourceTitle, replicaCount,
-            countReplicasForSource](int row) {
+            replicaCountsBySource](int row) {
             buttons->button(QDialogButtonBox::Ok)->setEnabled(row >= 0);
             if (row < 0 || windowList->currentItem() == nullptr) {
                 targetSummary->clear();
@@ -116,7 +117,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
             }
             const auto target = windowList->currentItem()->data(Qt::UserRole)
                 .value<WindowInfo>();
-            const int existingCount = countReplicasForSource(target.hwnd);
+            const int existingCount = replicaCountsBySource().value(target.hwnd);
             targetSummary->setText(
                 QStringLiteral("将保留源窗口“%1”的 %2 个小窗；先关闭目标窗口下已有的 %3 个小窗，再生成 %2 个副本。")
                     .arg(sourceTitle)
@@ -130,7 +131,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
             QStringLiteral("将保留源窗口“%1”的 %2 个小窗；先关闭目标窗口下已有的 %3 个小窗，再生成 %2 个副本。")
                 .arg(sourceTitle)
                 .arg(replicaCount)
-                .arg(countReplicasForSource(initialTarget.hwnd)));
+                .arg(initialCounts.value(initialTarget.hwnd)));
     }
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -180,7 +181,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
     }
 
     for (const ReplicaId replicaId : plan.replicasToClose) {
-        if (auto* replica = windows_.value(replicaId)) { replica->close(); }
+        closeReplica(replicaId);
     }
     for (const auto& config : plan.replicasToCreate) {
         replicaRestore_->restoreReplica(config, availableWindows, &*currentTarget, true);

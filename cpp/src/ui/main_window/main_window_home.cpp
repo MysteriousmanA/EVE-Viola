@@ -69,7 +69,7 @@ QWidget* MainWindow::buildHomePage()
     });
     connect(homePage_, &HomePage::raiseOnClickChanged, this, [this](bool enabled) {
         config_.raiseReplicaOnClick = enabled;
-        for (auto* window : windows_) { window->setRaiseOnClickEnabled(enabled); }
+        for (auto* window : registry().windows()) { window->setRaiseOnClickEnabled(enabled); }
         applyRuntimePolicy();
         persistConfiguration();
     });

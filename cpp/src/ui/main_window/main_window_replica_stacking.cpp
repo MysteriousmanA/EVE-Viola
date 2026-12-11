@@ -30,8 +30,8 @@ void MainWindow::synchronizeReplicaOverlapOrder()
     };
 
     QList<PositionedReplica> visibleReplicas;
-    visibleReplicas.reserve(windows_.size());
-    for (auto* window : windows_) {
+    visibleReplicas.reserve(registry().size());
+    for (auto* window : registry().windows()) {
         if (window == nullptr || !window->isVisible()) {
             continue;
         }

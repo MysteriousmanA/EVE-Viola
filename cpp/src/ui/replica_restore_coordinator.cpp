@@ -4,7 +4,7 @@
 #include <utility>
 
 #include <QComboBox>
-#include <QCoreApplication>
+#include <QHash>
 #include <QJsonObject>
 #include <QScopedValueRollback>
 #include <QSet>
@@ -18,6 +18,8 @@
 #include "features/replica/statistics_coordinator.h"
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
+#include "ui/replica_lifecycle_coordinator.h"
+#include "ui/replica_registry.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
 
@@ -38,30 +40,21 @@ void setSourceManaged(ReplicaRow* row, bool managed)
 
 ReplicaRestoreCoordinator::ReplicaRestoreCoordinator(
     Settings config, ReplicaController& replicaController,
-    const QHash<ReplicaId, ReplicaWindow*>& windows, const QHash<ReplicaId, ReplicaRow*>& rows,
-    const QWidget& host, CreateReplica createReplica)
+    ReplicaLifecycleCoordinator& lifecycle, const QWidget& host)
     : config_(config)
     , replicaController_(replicaController)
-    , windows_(windows)
-    , rows_(rows)
+    , lifecycle_(lifecycle)
     , host_(host)
-    , createReplica_(std::move(createReplica))
 {
 }
 
 void ReplicaRestoreCoordinator::restoreWorkspace(
     StatisticsCoordinator& statistics, const WindowSnapshot& snapshot, bool rebuild)
 {
-    // Closing old windows pumps queued callbacks. Keep them from seeing a
-    // partially rebuilt workspace when they try to synchronize bindings.
+    // Closing old windows can emit signals before the new workspace is ready.
     const QScopedValueRollback restoring(restoring_, rebuild || restoring_);
     if (rebuild) {
-        replicaController_.clearDormant();
-        const auto oldWindows = windows_.values();
-        for (auto* window : oldWindows) {
-            window->close();
-        }
-        QCoreApplication::processEvents();
+        lifecycle_.clearWorkspace();
     }
 
     // Never rewrite saved binding identities using an unverified source list.
@@ -94,7 +87,8 @@ void ReplicaRestoreCoordinator::synchronizeLiveBindings(const WindowSnapshot& sn
             for (const auto& window : plan.windows) { managed.insert(window.id); }
         }
         for (const auto id : replicaController_.ids()) {
-            setSourceManaged(rows_.value(id), managed.contains(replicaController_.desiredConfig(id).id));
+            const auto configId = replicaController_.desiredConfig(id).id;
+            setSourceManaged(lifecycle_.registry().row(id), managed.contains(configId));
         }
         emit bindingsApplied();
         return;
@@ -112,13 +106,12 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
     const QList<ReplicaConfig>& replicas, const QList<WindowInfo>& sources, bool materialize, bool createMissing)
 {
     const auto configurations = replicas;
+    const auto& registry = lifecycle_.registry();
 
     QMultiHash<QString, WindowInfo> activeSources;
-    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
-        if (it.value()) {
-            if (const auto source = it.value()->source()) {
-                activeSources.insert(replicaController_.desiredConfig(it.key()).id, *source);
-            }
+    for (const auto* window : registry.windows()) {
+        if (const auto source = window->source()) {
+            activeSources.insert(replicaController_.desiredConfig(window->replicaId()).id, *source);
         }
     }
     auto plan = planLogicReplicas(configurations, config_.logicBindings, config_.colorRules,
@@ -134,10 +127,10 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
 
     QHash<QString, ReplicaId> activeIds;
     for (const auto id : replicaController_.ids()) {
-        if (auto* window = windows_.value(id); window && window->isClosing()) { continue; }
+        if (auto* window = registry.window(id); window && window->isClosing()) { continue; }
         const auto configId = replicaController_.desiredConfig(id).id;
         activeIds.insert(configId, id);
-        setSourceManaged(rows_.value(id), plan.required.contains(configId));
+        setSourceManaged(registry.row(id), plan.required.contains(configId));
     }
     const auto oldDormant = replicaController_.dormantConfigs();
     const auto restore = planLogicReplicaRestore(plan,
@@ -151,7 +144,7 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         if (active == activeIds.cend()) { continue; }
         const auto replicaId = active.value();
         replicaController_.setDesiredConfig(replicaId, config);
-        auto* window = windows_.value(replicaId, nullptr);
+        auto* window = registry.window(replicaId);
         if (!window) { continue; }
         window->setStatisticsColors(config.statisticsColors);
         const auto selected = plan.selectedSources.constFind(id);
@@ -169,7 +162,7 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
                 window->selectSource(WindowInfo{});
             }
             if (!window->source()) {
-                if (auto* row = rows_.value(replicaId, nullptr)) { row->setSourceTitle(config.sourceTitle); }
+                if (auto* row = registry.row(replicaId)) { row->setSourceTitle(config.sourceTitle); }
             }
         }
     }
@@ -198,9 +191,10 @@ void ReplicaRestoreCoordinator::restorePending(const QList<WindowInfo>& availabl
         for (const auto& config : ready) {
             restoreReplica(config, available);
         }
+        const auto& registry = lifecycle_.registry();
         const auto ids = replicaController_.ids();
         for (const auto id : ids) {
-            ReplicaWindow* window = windows_.value(id);
+            ReplicaWindow* window = registry.window(id);
             if (window == nullptr || window->source().has_value()) {
                 continue;
             }
@@ -219,7 +213,7 @@ void ReplicaRestoreCoordinator::restorePending(const QList<WindowInfo>& availabl
             }
             if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()) {
                 window->setCapturedRegion(desired.capturedRegion);
-                if (auto* row = rows_.value(id); row && !desired.regionPresetName.isEmpty()) {
+                if (auto* row = registry.row(id); row && !desired.regionPresetName.isEmpty()) {
                     row->setCurrentRegionPresetName(desired.regionPresetName);
                 }
             }
@@ -227,7 +221,7 @@ void ReplicaRestoreCoordinator::restorePending(const QList<WindowInfo>& availabl
                 window->resize(desired.size);
             }
             window->moveTo(desired.position);
-            if (auto* row = rows_.value(id); row != nullptr) {
+            if (auto* row = registry.row(id); row != nullptr) {
                 row->setVisibilityChecked(desired.visible);
             }
             if (desired.capturedRegion.isValid() && !desired.capturedRegion.isEmpty()
@@ -250,14 +244,15 @@ void ReplicaRestoreCoordinator::retryReplicaRegionRestore(ReplicaId id, int rema
     if (remainingAttempts <= 0 || stopped_) {
         return;
     }
-    ReplicaWindow* window = windows_.value(id);
+    const auto& registry = lifecycle_.registry();
+    ReplicaWindow* window = registry.window(id);
+    if (!window || !window->source()) { return; }
     const ReplicaConfig desired = replicaController_.desiredConfig(id);
-    if (window == nullptr || !window->source().has_value()
-        || !desired.capturedRegion.isValid() || desired.capturedRegion.isEmpty()) {
+    if (!desired.capturedRegion.isValid() || desired.capturedRegion.isEmpty()) {
         return;
     }
     window->setCapturedRegion(desired.capturedRegion);
-    if (auto* row = rows_.value(id); row && !desired.regionPresetName.isEmpty()) {
+    if (auto* row = registry.row(id); row && !desired.regionPresetName.isEmpty()) {
         row->setCurrentRegionPresetName(desired.regionPresetName);
     }
     if (window->capturedRegion() == std::optional<QRect>(desired.capturedRegion)) {
@@ -272,6 +267,17 @@ void ReplicaRestoreCoordinator::retryReplicaRegionRestore(ReplicaId id, int rema
         });
 }
 
+ReplicaWindow* ReplicaRestoreCoordinator::duplicateReplica(ReplicaId id, const QList<WindowInfo>& available)
+{
+    const auto* original = lifecycle_.registry().window(id);
+    if (!original || !replicaController_.contains(id)) { return nullptr; }
+    auto config = replicaController_.desiredConfig(id);
+    // Give the copy a fresh identity and release any managed source binding.
+    config.id.clear();
+    const auto source = original->source();
+    return restoreReplica(config, available, source ? &*source : nullptr, true);
+}
+
 ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     const ReplicaConfig& config,
     const QList<WindowInfo>& availableWindows,
@@ -279,7 +285,8 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     bool useDefaultPosition)
 {
     const QScopedValueRollback restoring(restoring_, true);
-    auto* window = createReplica_(availableWindows);
+    auto* window = lifecycle_.create(availableWindows);
+    if (!window) { return nullptr; }
     const QPoint defaultPosition = window->pos();
     auto desiredConfig = config;
     if (desiredConfig.id.isEmpty() || useDefaultPosition) {
@@ -287,7 +294,7 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     }
     window->setWheelZoomLocked(config_.lockedReplicaSizeIds.contains(desiredConfig.id));
     replicaController_.setDesiredConfig(window->replicaId(), desiredConfig);
-    auto* row = rows_.value(window->replicaId());
+    auto* row = lifecycle_.registry().row(window->replicaId());
     if (row == nullptr) {
         return nullptr;
     }

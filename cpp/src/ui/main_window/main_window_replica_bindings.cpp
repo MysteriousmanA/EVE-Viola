@@ -15,7 +15,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
     connect(
         row,
         &ReplicaRow::replicaVisibilityChanged,
-        this,
+        window,
         [this, window, id = window->replicaId()](bool visible) {
             replicaController_.update(id, [visible](ReplicaConfig& state) { state.visible = visible; });
             if (runtimePolicy_.replicaVisible(visible)) { window->show(); }
@@ -82,7 +82,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
     connect(
         row,
         &ReplicaRow::regionPresetSelected,
-        this,
+        window,
         [this, window, row](const RegionPreset& preset) {
             window->applyRegionPreset(preset);
             row->setCurrentRegionPresetName(preset.name);

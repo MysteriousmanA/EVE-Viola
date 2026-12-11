@@ -1,11 +1,9 @@
 #include "ui/main_window.h"
 #include "ui/color_logic_coordinator.h"
+#include "ui/replica_lifecycle_coordinator.h"
 #include "ui/replica_restore_coordinator.h"
 
-#include <memory>
-#include <utility>
 #include <QTimer>
-#include <QUuid>
 #include "platform/window_catalog.h"
 #include "ui/pages/replica_list/replica_list_page.h"
 #include "ui/region_capture_controller.h"
@@ -13,25 +11,10 @@
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
 
-namespace {
-
-class ReplicaOwner final : public CloseableReplica {
-public:
-    explicit ReplicaOwner(std::unique_ptr<ReplicaWindow> window)
-        : window_(std::move(window))
-    {
-    }
-
-    void closeReplica() noexcept override
-    {
-        window_->close();
-    }
-
-private:
-    std::unique_ptr<ReplicaWindow> window_;
-};
-
-} // namespace
+const ReplicaRegistry& MainWindow::registry() const noexcept
+{
+    return replicaLifecycle_->registry();
+}
 
 ReplicaWindow* MainWindow::createReplica()
 {
@@ -40,39 +23,13 @@ ReplicaWindow* MainWindow::createReplica()
         sourceOptions = windowCatalog_->windows();
     } catch (const NativeException&) {
     }
-    return createReplica(sourceOptions);
+    return replicaLifecycle_->create(sourceOptions);
 }
 
-ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
+void MainWindow::presentReplica(ReplicaWindow* createdWindow, ReplicaRow* row,
+    const QList<WindowInfo>& sourceOptions)
 {
-    ReplicaWindow* createdWindow = nullptr;
-    const auto id = replicaController_.create(
-        [this, &createdWindow](
-            ReplicaId replicaId,
-            ReplicaManager::CloseCallback removeFromManager) {
-            auto window = std::make_unique<ReplicaWindow>(
-                replicaId,
-                makeReplicaWindowServices(gateway_, *statisticsCoordinator_),
-                *activation_,
-                *audioFeedbackManager_,
-                [this, removeFromManager = std::move(removeFromManager)](
-                    ReplicaId closedId) mutable {
-                    QTimer::singleShot(
-                        0,
-                        this,
-                        [this, closedId, removeFromManager = std::move(removeFromManager)]() mutable {
-                            removeFromManager();
-                            onReplicaClosed(closedId);
-                        });
-                });
-            createdWindow = window.get();
-            return std::make_unique<ReplicaOwner>(std::move(window));
-        });
-
-    replicaController_.update(id, [](ReplicaConfig& config) {
-        config.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    });
-    windows_.insert(id, createdWindow);
+    const auto id = createdWindow->replicaId();
     createdWindow->setGlobalColorLogicManaged(true);
     createdWindow->setDesktopPetMode(runtimePolicy_.desktopPetMode);
     createdWindow->setPresentationSuppressed(
@@ -84,19 +41,12 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     createdWindow->setAutomaticActivationCooldownMs(
         config_.automaticActivationCooldownMs);
     createdWindow->setRaiseOnClickEnabled(config_.raiseReplicaOnClick);
-    auto* row = new ReplicaRow(id);
-    rows_.insert(id, row);
     connect(
         row,
         &ReplicaRow::reorderRequested,
         this,
         &MainWindow::reorderReplicaRow);
     row->setRegionPresets(config_.regionPresets);
-    connect(row, &ReplicaRow::closeRequested, createdWindow, [window = QPointer(createdWindow)] {
-        if (window) {
-            window->close();
-        }
-    });
     connect(row, &ReplicaRow::copyRequested, this, [this, id] {
         static_cast<void>(duplicateReplica(id));
     });
@@ -106,9 +56,8 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     connect(row, &ReplicaRow::regionRecaptureRequested, this, [this, id] {
         regionCaptureController_->beginScreenRegionCapture(id);
     });
-    connect(row, &ReplicaRow::sourceSelectionRequested, createdWindow, &ReplicaWindow::selectSource);
     connect(row, &ReplicaRow::sourceOptionsRequested, this, [this, id] {
-        if (auto* target = rows_.value(id)) {
+        if (auto* target = registry().row(id)) {
             try {
                 target->setSourceOptions(windowCatalog_->windows(true));
             } catch (const NativeException&) {
@@ -117,7 +66,7 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     });
     row->setSourceOptions(sourceOptions);
     connectReplicaSignals(createdWindow, row);
-    ReplicaBinding::attach(replicaController_, *createdWindow, *row, this,
+    ReplicaBinding::attach(replicaController_, *createdWindow, *row, createdWindow,
         [this] { return replicaRestore_->inProgress(); });
     row->setWindowSize(createdWindow->size());
     connect(row, &ReplicaRow::saveRegionPresetRequested, this, [this, id] {
@@ -138,22 +87,17 @@ ReplicaWindow* MainWindow::createReplica(const QList<WindowInfo>& sourceOptions)
     schedulePersistReplicas();
     refreshReplicaListSize();
     if (!replicaRestore_->inProgress()) { colorLogic_->refreshWindows(); }
-    return createdWindow;
 }
 
 ReplicaWindow* MainWindow::duplicateReplica(ReplicaId id)
 {
-    const auto* original = windows_.value(id);
-    if (original == nullptr || !replicaController_.contains(id)) { return nullptr; }
-    auto config = replicaController_.desiredConfig(id);
-    config.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const auto source = original->source();
+    if (!registry().window(id)) { return nullptr; }
     QList<WindowInfo> available;
     try { available = windowCatalog_->windows(); }
     catch (const NativeException&) {}
-    auto* copy = replicaRestore_->restoreReplica(config, available, source ? &*source : nullptr, true);
+    auto* copy = replicaRestore_->duplicateReplica(id, available);
     if (copy != nullptr && replicaListPage_ != nullptr) {
-        const QPointer<ReplicaRow> row(rows_.value(copy->replicaId()));
+        const QPointer<ReplicaRow> row(registry().row(copy->replicaId()));
         QTimer::singleShot(0, this, [this, row] {
             if (row != nullptr) { replicaListPage_->ensureRowVisible(row); }
         });
@@ -169,36 +113,21 @@ std::size_t MainWindow::activeReplicaCount() const noexcept
 
 QList<ReplicaWindow*> MainWindow::replicaWindows() const
 {
-    QList<ReplicaWindow*> ordered;
-    for (const ReplicaId id : replicaController_.ids()) {
-        if (auto* window = windows_.value(id); window != nullptr) {
-            ordered.append(window);
-        }
-    }
-    return ordered;
+    return replicaLifecycle_->orderedWindows();
 }
 
 QList<ReplicaRow*> MainWindow::replicaRows() const
 {
-    QList<ReplicaRow*> ordered;
-    for (const ReplicaId id : replicaController_.ids()) {
-        if (auto* row = rows_.value(id); row != nullptr) {
-            ordered.append(row);
-        }
-    }
-    return ordered;
+    return replicaLifecycle_->orderedRows();
 }
 
-void MainWindow::onReplicaClosed(ReplicaId id)
+void MainWindow::onReplicasRemoved(const QList<ReplicaId>& ids)
 {
-    suppressedWindowStates_.remove(id);
-    regionCaptureController_->replicaClosed(id);
-    windows_.remove(id);
-    static_cast<void>(replicaController_.remove(id));
-    if (auto* row = rows_.take(id)) {
-        row->hide();
-        row->deleteLater();
+    for (const auto id : ids) {
+        suppressedWindowStates_.remove(id);
+        if (!closing_) { regionCaptureController_->replicaClosed(id); }
     }
+    if (closing_) { return; }
     refreshReplicaFilters();
     refreshReplicaGroups();
     refreshSummary();
@@ -206,13 +135,15 @@ void MainWindow::onReplicaClosed(ReplicaId id)
     scheduleReplicaOverlapOrder();
     schedulePersistReplicas();
     refreshReplicaListSize();
-    if (!closing_) { colorLogic_->refreshWindows(); }
+    colorLogic_->refreshWindows();
+}
+
+void MainWindow::closeReplica(ReplicaId id)
+{
+    replicaLifecycle_->closeReplica(id);
 }
 
 void MainWindow::closeAllReplicas()
 {
-    const QList<ReplicaWindow*> windows = windows_.values();
-    for (auto* window : windows) {
-        window->close();
-    }
+    replicaLifecycle_->closeAll();
 }

@@ -63,7 +63,7 @@ void MainWindow::connectQuickSwitchPages(QuickSwitchPage& switching, QuickFuncti
     connect(quickSwitchController_, &QuickSwitchController::automaticActivationChanged,
         this, &MainWindow::applyRuntimePolicy);
     connect(quickSwitchController_, &QuickSwitchController::cooldownChanged, this, [this](int milliseconds) {
-        for (auto* window : windows_) {
+        for (auto* window : registry().windows()) {
             window->setAutomaticActivationCooldownMs(milliseconds);
         }
         applyRuntimePolicy();

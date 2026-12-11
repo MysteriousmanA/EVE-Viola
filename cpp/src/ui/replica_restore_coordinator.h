@@ -1,17 +1,15 @@
 #pragma once
 
-#include <functional>
-
-#include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 
 #include "config/config_types.h"
 #include "features/replica/replica_manager.h"
 
 class QWidget;
 class ReplicaController;
-class ReplicaRow;
+class ReplicaLifecycleCoordinator;
 class ReplicaWindow;
 class StatisticsCoordinator;
 struct WindowSnapshot;
@@ -21,8 +19,6 @@ class ReplicaRestoreCoordinator final : public QObject {
     Q_OBJECT
 
 public:
-    using CreateReplica = std::function<ReplicaWindow*(const QList<WindowInfo>&)>;
-
     struct Settings {
         QList<ReplicaConfig>& replicas;
         QList<LogicBindingConfig>& logicBindings;
@@ -33,12 +29,12 @@ public:
         const bool& restoreWindowsWithGame;
     };
 
-    ReplicaRestoreCoordinator(Settings config,
-        ReplicaController& replicaController, const QHash<ReplicaId, ReplicaWindow*>& windows,
-        const QHash<ReplicaId, ReplicaRow*>& rows, const QWidget& host, CreateReplica createReplica);
+    ReplicaRestoreCoordinator(Settings config, ReplicaController& replicaController,
+        ReplicaLifecycleCoordinator& lifecycle, const QWidget& host);
 
     void restoreWorkspace(StatisticsCoordinator& statistics, const WindowSnapshot& snapshot, bool rebuild = false);
     void restorePending(const QList<WindowInfo>& available);
+    ReplicaWindow* duplicateReplica(ReplicaId id, const QList<WindowInfo>& available);
     ReplicaWindow* restoreReplica(const ReplicaConfig& config,
         const QList<WindowInfo>& availableWindows, const WindowInfo* sourceOverride = nullptr,
         bool useDefaultPosition = false);
@@ -62,10 +58,8 @@ private:
 
     Settings config_;
     ReplicaController& replicaController_;
-    const QHash<ReplicaId, ReplicaWindow*>& windows_;
-    const QHash<ReplicaId, ReplicaRow*>& rows_;
+    ReplicaLifecycleCoordinator& lifecycle_;
     const QWidget& host_;
-    CreateReplica createReplica_;
     bool restoring_{};
     bool createOnRecovery_{};
     bool stopped_{};

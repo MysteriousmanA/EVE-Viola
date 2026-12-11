@@ -6,8 +6,8 @@
 #include <QHash>
 #include "features/replica/replica_manager.h"
 #include "features/replica_list/statistics_workload_estimator.h"
+#include "ui/replica_registry.h"
 class ReplicaRow;
-class ReplicaWindow;
 class QLabel;
 class QComboBox;
 class QCheckBox;
@@ -22,8 +22,7 @@ class ReplicaListPage final : public QWidget
 
     explicit ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *parent = nullptr);
     void refreshSourceWorkload(std::uintptr_t hwnd);
-    void setEntries(const QList<ReplicaId> &order, const QHash<ReplicaId, ReplicaRow *> &rows,
-                    const QHash<ReplicaId, ReplicaWindow *> &windows);
+    void setEntries(const QList<ReplicaId> &order, const ReplicaRegistry &registry);
     void addRow(ReplicaRow *row);
     void ensureRowVisible(ReplicaRow *row);
     void setSizeLocked(bool locked);
@@ -45,8 +44,7 @@ class ReplicaListPage final : public QWidget
     EstimateWorkload estimateWorkload_;
     QHash<ReplicaId, QList<ReplicaId>> collapsedGroups_;
     QList<ReplicaId> orderedIds_;
-    QHash<ReplicaId, ReplicaRow *> rows_;
-    QHash<ReplicaId, ReplicaWindow *> windows_;
+    ReplicaRegistry registry_;
     QVBoxLayout *listLayout_{};
     QScrollArea *listScroll_{};
     QLabel *emptyState_{};

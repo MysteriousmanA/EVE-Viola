@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/replica_lifecycle_coordinator.h"
 #include "ui/replica_restore_coordinator.h"
 #include "app/activation_coordinator.h"
 #include "ui/color_logic_coordinator.h"
@@ -37,8 +38,7 @@ MainWindow::~MainWindow()
     if (quickSwitchService_ != nullptr) {
         quickSwitchService_->stop();
     }
-    replicaController_.closeAll();
-    windows_.clear();
+    replicaLifecycle_->clearWorkspace();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -67,9 +67,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         event->ignore();
         return;
     }
-    replicaController_.closeAll();
-    windows_.clear();
-    replicaController_.clear();
+    replicaLifecycle_->clearWorkspace();
     refreshSummary();
     event->accept();
     if (quitRequested_) { QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit); }

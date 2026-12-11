@@ -462,6 +462,10 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/replica_row.h
     src/ui/replica_restore_coordinator.cpp
     src/ui/replica_restore_coordinator.h
+    src/ui/replica_registry.cpp
+    src/ui/replica_registry.h
+    src/ui/replica_lifecycle_coordinator.cpp
+    src/ui/replica_lifecycle_coordinator.h
     src/ui/replica_window.cpp
     src/ui/replica_window_services.cpp
     src/ui/replica_window_services.h

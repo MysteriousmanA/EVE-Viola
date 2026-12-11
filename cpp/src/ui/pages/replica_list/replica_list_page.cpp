@@ -69,7 +69,7 @@ ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *par
     layout->addLayout(actions);
 
     connect(collapseAllButton, &QPushButton::clicked, this, [this] {
-        for (auto *row : rows_) {
+        for (auto *row : registry_.rows()) {
             const QSignalBlocker blocker(row);
             row->setCollapsed(true);
         }
@@ -102,7 +102,7 @@ ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *par
                 return;
             }
             for (const auto id : matchingIds) {
-                if (auto *row = rows_.value(id)) {
+                if (auto *row = registry_.row(id)) {
                     row->setVisibilityChecked(false);
                     emit row->replicaVisibilityChanged(false);
                 }
@@ -139,7 +139,7 @@ QList<QList<ReplicaRow *>> ReplicaListPage::replicaGroups() const
     QList<QList<ReplicaRow *>> groups;
     QHash<QString, qsizetype> groupIndices;
     for (const ReplicaId id : orderedIds_) {
-        const auto *window = windows_.value(id);
+        const auto *window = registry_.window(id);
         QString key;
         if (window != nullptr && window->source().has_value()) {
             key = QStringLiteral("source:%1").arg(static_cast<qulonglong>(window->source()->hwnd));
@@ -147,7 +147,7 @@ QList<QList<ReplicaRow *>> ReplicaListPage::replicaGroups() const
             key = QStringLiteral("unbound:%1").arg(id);
         }
 
-        auto *row = rows_.value(id);
+        auto *row = registry_.row(id);
         if (row == nullptr) {
             continue;
         }
@@ -169,13 +169,13 @@ QList<QList<ReplicaRow *>> ReplicaListPage::replicaGroups() const
 void ReplicaListPage::refreshCollapsedStatistics(const QList<ReplicaId> &members)
 {
     if (members.isEmpty()) { return; }
-    auto *representative = rows_.value(members.first());
+    auto *representative = registry_.row(members.first());
     if (!representative) { return; }
 
     QStringList details;
     int active = 0;
     for (const auto id : members) {
-        const auto *row = rows_.value(id);
+        const auto *row = registry_.row(id);
         if (!row) { continue; }
         details.append(QStringLiteral("#%1  %2  %3")
                            .arg(id, 2, 10, QLatin1Char('0'))
@@ -183,7 +183,7 @@ void ReplicaListPage::refreshCollapsedStatistics(const QList<ReplicaId> &members
                                 row->samplingActive() ? QStringLiteral("统计中") : QStringLiteral("未统计")));
         if (row->samplingActive()) { ++active; }
     }
-    const auto *window = windows_.value(members.first());
+    const auto *window = registry_.window(members.first());
     const auto workload = window && window->source()
         ? estimateWorkload_(window->source()->hwnd)
         : StatisticsWorkloadEstimate{};
@@ -195,7 +195,7 @@ void ReplicaListPage::refreshSourceWorkload(std::uintptr_t hwnd)
 {
     for (auto group = collapsedGroups_.cbegin(); group != collapsedGroups_.cend(); ++group) {
         if (group.key() != group.value().first()) { continue; }
-        const auto *window = windows_.value(group.key());
+        const auto *window = registry_.window(group.key());
         if (hwnd == 0 || (window && window->source() && window->source()->hwnd == hwnd)) {
             refreshCollapsedStatistics(group.value());
         }
@@ -256,7 +256,7 @@ void ReplicaListPage::refreshReplicaGroups()
         }
     }
     synchronizingReplicaGroupCollapse_ = false;
-    const bool noReplicas = rows_.isEmpty();
+    const bool noReplicas = registry_.isEmpty();
     emptyState_->setText(noReplicas ? QStringLiteral("还没有小窗\n点击首页“生成小窗”开始")
                                     : QStringLiteral("没有符合筛选条件的小窗"));
     emptyState_->setVisible(noReplicas || matchingRowCount == 0);
@@ -408,19 +408,16 @@ void ReplicaListPage::refreshReplicaListSize()
         0, qMax(0, host->height() - listScroll_->viewport()->height()));
 }
 
-void ReplicaListPage::setEntries(const QList<ReplicaId> &order,
-                                 const QHash<ReplicaId, ReplicaRow *> &rows,
-                                 const QHash<ReplicaId, ReplicaWindow *> &windows)
+void ReplicaListPage::setEntries(const QList<ReplicaId> &order, const ReplicaRegistry &registry)
 {
     orderedIds_ = order;
-    rows_ = rows;
-    windows_ = windows;
+    registry_ = registry;
 }
 QList<ReplicaRow *> ReplicaListPage::orderedRows() const
 {
     QList<ReplicaRow *> result;
     for (const auto id : orderedIds_) {
-        if (auto *row = rows_.value(id)) {
+        if (auto *row = registry_.row(id)) {
             result.append(row);
         }
     }

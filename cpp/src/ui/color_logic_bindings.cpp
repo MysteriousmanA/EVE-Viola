@@ -4,6 +4,7 @@
 #include "features/color_rule/logic_binding_source.h"
 #include "features/replica/replica_controller.h"
 #include "ui/pages/logic_list/logic_list_page.h"
+#include "ui/replica_registry.h"
 #include "ui/replica_restore_coordinator.h"
 #include "ui/replica_window.h"
 #include "platform/window_catalog.h"
@@ -150,7 +151,7 @@ void ColorLogicCoordinator::applySnapshot(const WindowSnapshot& snapshot, bool c
     restore_.synchronizeLiveBindings(snapshot, createMissing);
     QHash<QString, ReplicaWindow*> replicas;
     for (const auto id : replicas_.ids()) {
-        auto* window = windows_.value(id, nullptr);
+        auto* window = registry_.window(id);
         const auto config = replicas_.desiredConfig(id);
         if (window && !config.id.isEmpty()) { replicas.insert(config.id, window); }
     }

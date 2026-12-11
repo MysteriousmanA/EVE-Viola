@@ -1,17 +1,15 @@
 #pragma once
 
-#include <QHash>
 #include <QObject>
 #include <QStringList>
 
-#include "features/replica/replica_manager.h"
+#include "config/config_types.h"
 #include "ui/logic_binding_runtime.h"
 
 struct WindowSnapshot;
 class ReplicaController;
+class ReplicaRegistry;
 class ReplicaRestoreCoordinator;
-class ReplicaRow;
-class ReplicaWindow;
 class QWidget;
 class WindowCatalog;
 class WindowColorLogicRuntime;
@@ -31,8 +29,7 @@ public:
 
     ColorLogicCoordinator(Settings config, WindowCatalog& catalog,
         ReplicaController& replicas, ReplicaRestoreCoordinator& restore,
-        const QHash<ReplicaId, ReplicaWindow*>& windows, const QHash<ReplicaId, ReplicaRow*>& rows,
-        WindowColorLogicRuntime& runtime, QObject* parent);
+        const ReplicaRegistry& registry, WindowColorLogicRuntime& runtime, QObject* parent);
 
     QWidget* buildRulePage(QWidget* host);
     QWidget* buildLogicListPage();
@@ -61,8 +58,7 @@ private:
     WindowCatalog& catalog_;
     ReplicaController& replicas_;
     ReplicaRestoreCoordinator& restore_;
-    const QHash<ReplicaId, ReplicaWindow*>& windows_;
-    const QHash<ReplicaId, ReplicaRow*>& rows_;
+    const ReplicaRegistry& registry_;
     WindowColorLogicRuntime& runtime_;
     LogicBindingRuntime bindings_;
     QList<WindowInfo> displayedSources_;

@@ -27,7 +27,7 @@ QWidget* MainWindow::buildRegionPresetPage()
         this, &MainWindow::updatePresetRegions);
     connect(regionPresetController_, &RegionPresetController::presetRenamed, this,
         [this](const QString& previousName, const QString& name) {
-            for (auto* row : rows_) {
+            for (auto* row : registry().rows()) {
                 if (row->currentRegionPresetName() != previousName) { continue; }
                 row->setRegionPresets(config_.regionPresets);
                 row->setCurrentRegionPresetName(name);
@@ -48,20 +48,20 @@ QWidget* MainWindow::buildRegionPresetPage()
     connect(regionPresetController_, &RegionPresetController::statusMessage, this, [this](const QString& message, int timeout) { statusBar()->showMessage(message, timeout); });
     connect(regionPresetController_, &RegionPresetController::presetReplaced, this,
         [this](const QString& previousName, const RegionPreset& preset) {
-            for (auto row = rows_.cbegin(); row != rows_.cend(); ++row) {
-                if (row.value() && row.value()->currentRegionPresetName().compare(previousName, Qt::CaseInsensitive) == 0) {
-                    if (auto* replica = windows_.value(row.key())) {
+            for (auto* row : registry().rows()) {
+                if (row && row->currentRegionPresetName().compare(previousName, Qt::CaseInsensitive) == 0) {
+                    if (auto* replica = registry().window(row->replicaId())) {
                         replica->applyRegionPreset(preset);
-                        row.value()->setCurrentRegionPresetName(preset.name);
+                        row->setCurrentRegionPresetName(preset.name);
                     }
                 }
             }
         });
     connect(regionPresetController_, &RegionPresetController::intervalChanged, this,
         [this](const QString& name, int interval) {
-            for (auto row = rows_.cbegin(); row != rows_.cend(); ++row) {
-                if (row.value() && row.value()->currentRegionPresetName().compare(name, Qt::CaseInsensitive) == 0) {
-                    if (auto* replica = windows_.value(row.key())) { replica->setStatisticsInterval(interval); }
+            for (auto* row : registry().rows()) {
+                if (row && row->currentRegionPresetName().compare(name, Qt::CaseInsensitive) == 0) {
+                    if (auto* replica = registry().window(row->replicaId())) { replica->setStatisticsInterval(interval); }
                 }
             }
         });
@@ -80,8 +80,8 @@ QWidget* MainWindow::buildRegionPresetPage()
 void MainWindow::updatePresetRegions(const RegionPreset& preset, const QRect& previousMonitor)
 {
     regionPresetPage_->setPresets(config_.regionPresets);
-    for (auto* window : windows_) { window->setRegionPresets(config_.regionPresets); }
-    for (auto* row : rows_) { row->updateRegionPreset(preset); }
+    for (auto* window : registry().windows()) { window->setRegionPresets(config_.regionPresets); }
+    for (auto* row : registry().rows()) { row->updateRegionPreset(preset); }
     if (previousMonitor == preset.region) {
         colorLogic_->refreshReplicaPresetSettings(false);
         return;
@@ -107,7 +107,7 @@ void MainWindow::updatePresetRegions(const RegionPreset& preset, const QRect& pr
         replicaController_.appendDormant(state);
     }
     for (const auto id : replicaController_.ids()) {
-        auto* window = windows_.value(id);
+        auto* window = registry().window(id);
         if (!window || !followsPreset(replicaController_.desiredConfig(id), bindings)) { continue; }
         auto updated = preset;
         updated.statisticsIntervalMs = window->statisticsIntervalMs();
@@ -118,7 +118,7 @@ void MainWindow::updatePresetRegions(const RegionPreset& preset, const QRect& pr
 
 void MainWindow::saveRegionPresetFromReplica(ReplicaId id)
 {
-    const auto window = windows_.value(id);
+    const auto window = registry().window(id);
     if (window == nullptr || !window->capturedRegion().has_value()) {
         return;
     }
@@ -129,10 +129,10 @@ void MainWindow::saveRegionPresetFromReplica(ReplicaId id)
 void MainWindow::refreshRegionPresets()
 {
     regionPresetPage_->setPresets(config_.regionPresets);
-    for (auto* window : windows_) {
+    for (auto* window : registry().windows()) {
         window->setRegionPresets(config_.regionPresets);
     }
-    for (auto* row : rows_) {
+    for (auto* row : registry().rows()) {
         row->setRegionPresets(config_.regionPresets);
     }
     refreshReplicaFilters();

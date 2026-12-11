@@ -40,8 +40,8 @@ void MainWindow::previewReplicaLayout()
     const auto visibleGroups = [this] {
         QHash<QScreen*, QMap<QString, QList<LayoutMember>>> groups;
         for (const auto id : replicaController_.ids()) {
-            const auto* window = windows_.value(id);
-            const auto* row = rows_.value(id);
+            const auto* window = registry().window(id);
+            const auto* row = registry().row(id);
             if (!window || !row || window->isClosing() || !window->isVisible() || window->isMinimized()) {
                 continue;
             }
@@ -101,7 +101,7 @@ void MainWindow::previewReplicaLayout()
         qsizetype count = 0;
         for (qsizetype group = 0; group < ids.size(); ++group) {
             for (qsizetype i = 0; i < ids[group].size(); ++i) {
-                windows_.value(ids[group][i])->setGeometry(targets[group][i]);
+                registry().window(ids[group][i])->setGeometry(targets[group][i]);
                 ++count;
             }
         }
@@ -136,7 +136,7 @@ QWidget* MainWindow::buildReplicaListPage()
                 config_.lockedReplicaSizeIds.insert(replica.id);
             }
         }
-        for (auto* window : windows_) { window->setWheelZoomLocked(locked); }
+        for (auto* window : registry().windows()) { window->setWheelZoomLocked(locked); }
         persistConfiguration();
     });
     return replicaListPage_;
@@ -144,13 +144,13 @@ QWidget* MainWindow::buildReplicaListPage()
 
 void MainWindow::refreshReplicaGroups()
 {
-    replicaListPage_->setEntries(replicaController_.ids(), rows_, windows_);
+    replicaListPage_->setEntries(replicaController_.ids(), registry());
     replicaListPage_->refreshReplicaGroups();
 }
 
 void MainWindow::refreshReplicaFilters()
 {
-    replicaListPage_->setEntries(replicaController_.ids(), rows_, windows_);
+    replicaListPage_->setEntries(replicaController_.ids(), registry());
     replicaListPage_->refreshReplicaFilters();
 }
 
@@ -158,6 +158,6 @@ void MainWindow::refreshReplicaListSize() { replicaListPage_->refreshReplicaList
 
 void MainWindow::synchronizeReplicaGroupCollapse(ReplicaId id, bool collapsed)
 {
-    replicaListPage_->setEntries(replicaController_.ids(), rows_, windows_);
+    replicaListPage_->setEntries(replicaController_.ids(), registry());
     replicaListPage_->synchronizeReplicaGroupCollapse(id, collapsed);
 }

@@ -4,6 +4,8 @@
 #include "ui/color_logic_coordinator.h"
 #include "ui/pages/quick_switch/quick_switch_controller.h"
 #include "ui/replica_row.h"
+#include "ui/replica_lifecycle_coordinator.h"
+#include "ui/replica_window.h"
 #include "ui/replica_restore_coordinator.h"
 
 #include <utility>
@@ -41,10 +43,6 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
 {
     statisticsCoordinator_ = new StatisticsCoordinator(
         gateway_.statisticsCaptureFunction(), gateway_.frameCaptureFunction(), this);
-    connect(statisticsCoordinator_, &StatisticsCoordinator::samplingChanged, this,
-        [this](ReplicaId id, bool active) {
-            if (auto* row = rows_.value(id)) { row->setSamplingActive(active); }
-        });
     audioFeedbackManager_ = new AudioFeedbackManager(createQtAudioChannel, this);
     windowColorLogicRuntime_ = new WindowColorLogicRuntime(*audioFeedbackManager_, this);
 
@@ -56,16 +54,25 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     windowColorLogicRuntime_->setMode(runtimePolicy_.desktopPetMode);
     quickSwitchService_ = std::make_unique<QuickSwitchService>(*activation_, this);
     windowCatalog_ = &gateway_.windowCatalog();
+    replicaLifecycle_ = std::make_unique<ReplicaLifecycleCoordinator>(replicaController_,
+        makeReplicaWindowServices(gateway_, *statisticsCoordinator_), *activation_, *audioFeedbackManager_);
+    connect(replicaLifecycle_.get(), &ReplicaLifecycleCoordinator::replicaCreated,
+        this, &MainWindow::presentReplica);
+    connect(replicaLifecycle_.get(), &ReplicaLifecycleCoordinator::replicasRemoved,
+        this, &MainWindow::onReplicasRemoved);
+    connect(statisticsCoordinator_, &StatisticsCoordinator::samplingChanged, this,
+        [this](ReplicaId id, bool active) {
+            if (auto* row = registry().row(id)) { row->setSamplingActive(active); }
+        });
     replicaRestore_ = std::make_unique<ReplicaRestoreCoordinator>(
         ReplicaRestoreCoordinator::Settings{
             config_.replicas, config_.logicBindings, config_.colorRules, config_.regionPresets,
             config_.colorTolerances, config_.lockedReplicaSizeIds, config_.restoreWindowsWithGame},
-        replicaController_, windows_, rows_, *this,
-        [this](const QList<WindowInfo>& sources) { return createReplica(sources); });
+        replicaController_, *replicaLifecycle_, *this);
     colorLogic_ = std::make_unique<ColorLogicCoordinator>(
         ColorLogicCoordinator::Settings{config_.colorRules, config_.nextColorRuleNumber,
             config_.logicBindings, config_.regionPresets, config_.colorTolerances},
-        *windowCatalog_, replicaController_, *replicaRestore_, windows_, rows_,
+        *windowCatalog_, replicaController_, *replicaRestore_, registry(),
         *windowColorLogicRuntime_, this);
     connect(colorLogic_.get(), &ColorLogicCoordinator::persistRequested,
         this, &MainWindow::persistConfiguration);

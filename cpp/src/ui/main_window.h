@@ -22,11 +22,13 @@
 #include "runtime/runtime_policy.h"
 #include "features/replica/statistics_coordinator.h"
 #include "ui/configuration_persistence_coordinator.h"
+#include "ui/replica_registry.h"
 
 class AccountSwitchController;
 class ActivationCoordinator;
 class RegionCaptureController;
 class ReplicaRestoreCoordinator;
+class ReplicaLifecycleCoordinator;
 class WindowCatalog;
 struct WindowSnapshot;
 class FrontmostWindowMonitor;
@@ -102,14 +104,15 @@ private:
     void initializeReplicaOverlapOrder();
     void startQuickSwitch();
 
-    void onReplicaClosed(ReplicaId id);
+    [[nodiscard]] const ReplicaRegistry& registry() const noexcept;
+    void presentReplica(ReplicaWindow* window, ReplicaRow* row, const QList<WindowInfo>& sourceOptions);
+    void onReplicasRemoved(const QList<ReplicaId>& ids);
+    void closeReplica(ReplicaId id);
     void closeAllReplicas();
     void requestQuit();
     [[noreturn]] void forceQuit();
     void refreshSummary();
     void updateFlashAggregate();
-    [[nodiscard]] ReplicaWindow* createReplica(
-        const QList<WindowInfo>& sourceOptions);
     [[nodiscard]] ReplicaConfig replicaConfigFor(
         ReplicaId id,
         ReplicaConfig config) const;
@@ -161,8 +164,6 @@ private:
     QJsonObject savedWindowPlacement_;
     AppConfig config_;
     ConfigurationPersistenceCoordinator persistence_;
-    QHash<ReplicaId, ReplicaWindow*> windows_;
-    QHash<ReplicaId, ReplicaRow*> rows_;
     QHash<ReplicaId, Qt::WindowStates> suppressedWindowStates_;
     HomePage* homePage_{};
     HomeController* homeController_{};
@@ -180,6 +181,7 @@ private:
     QMenu* trayMenu_{};
     bool quitRequested_{false};
     bool closing_{false};
+    std::unique_ptr<ReplicaLifecycleCoordinator> replicaLifecycle_;
     std::unique_ptr<ReplicaRestoreCoordinator> replicaRestore_;
     std::unique_ptr<ColorLogicCoordinator> colorLogic_;
 };

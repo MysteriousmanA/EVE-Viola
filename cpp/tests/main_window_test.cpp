@@ -75,6 +75,7 @@
 #include "ui/page_partition_page.h"
 #include "ui/region_capture_controller.h"
 #include "ui/display_region_preview.h"
+#include "ui/replica_lifecycle_coordinator.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
 #include "ui/screen_region_capture_overlay.h"
@@ -2903,6 +2904,49 @@ private slots:
         QVERIFY(timer->isActive());
     }
 
+    void repeatedRebuildRetiresOldReplicasWithoutDispatchingQueuedEvents()
+    {
+        NativeGateway gateway(functions());
+        bool dispatched = false;
+        MainWindow manager(gateway, freshConfigPath());
+        QPointer<ReplicaWindow> first = manager.createReplica();
+        static_cast<void>(manager.createReplica());
+        manager.config_.replicas = manager.replicaController_.snapshot();
+        QSignalSpy removed(manager.replicaLifecycle_.get(), &ReplicaLifecycleCoordinator::replicasRemoved);
+
+        // A queued edit on a retired row must never reach the replacement window.
+        auto* oldRow = manager.registry().row(first->replicaId());
+        QVERIFY(QMetaObject::invokeMethod(oldRow, [oldRow] {
+            emit oldRow->regionPresetSelected(RegionPreset{QStringLiteral("retired"), QRect(1, 2, 30, 40), 1500});
+        }, Qt::QueuedConnection));
+        QVERIFY(first->close());
+        QVERIFY(QMetaObject::invokeMethod(&manager, [&] { dispatched = true; }, Qt::QueuedConnection));
+        for (int pass = 1; pass <= 2; ++pass) {
+            const auto previous = manager.replicaController_.ids();
+            manager.rebuildReplicas();
+            QVERIFY(!dispatched);
+            QCOMPARE(removed.count(), pass);
+            QCOMPARE(removed.last().first().value<QList<ReplicaId>>(), previous);
+            QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
+            QCOMPARE(manager.registry().size(), 2);
+        }
+        QVERIFY(first.isNull());
+        const auto windows = manager.replicaWindows();
+        const auto rows = manager.replicaRows();
+        const auto restored = manager.replicaController_.snapshot();
+        QCOMPARE(windows.size(), 2);
+        QCOMPARE(rows.size(), 2);
+
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(dispatched);
+        QTRY_COMPARE(manager.findChildren<ReplicaRow*>().size(), 2);
+        QCOMPARE(removed.count(), 2);
+        QCOMPARE(manager.replicaWindows(), windows);
+        QCOMPARE(manager.replicaRows(), rows);
+        QCOMPARE(manager.replicaController_.snapshot(), restored);
+        for (auto* row : rows) { QVERIFY(row->currentRegionPresetName() != QStringLiteral("retired")); }
+    }
+
     void failedLoadBlocksAllWritesEvenAfterFileRepair()
     {
         QTemporaryDir directory;
@@ -4211,19 +4255,27 @@ private slots:
     {
         NativeGateway gateway(functions());
         MainWindow manager(gateway, freshConfigPath());
-        auto* first = manager.createReplica();
+        QPointer<ReplicaWindow> first = manager.createReplica();
         auto* second = manager.createReplica();
         auto* third = manager.createReplica();
-        Q_UNUSED(second);
-        Q_UNUSED(third);
+        const auto id = first->replicaId();
+        QPointer<ReplicaRow> row = manager.registry().row(id);
+        QVERIFY(row);
 
-        first->close();
-        QCoreApplication::processEvents();
-        QCoreApplication::processEvents();
+        emit row->closeRequested();
+        QVERIFY(first && first->isClosing());
+        QVERIFY(manager.replicaController_.contains(id));
+        QCOMPARE(manager.registry().window(id), first.data());
+        QCOMPARE(manager.registry().row(id), row.data());
 
+        QTRY_VERIFY(first.isNull() && row.isNull());
+        QVERIFY(!manager.replicaController_.contains(id));
+        QVERIFY(!manager.registry().window(id));
+        QVERIFY(!manager.registry().row(id));
+        QCOMPARE(manager.registry().size(), 2);
         QCOMPARE(manager.activeReplicaCount(), std::size_t{2});
         QCOMPARE(manager.replicaRows().size(), 2);
-        QCOMPARE(manager.replicaWindows().size(), 2);
+        QCOMPARE(manager.replicaWindows(), (QList<ReplicaWindow*>{second, third}));
         QCOMPARE(manager.countLabel()->text(), QStringLiteral("2 个小窗"));
     }
 
@@ -5275,6 +5327,11 @@ private slots:
             thirdWindow->replicaId(), firstWindow->replicaId(), false);
         QCoreApplication::processEvents();
         const auto reorderedRows = manager.replicaRows();
+        QCOMPARE(reorderedRows.size(), 3);
+        QCOMPARE(manager.replicaWindows(), (QList<ReplicaWindow*>{thirdWindow, firstWindow, secondWindow}));
+        const QList<ReplicaId> expectedIds{
+            thirdWindow->replicaId(), firstWindow->replicaId(), secondWindow->replicaId()};
+        QCOMPARE(manager.replicaController_.ids(), expectedIds);
         QCOMPARE(reorderedRows[0]->replicaId(), thirdWindow->replicaId());
         QCOMPARE(reorderedRows[1]->replicaId(), firstWindow->replicaId());
         QCOMPARE(reorderedRows[2]->replicaId(), secondWindow->replicaId());
@@ -6147,6 +6204,9 @@ private slots:
         });
         QTest::mouseClick(closeAll, Qt::LeftButton);
         QTRY_COMPARE_WITH_TIMEOUT(manager.activeReplicaCount(), std::size_t{0}, 2000);
+        QVERIFY(manager.registry().isEmpty());
+        QVERIFY(manager.replicaController_.ids().isEmpty());
+        QTRY_VERIFY(manager.findChildren<ReplicaRow*>().isEmpty());
     }
 
     void desktopPetModesHideAndRestoreWindowsAndPartitionLines()

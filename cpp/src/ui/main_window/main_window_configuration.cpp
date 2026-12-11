@@ -40,7 +40,7 @@ void MainWindow::refreshConfigurationPages()
     colorLogic_->refreshRules();
     quickSwitchController_->refresh();
     pagePartitionPage_->setPartitionConfig(config_.pagePartition);
-    for (auto* window : windows_) {
+    for (auto* window : registry().windows()) {
         window->setAutomaticActivationEnabled(
             runtimePolicy_.automaticActivation(config_.activateSourceOnColorLogicTrigger));
         window->setAutomaticActivationCooldownMs(

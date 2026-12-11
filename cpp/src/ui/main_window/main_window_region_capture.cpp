@@ -13,7 +13,7 @@ void MainWindow::initializeRegionCaptureController()
             locateWindowCaptureGeometry,
         },
         runtimePolicy_, this,
-        [this](ReplicaId id) { return windows_.value(id); },
+        [this](ReplicaId id) { return registry().window(id); },
         [this](const QString& message, int timeout) { statusBar()->showMessage(message, timeout); },
         [this] { applyRuntimePolicy(); });
 }
