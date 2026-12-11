@@ -26,22 +26,19 @@ void MainWindow::setupPagePartitionEveMonitoring()
 {
     windowCatalog_->setMonitoring(config_.restoreWindowsWithGame
         || config_.pagePartition.needsEveMonitoring() || !config_.logicBindings.isEmpty());
-    refreshPagePartitionWindows();
+    refreshPagePartitionWindows(config_.pagePartition.needsEveMonitoring()
+        ? windowCatalog_->snapshot() : WindowSnapshot{});
 }
 
-void MainWindow::refreshPagePartitionWindows()
+void MainWindow::refreshPagePartitionWindows(const WindowSnapshot& snapshot)
 {
     if (!pagePartitionPage_) {
         return;
     }
     QList<WindowInfo> available;
     if (config_.pagePartition.needsEveMonitoring()) {
-        try {
-            available = windowCatalog_->windows();
-        } catch (const NativeException&) {
-            // Keep tracking the last verified clients until the catalog recovers.
-            return;
-        }
+        if (!snapshot.available) { return; }
+        available = snapshot.windows;
     }
     if (available.isEmpty()) {
         delete partitionWindowMonitor_;

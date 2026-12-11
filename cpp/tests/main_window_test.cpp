@@ -82,6 +82,7 @@
 #include "ui/pixel_color_editor.h"
 #include "ui/pages/color_rule/color_rule_dialog.h"
 #include "ui/pages/color_rule/color_rule_controller.h"
+#include "ui/pages/color_rule/color_rule_page.h"
 #include "ui/pages/color_rule/replica_choice_label.h"
 #include "ui/pages/region_preset/region_preset_controller.h"
 #include "ui/pages/region_preset/region_preset_page.h"
@@ -125,6 +126,8 @@ public:
 
 EveWindowInfo mockWindows[2]{};
 std::uint32_t mockWindowCount = 0;
+bool mockEnumerationFails = false;
+int mockEnumerationCount = 0;
 
 std::atomic_int mockActivationCount{0};
 int mockCaptureWidth = 0;
@@ -141,6 +144,12 @@ int mockRecoveredSourceUpdates = 0;
 std::uint32_t version() { return 3; }
 std::int32_t enumerate(EveWindowInfo** items, std::uint32_t* count)
 {
+    ++mockEnumerationCount;
+    if (mockEnumerationFails) {
+        *items = nullptr;
+        *count = 0;
+        return -9;
+    }
     *items = mockWindowCount == 0 ? nullptr : mockWindows;
     *count = mockWindowCount;
     return 0;
@@ -200,6 +209,23 @@ void setMockWindow(int index, std::uintptr_t hwnd, const wchar_t* title)
 {
     mockWindows[index].hwnd = hwnd;
     std::wmemcpy(mockWindows[index].title, title, std::wcslen(title) + 1);
+}
+
+AppConfig singleSamplingBindingConfig()
+{
+    AppConfig config;
+    config.useGraphicsCapture = false;
+    config.regionPresets = {{QStringLiteral("shared"), QRect(0, 0, 2, 1), 1500}};
+    ColorRule rule;
+    rule.number = 1;
+    rule.windowConditions = {{QStringLiteral("红色"), ">=3", -1,
+                              logicRegionPresetId(QStringLiteral("shared"))}};
+    config.colorRules = {rule};
+    LogicBindingConfig binding;
+    binding.ruleNumber = rule.number;
+    binding.sourceTitle = QStringLiteral("EVE - A");
+    config.logicBindings = {binding};
+    return config;
 }
 
 void bindGlobalRule(MainWindow& manager, ReplicaWindow* window, ColorRule rule)
@@ -888,9 +914,15 @@ private slots:
         QSignalSpy triggered(existing, &ReplicaWindow::colorLogicTriggered);
         const QHash<QString, ReplicaWindow*> replicas{{"first", first}, {"existing", existing}};
         const auto configure = [&](const QList<WindowInfo>& sources, bool force = false) {
-            runtime->configure({rule}, {a, b}, {templateWindow}, sources, replicas, force);
+            runtime->configure({rule}, {a, b}, {templateWindow}, WindowSnapshot{sources, true}, replicas, force);
         };
         configure({sourceB});
+        emit existing->colorStatisticsChanged({10, 2, 0});
+        QCOMPARE(triggered.size(), 1);
+        // A failed refresh cannot discover A from stale data or rearm B.
+        runtime->configure({rule}, {a, b}, {templateWindow}, WindowSnapshot{{sourceA}, false}, replicas, true);
+        QVERIFY(runtime->windowsForBinding(a.id).isEmpty());
+        QCOMPARE(runtime->windowsForBinding(b.id), QList<ReplicaWindow*>{existing});
         emit existing->colorStatisticsChanged({10, 2, 0});
         QCOMPARE(triggered.size(), 1);
         configure({sourceA, sourceB}); // Earlier binding becomes available and shifts list positions.
@@ -1474,18 +1506,8 @@ private slots:
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
-        AppConfig config;
-        config.useGraphicsCapture = false;
-        config.regionPresets = {{QStringLiteral("shared"), QRect(0, 0, 2, 1), 1500}};
-        ColorRule rule;
-        rule.number = 1;
-        rule.windowConditions = {{QStringLiteral("红色"), ">=3", -1,
-                                  logicRegionPresetId(QStringLiteral("shared"))}};
-        config.colorRules = {rule};
-        LogicBindingConfig binding;
-        binding.ruleNumber = rule.number;
-        binding.sourceTitle = QStringLiteral("EVE - A");
-        config.logicBindings = {binding};
+        const auto config = singleSamplingBindingConfig();
+        const auto& binding = config.logicBindings.first();
         QString error;
         QVERIFY2(JsonConfigStore(directory.path()).save(config, &error), qPrintable(error));
 
@@ -1520,13 +1542,200 @@ private slots:
 
         // Simulate the regular catalog notification, without forcing a logic refresh.
         mockRejectedSource = 0;
-        emit gateway.windowCatalog().refreshed();
+        emit gateway.windowCatalog().refreshed(gateway.windowCatalog().snapshot());
         QVERIFY(window->source());
         QCOMPARE(runtime->windowsForBinding(binding.id), QList<ReplicaWindow*>{window});
         QTRY_VERIFY(!samples.isEmpty());
         const auto sample = samples.first().first().value<PixelStatistics>();
         QCOMPARE(sample.pixelCount, qsizetype{2});
         QCOMPARE(sample.redCount, 2);
+    }
+
+    void startupBindingRecoversFromTheDeliveredSnapshot()
+    {
+        QTemporaryDir directory;
+        const auto config = singleSamplingBindingConfig();
+        const auto id = config.logicBindings.first().id;
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+        const auto reset = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockEnumerationFails = false;
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        mockEnumerationFails = true;
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* runtime = manager.findChild<LogicBindingRuntime*>();
+        auto* timer = manager.findChild<StatisticsCoordinator*>()->findChild<QTimer*>();
+        QVERIFY(runtime && timer);
+        QCOMPARE(manager.config_.logicBindings, config.logicBindings);
+        QVERIFY(manager.replicaWindows().isEmpty());
+        QVERIFY(!timer->isActive());
+
+        auto& catalog = gateway.windowCatalog();
+        mockEnumerationFails = false;
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        const auto delivered = catalog.snapshot(true);
+        QVERIFY(delivered.available);
+        // Make both the current cache and a fresh enumeration disagree with the notification.
+        mockWindowCount = 0;
+        QVERIFY(catalog.snapshot(true).available);
+        mockEnumerationFails = true;
+        QVERIFY(!catalog.snapshot(true).available);
+        const int before = mockEnumerationCount;
+        emit catalog.refreshed(delivered);
+        QCOMPARE(mockEnumerationCount, before);
+        const auto active = runtime->windowsForBinding(id);
+        QCOMPARE(active.size(), 1);
+        QVERIFY(active.first()->source());
+        QCOMPARE(active.first()->source()->hwnd, std::uintptr_t{123});
+        QVERIFY(timer->isActive());
+
+        // A recovered association must reach disk without another edit or shutdown.
+        AppConfig saved;
+        JsonConfigStore store(directory.path());
+        QTRY_VERIFY(store.load(saved) && saved.replicas.size() == 1);
+        QCOMPARE(saved.logicBindings, manager.config_.logicBindings);
+        QCOMPARE(saved.logicBindings.first().windowIds.size(), 1);
+    }
+
+    void bindingSurvivesFailedEnumerationButHonorsEdits_data()
+    {
+        QTest::addColumn<bool>("remove");
+        QTest::newRow("disable") << false;
+        QTest::newRow("remove") << true;
+    }
+
+    void bindingSurvivesFailedEnumerationButHonorsEdits()
+    {
+        QFETCH(bool, remove);
+        QTemporaryDir directory;
+        auto config = singleSamplingBindingConfig();
+        config.restoreWindowsWithGame = !remove;
+        const auto id = config.logicBindings.first().id;
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+
+        const auto reset = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockEnumerationFails = false;
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* page = manager.findChild<LogicListPage*>();
+        auto* runtime = manager.findChild<LogicBindingRuntime*>();
+        auto* timer = manager.findChild<StatisticsCoordinator*>()->findChild<QTimer*>();
+        QVERIFY(page && runtime && timer);
+        const auto original = runtime->windowsForBinding(id);
+        QCOMPARE(original.size(), 1);
+        const auto boundStatus = runtime->statuses().value(id);
+        QVERIFY(timer->isActive());
+        QSignalSpy invalidated(original.first(), &ReplicaWindow::pixelStatisticsUnavailable);
+        QSignalSpy failures(&gateway.windowCatalog(), &WindowCatalog::refreshFailed);
+
+        // A failed enumeration and a successful empty one both return zero native rows.
+        mockWindowCount = 0;
+        mockEnumerationFails = true;
+        emit page->refreshRequested();
+        QVERIFY(!failures.isEmpty());
+        QCOMPARE(runtime->windowsForBinding(id), original);
+        QCOMPARE(runtime->statuses().value(id), boundStatus);
+        auto* table = page->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+        QVERIFY(table);
+        auto* source = qobject_cast<QComboBox*>(table->cellWidget(logicDataRow(table, 0), 2));
+        QVERIFY(source);
+        QCOMPARE(source->currentData().value<WindowInfo>().hwnd, std::uintptr_t{123});
+        QVERIFY(timer->isActive());
+        QVERIFY(invalidated.isEmpty());
+
+        mockEnumerationFails = false;
+        emit page->refreshRequested();
+        QVERIFY(runtime->windowsForBinding(id).isEmpty());
+        QCOMPARE(runtime->statuses().value(id), QStringLiteral("源窗口失联或标题不唯一"));
+        QVERIFY(!timer->isActive());
+
+        setMockWindow(0, 456, L"EVE - A");
+        mockWindowCount = 1;
+        emit page->refreshRequested();
+        const auto recovered = runtime->windowsForBinding(id);
+        QCOMPARE(recovered.size(), 1);
+        QVERIFY(recovered.first()->source());
+        QCOMPARE(recovered.first()->source()->hwnd, std::uintptr_t{456});
+        QVERIFY(timer->isActive());
+
+        mockEnumerationFails = true;
+        emit page->refreshRequested();
+        QVERIFY(timer->isActive());
+        auto* selector = manager.replicaRows().first()->sourceCombo();
+        QVERIFY(!selector->isEnabled());
+        if (remove) {
+            emit page->removeRequested(id);
+            QVERIFY(!runtime->statuses().contains(id));
+        } else {
+            emit page->enabledChanged(id, false);
+            QCOMPARE(runtime->statuses().value(id), QStringLiteral("已停用"));
+        }
+        QVERIFY(selector->isEnabled());
+        QVERIFY(runtime->windowsForBinding(id).isEmpty());
+        QVERIFY(!timer->isActive());
+    }
+
+    void samplingAndBindingsOutliveColorPages()
+    {
+        QTemporaryDir directory;
+        const auto config = singleSamplingBindingConfig();
+        const auto id = config.logicBindings.first().id;
+        QVERIFY(JsonConfigStore(directory.path()).save(config));
+        const auto reset = qScopeGuard([count = mockWindowCount, source = mockWindows[0]] {
+            mockWindowCount = count;
+            mockWindows[0] = source;
+        });
+        setMockWindow(0, 123, L"EVE - A");
+        mockWindowCount = 1;
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* runtime = manager.findChild<LogicBindingRuntime*>();
+        auto* timer = manager.findChild<StatisticsCoordinator*>()->findChild<QTimer*>();
+        auto* rules = manager.findChild<ColorRulePage*>();
+        auto* bindings = manager.findChild<LogicListPage*>();
+        QVERIFY(runtime && timer && rules && bindings);
+        QVERIFY(timer->isActive());
+        delete rules;
+        delete bindings;
+
+        manager.config_.logicBindings.first().enabled = false;
+        manager.colorLogic_->refreshWindows();
+        QVERIFY(runtime->windowsForBinding(id).isEmpty());
+        QVERIFY(!timer->isActive());
+        manager.config_.colorRules.first().note = QStringLiteral("更新后的规则");
+        manager.config_.logicBindings.first().enabled = true;
+        setMockWindow(0, 456, L"EVE - A");
+        manager.colorLogic_->refreshBindings(true);
+        const auto active = runtime->windowsForBinding(id);
+        QCOMPARE(active.size(), 1);
+        QVERIFY(active.first()->source());
+        QCOMPARE(active.first()->source()->hwnd, std::uintptr_t{456});
+        QVERIFY(timer->isActive());
+
+        // Each page must display the current state as soon as it is constructed.
+        std::unique_ptr<QWidget> list(manager.colorLogic_->buildLogicListPage());
+        auto* table = list->findChild<QTableWidget*>(QStringLiteral("logicBindingTable"));
+        QVERIFY(table);
+        const int row = logicDataRow(table, 0);
+        QVERIFY(row >= 0);
+        QCOMPARE(table->item(row, 3)->text(), runtime->statuses().value(id));
+        auto* source = qobject_cast<QComboBox*>(table->cellWidget(row, 2));
+        QVERIFY(source);
+        QCOMPARE(source->currentData().value<WindowInfo>().hwnd, std::uintptr_t{456});
+        std::unique_ptr<QWidget> editor(manager.colorLogic_->buildRulePage(&manager));
+        auto* definitions = editor->findChild<QTableWidget*>(QStringLiteral("colorRuleTable"));
+        QVERIFY(definitions);
+        QCOMPARE(definitions->rowCount(), 1);
+        QCOMPARE(definitions->item(0, 1)->text(), QStringLiteral("更新后的规则"));
+        QVERIFY(definitions->item(0, 2)->text().contains(QStringLiteral("shared")));
     }
 
     void samplingStopsWhenLastBindingIsDisabledOrRemoved()

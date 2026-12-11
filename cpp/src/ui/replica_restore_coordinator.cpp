@@ -16,7 +16,6 @@
 #include "features/replica/replica_controller.h"
 #include "features/replica/replica_restore_plan.h"
 #include "features/replica/statistics_coordinator.h"
-#include "platform/native_gateway.h"
 #include "platform/window_catalog.h"
 #include "runtime/runtime_logger.h"
 #include "ui/replica_row.h"
@@ -27,14 +26,21 @@ namespace {
 constexpr int kRegionRestoreRetryIntervalMs = 1000;
 constexpr int kRegionRestoreRetryCount = 5;
 
+void setSourceManaged(ReplicaRow* row, bool managed)
+{
+    if (!row) { return; }
+    row->sourceCombo()->setEnabled(!managed);
+    row->sourceCombo()->setToolTip(managed ? QStringLiteral("源窗口由逻辑列表统一管理")
+                                         : QStringLiteral("选择该小窗绑定的 EVE 窗口"));
+}
+
 } // namespace
 
 ReplicaRestoreCoordinator::ReplicaRestoreCoordinator(
-    WindowCatalog& catalog, Settings config, ReplicaController& replicaController,
+    Settings config, ReplicaController& replicaController,
     const QHash<ReplicaId, ReplicaWindow*>& windows, const QHash<ReplicaId, ReplicaRow*>& rows,
     const QWidget& host, CreateReplica createReplica)
-    : catalog_(catalog)
-    , config_(config)
+    : config_(config)
     , replicaController_(replicaController)
     , windows_(windows)
     , rows_(rows)
@@ -43,7 +49,8 @@ ReplicaRestoreCoordinator::ReplicaRestoreCoordinator(
 {
 }
 
-void ReplicaRestoreCoordinator::restoreWorkspace(StatisticsCoordinator& statistics, bool rebuild)
+void ReplicaRestoreCoordinator::restoreWorkspace(
+    StatisticsCoordinator& statistics, const WindowSnapshot& snapshot, bool rebuild)
 {
     // Closing old windows pumps queued callbacks. Keep them from seeing a
     // partially rebuilt workspace when they try to synchronize bindings.
@@ -57,34 +64,54 @@ void ReplicaRestoreCoordinator::restoreWorkspace(StatisticsCoordinator& statisti
         QCoreApplication::processEvents();
     }
 
-    config_.replicas = synchronizeBindings(config_.replicas, false);
+    // Never rewrite saved binding identities using an unverified source list.
+    if (snapshot.available) {
+        config_.replicas = synchronizeBindings(config_.replicas, snapshot.windows, false, true);
+    }
     {
         const QScopedValueRollback applying(restoring_, true);
         emit aboutToRestoreReplicas();
         statistics.stop();
-        restoreConfigured();
+        restoreConfigured(snapshot);
         statistics.start();
     }
     emit replicasRestored();
     emit workspaceRestored();
-    synchronizeLiveBindings(true);
 }
 
-void ReplicaRestoreCoordinator::synchronizeLiveBindings(bool createMissing)
+void ReplicaRestoreCoordinator::synchronizeLiveBindings(const WindowSnapshot& snapshot, bool createMissing)
 {
-    auto synchronized = synchronizeBindings(replicaController_.snapshot(), true, createMissing);
-    if (createMissing) { config_.replicas = std::move(synchronized); }
+    if (!snapshot.available) {
+        // Selection and creation need verified sources. Local edits must still
+        // release rows, even when deleting the last binding stops monitoring.
+        createOnRecovery_ = !config_.logicBindings.isEmpty() && (createOnRecovery_ || createMissing);
+        const auto templates = logicRegionTemplates(config_.regionPresets, config_.colorTolerances);
+        QSet<QString> managed;
+        for (const auto& binding : config_.logicBindings) {
+            if (!binding.enabled) { continue; }
+            const auto plan = planLogicBinding(binding, config_.colorRules, templates, 1);
+            if (!plan.error.isEmpty()) { continue; }
+            for (const auto& window : plan.windows) { managed.insert(window.id); }
+        }
+        for (const auto id : replicaController_.ids()) {
+            setSourceManaged(rows_.value(id), managed.contains(replicaController_.desiredConfig(id).id));
+        }
+        emit bindingsApplied();
+        return;
+    }
+    const bool deferred = std::exchange(createOnRecovery_, false);
+    const bool create = createMissing || deferred;
+    const auto previousBindings = deferred ? config_.logicBindings : QList<LogicBindingConfig>{};
+    auto synchronized = synchronizeBindings(replicaController_.snapshot(), snapshot.windows, true, create);
+    const bool changed = deferred && (previousBindings != config_.logicBindings || synchronized != config_.replicas);
+    if (create) { config_.replicas = std::move(synchronized); }
+    if (changed) { emit deferredBindingsRestored(); }
 }
 
 QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
-    const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing)
+    const QList<ReplicaConfig>& replicas, const QList<WindowInfo>& sources, bool materialize, bool createMissing)
 {
     const auto configurations = replicas;
-    QList<WindowInfo> sources;
-    try {
-        sources = catalog_.windows();
-    } catch (const NativeException&) {
-    }
 
     QMultiHash<QString, WindowInfo> activeSources;
     for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
@@ -110,12 +137,7 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         if (auto* window = windows_.value(id); window && window->isClosing()) { continue; }
         const auto configId = replicaController_.desiredConfig(id).id;
         activeIds.insert(configId, id);
-        if (auto* row = rows_.value(id, nullptr)) {
-            const bool managed = plan.required.contains(configId);
-            row->sourceCombo()->setEnabled(!managed);
-            row->sourceCombo()->setToolTip(managed ? QStringLiteral("源窗口由逻辑列表统一管理")
-                : QStringLiteral("选择该小窗绑定的 EVE 窗口"));
-        }
+        setSourceManaged(rows_.value(id), plan.required.contains(configId));
     }
     const auto oldDormant = replicaController_.dormantConfigs();
     const auto restore = planLogicReplicaRestore(plan,
@@ -132,10 +154,6 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
         auto* window = windows_.value(replicaId, nullptr);
         if (!window) { continue; }
         window->setStatisticsColors(config.statisticsColors);
-        if (auto* row = rows_.value(replicaId, nullptr)) {
-            row->sourceCombo()->setEnabled(false);
-            row->sourceCombo()->setToolTip(QStringLiteral("源窗口由逻辑列表统一管理"));
-        }
         const auto selected = plan.selectedSources.constFind(id);
         if (selected != plan.selectedSources.cend()) {
             const auto current = window->source();
@@ -165,15 +183,9 @@ QList<ReplicaConfig> ReplicaRestoreCoordinator::synchronizeBindings(
     return std::move(plan.configurations);
 }
 
-void ReplicaRestoreCoordinator::restorePending()
+void ReplicaRestoreCoordinator::restorePending(const QList<WindowInfo>& available)
 {
     if (!config_.restoreWindowsWithGame || stopped_ || restoring_) {
-        return;
-    }
-    QList<WindowInfo> available;
-    try {
-        available = catalog_.windows();
-    } catch (const NativeException&) {
         return;
     }
     // Source-selection signals refresh logic bindings synchronously. Defer that
@@ -282,8 +294,7 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     for (const auto& binding : config_.logicBindings) {
         const auto prefix = QStringLiteral("logic:%1:").arg(binding.id);
         if (config.id.startsWith(prefix)) {
-            row->sourceCombo()->setEnabled(false);
-            row->sourceCombo()->setToolTip(QStringLiteral("源窗口由逻辑列表统一管理"));
+            setSourceManaged(row, true);
             break;
         }
     }
@@ -333,16 +344,11 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
     return window;
 }
 
-void ReplicaRestoreCoordinator::restoreConfigured()
+void ReplicaRestoreCoordinator::restoreConfigured(const WindowSnapshot& snapshot)
 {
     const QList<ReplicaConfig> configured = config_.replicas;
-    QList<WindowInfo> available;
-    if (!configured.isEmpty()) {
-        try {
-            available = catalog_.windows();
-        } catch (const NativeException&) {
-        }
-    }
+    // Restore the saved layout even on startup failure, without selecting stale handles.
+    const auto available = snapshot.available ? snapshot.windows : QList<WindowInfo>{};
     const auto plan = planReplicaRestore(configured, available, config_.restoreWindowsWithGame);
     RuntimeLogger::writeEvent(QStringLiteral("replica_restore_plan"), QJsonObject{
         {QStringLiteral("configured_count"), static_cast<int>(configured.size())},
@@ -354,7 +360,8 @@ void ReplicaRestoreCoordinator::restoreConfigured()
         RuntimeLogger::writeEvent(QStringLiteral("replica_restore_pending"), QJsonObject{
             {QStringLiteral("config_id"), replicaConfig.id},
             {QStringLiteral("source_title"), replicaConfig.sourceTitle},
-            {QStringLiteral("reason"), QStringLiteral("source_missing_or_ambiguous")},
+            {QStringLiteral("reason"), snapshot.available ? QStringLiteral("source_missing_or_ambiguous")
+                                                         : QStringLiteral("enumeration_failed")},
         });
         replicaController_.appendDormant(replicaConfig);
     }

@@ -7,8 +7,7 @@
 #include "features/replica/replica_manager.h"
 #include "ui/logic_binding_runtime.h"
 
-class ColorRulePage;
-class LogicListPage;
+struct WindowSnapshot;
 class ReplicaController;
 class ReplicaRestoreCoordinator;
 class ReplicaRow;
@@ -39,8 +38,10 @@ public:
     QWidget* buildLogicListPage();
     void refreshRules();
     void refreshWindows();
+    void refreshReplicaTargets();
     void refreshReplicaPresetSettings(bool updateColors);
     void refreshBindings(bool force = false, bool createMissing = false);
+    void applySnapshot(const WindowSnapshot& snapshot, bool createMissing = false, bool force = false);
     void applyShortcut(int fromRule, int toRule, quintptr source, bool requireTriggered);
     void setAccountEnabled(const QString& title, bool enabled);
     const QStringList& disabledAccounts() const noexcept { return disabledAccounts_; }
@@ -50,6 +51,8 @@ signals:
     void rulesChanged(const QList<ColorRule>& rules);
     void persistRequested();
     void bindingsEdited();
+    void ruleViewChanged();
+    void bindingViewChanged();
 
 private:
     [[nodiscard]] QList<ReplicaConfig> regionTemplates() const;
@@ -62,8 +65,7 @@ private:
     const QHash<ReplicaId, ReplicaRow*>& rows_;
     WindowColorLogicRuntime& runtime_;
     LogicBindingRuntime bindings_;
-    ColorRulePage* rulePage_{};
-    LogicListPage* logicListPage_{};
+    QList<WindowInfo> displayedSources_;
     QStringList disabledAccounts_; // Session only. Never write these switches to the bindings.
     bool refreshing_{};
     bool stopped_{};

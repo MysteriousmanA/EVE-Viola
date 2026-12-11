@@ -28,6 +28,7 @@ class ActivationCoordinator;
 class RegionCaptureController;
 class ReplicaRestoreCoordinator;
 class WindowCatalog;
+struct WindowSnapshot;
 class FrontmostWindowMonitor;
 class QLabel;
 class QFrame;
@@ -127,7 +128,9 @@ private:
     void setupTray();
     void setupGameRestoreMonitoring();
     void setupPagePartitionEveMonitoring();
-    void refreshPagePartitionWindows();
+    void refreshPagePartitionWindows(const WindowSnapshot& snapshot);
+    void restoreWorkspace(bool rebuild);
+    void applyWindowSnapshot(const WindowSnapshot& snapshot);
     [[nodiscard]] QWidget* buildHomePage();
     [[nodiscard]] QWidget* buildReplicaListPage();
     [[nodiscard]] QWidget* buildRegionPresetPage();

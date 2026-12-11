@@ -8,6 +8,7 @@
 #include "platform/window_info.h"
 class ReplicaWindow;
 class WindowColorLogicRuntime;
+struct WindowSnapshot;
 
 class LogicBindingRuntime final : public QObject {
     Q_OBJECT
@@ -15,7 +16,7 @@ public:
     explicit LogicBindingRuntime(WindowColorLogicRuntime& logic, QObject* parent = nullptr);
     ~LogicBindingRuntime() override;
     void configure(const QList<ColorRule>& rules, const QList<LogicBindingConfig>& bindings,
-        const QList<ReplicaConfig>& templates, const QList<WindowInfo>& sources,
+        const QList<ReplicaConfig>& templates, const WindowSnapshot& snapshot,
         const QHash<QString, ReplicaWindow*>& replicas, bool force = false);
     QHash<QString, QString> statuses() const { return statuses_; }
     QList<ReplicaWindow*> windowsForBinding(const QString& id) const;
@@ -31,6 +32,7 @@ private:
     QList<LogicBindingConfig> bindings_;
     QList<ReplicaConfig> templates_;
     QHash<QString, WindowInfo> resolved_;
+    bool enumerationAvailable_{};
     QHash<QString, QString> statuses_;
     QHash<QString, ReplicaWindow*> replicas_;
     QHash<QString, std::uintptr_t> checkedSources_;

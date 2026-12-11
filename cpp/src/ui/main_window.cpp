@@ -57,7 +57,7 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     quickSwitchService_ = std::make_unique<QuickSwitchService>(*activation_, this);
     windowCatalog_ = &gateway_.windowCatalog();
     replicaRestore_ = std::make_unique<ReplicaRestoreCoordinator>(
-        *windowCatalog_, ReplicaRestoreCoordinator::Settings{
+        ReplicaRestoreCoordinator::Settings{
             config_.replicas, config_.logicBindings, config_.colorRules, config_.regionPresets,
             config_.colorTolerances, config_.lockedReplicaSizeIds, config_.restoreWindowsWithGame},
         replicaController_, windows_, rows_, *this,
@@ -76,11 +76,13 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     connect(colorLogic_.get(), &ColorLogicCoordinator::rulesChanged, this,
         [this] { quickSwitchController_->refreshLogicRules(); });
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::replicasRestored,
-        colorLogic_.get(), &ColorLogicCoordinator::refreshWindows);
+        colorLogic_.get(), &ColorLogicCoordinator::refreshReplicaTargets);
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::aboutToRestoreReplicas,
         &persistence_, &ConfigurationPersistenceCoordinator::cancelPending);
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::workspaceRestored,
         this, &MainWindow::refreshSummary);
+    connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::deferredBindingsRestored,
+        this, &MainWindow::schedulePersistReplicas);
     connect(replicaRestore_.get(), &ReplicaRestoreCoordinator::bindingsApplied, this, [this] {
         colorLogic_->refreshReplicaPresetSettings(false);
         refreshReplicaFilters();
@@ -101,8 +103,7 @@ MainWindow::MainWindow(NativeGateway& gateway, QString configDirectory, QWidget*
     setupPagePartitionEveMonitoring();
 
     const auto configuredReplicas = config_.replicas;
-    replicaRestore_->restoreWorkspace(*statisticsCoordinator_);
-    colorLogic_->refreshBindings();
+    restoreWorkspace(false);
     if (config_.replicas != configuredReplicas) { schedulePersistReplicas(); }
     applyRuntimePolicy();
     startQuickSwitch();

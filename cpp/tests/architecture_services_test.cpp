@@ -547,6 +547,86 @@ private slots:
         QCOMPARE(catalog.windows().first().title, QStringLiteral("Alpha"));
     }
 
+    void snapshotDistinguishesInitialFailureFromSuccessfulEmptyEnumeration()
+    {
+        int calls = 0;
+        WindowCatalog catalog([&]() -> QList<WindowInfo> {
+            if (++calls == 1) { throw std::runtime_error("enumeration failed"); }
+            return {};
+        }, [] { return 0; });
+        QSignalSpy failures(&catalog, &WindowCatalog::refreshFailed);
+
+        const auto failed = catalog.snapshot();
+        QVERIFY(!failed.available);
+        QVERIFY(failed.windows.isEmpty());
+        QCOMPARE(failures.size(), 1);
+        QCOMPARE(failures.first().first().toString(), QStringLiteral("enumeration failed"));
+
+        const auto empty = catalog.snapshot();
+        QVERIFY(empty.available);
+        QVERIFY(empty.windows.isEmpty());
+        QVERIFY(catalog.snapshot().available);
+        QCOMPARE(calls, 2);
+        QCOMPARE(failures.size(), 1);
+    }
+
+    void snapshotRetriesFailedForcedRefreshAndPreservesEarlierResults()
+    {
+        int calls = 0;
+        WindowCatalog catalog([&]() -> QList<WindowInfo> {
+            if (++calls == 1) { return {{1, QStringLiteral("Alpha")}}; }
+            if (calls == 2) { throw std::runtime_error("enumeration failed"); }
+            return {{2, QStringLiteral("Beta")}};
+        }, [] { return 0; });
+
+        const auto first = catalog.snapshot();
+        QVERIFY(first.available);
+        const auto failed = catalog.snapshot(true);
+        QVERIFY(!failed.available);
+        QCOMPARE(catalog.windows().first().title, QStringLiteral("Alpha"));
+        QVERIFY_EXCEPTION_THROWN(static_cast<void>(catalog.isWindowPresent(1)), std::runtime_error);
+        QCOMPARE(calls, 2);
+
+        const auto recovered = catalog.snapshot();
+        QVERIFY(recovered.available);
+        QCOMPARE(recovered.windows.size(), 1);
+        QCOMPARE(recovered.windows.first().title, QStringLiteral("Beta"));
+        QVERIFY(catalog.isWindowPresent(2));
+        QCOMPARE(calls, 3);
+        QCOMPARE(first.windows.size(), 1);
+        QCOMPARE(first.windows.first().title, QStringLiteral("Alpha"));
+        QCOMPARE(failed.windows.size(), 1);
+        QCOMPARE(failed.windows.first().title, QStringLiteral("Alpha"));
+    }
+
+    void monitoringDeliversOneSnapshotOrOneFailurePerTick()
+    {
+        int calls = 0;
+        WindowCatalog catalog([&]() -> QList<WindowInfo> {
+            if (++calls == 2) { throw std::runtime_error("enumeration failed"); }
+            return {{1, QStringLiteral("Alpha")}};
+        }, [] { return 0; });
+        QSignalSpy failures(&catalog, &WindowCatalog::refreshFailed);
+        QList<WindowSnapshot> delivered;
+        connect(&catalog, &WindowCatalog::refreshed, &catalog,
+            [&](const WindowSnapshot& snapshot) { delivered.append(snapshot); });
+        auto* timer = catalog.findChild<QTimer*>();
+        QVERIFY(timer);
+
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout"));
+        QCOMPARE(delivered.size(), 1);
+        QVERIFY(delivered.first().available);
+        QCOMPARE(delivered.first().windows.size(), 1);
+        QCOMPARE(delivered.first().windows.first().title, QStringLiteral("Alpha"));
+        QVERIFY(failures.isEmpty());
+        QCOMPARE(calls, 1);
+
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout"));
+        QCOMPARE(delivered.size(), 1);
+        QCOMPARE(failures.size(), 1);
+        QCOMPARE(calls, 2);
+    }
+
     void cachedReadsDoNotExtendPresenceLifetime()
     {
         qint64 now = 0;

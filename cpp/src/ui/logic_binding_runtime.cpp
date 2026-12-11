@@ -3,6 +3,7 @@
 #include <utility>
 #include "features/color_rule/logic_binding_source.h"
 #include "features/color_rule/logic_binding_plan.h"
+#include "platform/window_catalog.h"
 #include "runtime/window_color_logic_runtime.h"
 #include "ui/replica_window.h"
 
@@ -13,11 +14,18 @@ LogicBindingRuntime::~LogicBindingRuntime() { stop(); }
 
 void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     const QList<LogicBindingConfig>& bindings, const QList<ReplicaConfig>& templates,
-    const QList<WindowInfo>& sources, const QHash<QString, ReplicaWindow*>& replicas, bool force)
+    const WindowSnapshot& snapshot, const QHash<QString, ReplicaWindow*>& replicas, bool force)
 {
     QHash<QString, WindowInfo> resolved;
     for (const auto& binding : bindings) {
-        if (const auto* source = resolveLogicBindingSource(binding, sources)) {
+        if (!snapshot.available) {
+            // Only carry forward a previously verified match for this binding.
+            // The live replica HWND is still checked below, even during an outage.
+            const auto previous = resolved_.constFind(binding.id);
+            if (previous != resolved_.cend() && matchesLogicBindingSource(binding, previous.value())) {
+                resolved.insert(binding.id, previous.value());
+            }
+        } else if (const auto* source = resolveLogicBindingSource(binding, snapshot.windows)) {
             resolved.insert(binding.id, *source);
         }
     }
@@ -26,7 +34,7 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
         return window && window->source() ? window->source()->hwnd : 0;
     };
     if (!force && rules_ == rules && bindings_ == bindings && templates_ == templates
-        && resolved_ == resolved && replicas_ == replicas) {
+        && enumerationAvailable_ == snapshot.available && resolved_ == resolved && replicas_ == replicas) {
         // A failed thumbnail can recover on the same replica while the catalog
         // stays unchanged. Recheck the sources used by the previous readiness test.
         auto it = checkedSources_.cbegin();
@@ -38,6 +46,7 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
     bindings_ = bindings;
     templates_ = templates;
     resolved_ = resolved;
+    enumerationAvailable_ = snapshot.available;
     replicas_ = replicas;
     checkedSources_.clear();
     statuses_.clear();
@@ -53,7 +62,8 @@ void LogicBindingRuntime::configure(const QList<ColorRule>& rules,
             continue;
         }
         if (!resolved.contains(binding.id)) {
-            statuses_.insert(binding.id, QStringLiteral("源窗口失联或标题不唯一"));
+            statuses_.insert(binding.id, snapshot.available ? QStringLiteral("源窗口失联或标题不唯一")
+                                                           : QStringLiteral("窗口枚举失败，等待刷新"));
             continue;
         }
 

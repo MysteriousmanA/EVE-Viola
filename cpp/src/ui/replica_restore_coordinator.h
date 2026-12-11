@@ -14,7 +14,7 @@ class ReplicaController;
 class ReplicaRow;
 class ReplicaWindow;
 class StatisticsCoordinator;
-class WindowCatalog;
+struct WindowSnapshot;
 struct WindowInfo;
 
 class ReplicaRestoreCoordinator final : public QObject {
@@ -33,16 +33,16 @@ public:
         const bool& restoreWindowsWithGame;
     };
 
-    ReplicaRestoreCoordinator(WindowCatalog& catalog, Settings config,
+    ReplicaRestoreCoordinator(Settings config,
         ReplicaController& replicaController, const QHash<ReplicaId, ReplicaWindow*>& windows,
         const QHash<ReplicaId, ReplicaRow*>& rows, const QWidget& host, CreateReplica createReplica);
 
-    void restoreWorkspace(StatisticsCoordinator& statistics, bool rebuild = false);
-    void restorePending();
+    void restoreWorkspace(StatisticsCoordinator& statistics, const WindowSnapshot& snapshot, bool rebuild = false);
+    void restorePending(const QList<WindowInfo>& available);
     ReplicaWindow* restoreReplica(const ReplicaConfig& config,
         const QList<WindowInfo>& availableWindows, const WindowInfo* sourceOverride = nullptr,
         bool useDefaultPosition = false);
-    void synchronizeLiveBindings(bool createMissing);
+    void synchronizeLiveBindings(const WindowSnapshot& snapshot, bool createMissing);
     [[nodiscard]] bool inProgress() const noexcept { return restoring_; }
     void stop() noexcept { stopped_ = true; }
 
@@ -51,14 +51,15 @@ signals:
     void replicasRestored();
     void workspaceRestored();
     void bindingsApplied();
+    void deferredBindingsRestored();
 
 private:
     [[nodiscard]] QList<ReplicaConfig> synchronizeBindings(
-        const QList<ReplicaConfig>& replicas, bool materialize, bool createMissing = true);
-    void restoreConfigured();
+        const QList<ReplicaConfig>& replicas, const QList<WindowInfo>& sources,
+        bool materialize, bool createMissing);
+    void restoreConfigured(const WindowSnapshot& snapshot);
     void retryReplicaRegionRestore(ReplicaId id, int remainingAttempts);
 
-    WindowCatalog& catalog_;
     Settings config_;
     ReplicaController& replicaController_;
     const QHash<ReplicaId, ReplicaWindow*>& windows_;
@@ -66,5 +67,6 @@ private:
     const QWidget& host_;
     CreateReplica createReplica_;
     bool restoring_{};
+    bool createOnRecovery_{};
     bool stopped_{};
 };

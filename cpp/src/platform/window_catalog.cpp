@@ -22,12 +22,8 @@ WindowCatalog::WindowCatalog(Enumerate enumerate, Clock clock, QObject* parent)
     timer_ = new QTimer(this);
     timer_->setInterval(5000);
     connect(timer_, &QTimer::timeout, this, [this] {
-        try {
-            static_cast<void>(windows(true));
-            emit refreshed();
-        } catch (const std::exception& error) {
-            emit refreshFailed(QString::fromUtf8(error.what()));
-        }
+        const auto current = snapshot(true);
+        if (current.available) { emit refreshed(current); }
     });
 }
 void WindowCatalog::refresh(qint64 now)
@@ -38,11 +34,22 @@ void WindowCatalog::refresh(qint64 now)
     try {
         windows_ = enumerate_();
     } catch (...) {
-        presenceError_ = std::current_exception();
+        lastRefreshError_ = std::current_exception();
         throw;
     }
     refreshedAt_ = now;
-    presenceError_ = nullptr;
+    lastRefreshError_ = nullptr;
+}
+WindowSnapshot WindowCatalog::snapshot(bool forceRefresh)
+{
+    try {
+        // windows() can still serve its unexpired cache after a failed forced refresh.
+        return {windows(forceRefresh || lastRefreshError_), true};
+    } catch (const std::exception& error) {
+        const WindowSnapshot fallback{windows_, false};
+        emit refreshFailed(QString::fromUtf8(error.what()));
+        return fallback;
+    }
 }
 QList<WindowInfo> WindowCatalog::windows(bool forceRefresh)
 {
@@ -58,7 +65,7 @@ bool WindowCatalog::isWindowPresent(std::uintptr_t hwnd)
     if (!lastAttemptAt_ || now - *lastAttemptAt_ >= kPresenceLifetimeMs) {
         refresh(now);
     }
-    if (presenceError_) { std::rethrow_exception(presenceError_); }
+    if (lastRefreshError_) { std::rethrow_exception(lastRefreshError_); }
     return std::any_of(windows_.cbegin(), windows_.cend(),
         [hwnd](const WindowInfo& window) { return window.hwnd == hwnd; });
 }

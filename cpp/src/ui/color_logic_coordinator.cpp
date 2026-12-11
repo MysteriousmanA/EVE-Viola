@@ -42,22 +42,27 @@ QList<ReplicaConfig> ColorLogicCoordinator::regionTemplates() const
 
 QWidget* ColorLogicCoordinator::buildRulePage(QWidget* host)
 {
-    rulePage_ = new ColorRulePage;
-    connect(this, &ColorLogicCoordinator::rulesChanged, rulePage_, &ColorRulePage::setRules);
-    connect(rulePage_, &ColorRulePage::colorTolerancesRequested, this, [this, host] {
+    auto* page = new ColorRulePage;
+    const auto render = [this, page] {
+        page->setReplicas(regionTemplates(), logicRegionPresetNames(config_.regionPresets));
+        page->setRules(config_.colorRules);
+    };
+    connect(this, &ColorLogicCoordinator::ruleViewChanged, page, render);
+    connect(page, &ColorRulePage::colorTolerancesRequested, this, [this, host] {
         if (!editColorTolerances(host, config_.colorTolerances, config_.regionPresets)) { return; }
         refreshWindows();
         emit persistRequested();
     });
     auto* controller = new ColorRuleController(config_.colorRules, config_.nextColorRuleNumber,
         config_.regionPresets, config_.colorTolerances, host);
-    controller->setParent(this);
+    controller->setParent(page);
     connect(controller, &ColorRuleController::rulesChanged, this, &ColorLogicCoordinator::refreshRules);
     connect(controller, &ColorRuleController::persistRequested, this, &ColorLogicCoordinator::persistRequested);
-    connect(rulePage_, &ColorRulePage::addRequested, controller, &ColorRuleController::createColorRule);
-    connect(rulePage_, &ColorRulePage::editRequested, controller, &ColorRuleController::editColorRuleNumber);
-    connect(rulePage_, &ColorRulePage::deleteRequested, controller, &ColorRuleController::deleteColorRuleNumber);
-    return rulePage_;
+    connect(page, &ColorRulePage::addRequested, controller, &ColorRuleController::createColorRule);
+    connect(page, &ColorRulePage::editRequested, controller, &ColorRuleController::editColorRuleNumber);
+    connect(page, &ColorRulePage::deleteRequested, controller, &ColorRuleController::deleteColorRuleNumber);
+    render();
+    return page;
 }
 
 void ColorLogicCoordinator::refreshRules()
@@ -91,11 +96,14 @@ void ColorLogicCoordinator::refreshReplicaPresetSettings(bool updateColors)
 
 void ColorLogicCoordinator::refreshWindows()
 {
-    if (!rulePage_) { return; }
-    rulePage_->setReplicas(regionTemplates(), logicRegionPresetNames(config_.regionPresets));
-    rulePage_->setRules(config_.colorRules);
-    refreshReplicaPresetSettings(true);
+    refreshReplicaTargets();
     refreshBindings();
+}
+
+void ColorLogicCoordinator::refreshReplicaTargets()
+{
+    emit ruleViewChanged();
+    refreshReplicaPresetSettings(true);
     const auto ruleReferences = colorLogicReferencesByWindow(config_.colorRules);
     for (auto it = windows_.cbegin(); it != windows_.cend(); ++it) {
         const auto config = replicas_.desiredConfig(it.key());

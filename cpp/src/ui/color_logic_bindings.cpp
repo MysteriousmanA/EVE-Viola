@@ -3,7 +3,6 @@
 #include "features/color_rule/logic_binding_plan.h"
 #include "features/color_rule/logic_binding_source.h"
 #include "features/replica/replica_controller.h"
-#include "platform/native_window_resources.h"
 #include "ui/pages/logic_list/logic_list_page.h"
 #include "ui/replica_restore_coordinator.h"
 #include "ui/replica_window.h"
@@ -15,13 +14,17 @@
 
 QWidget* ColorLogicCoordinator::buildLogicListPage()
 {
-    logicListPage_ = new LogicListPage;
+    auto* page = new LogicListPage;
+    const auto render = [this, page] {
+        page->setConfiguration(config_.colorRules, config_.logicBindings, displayedSources_, bindings_.statuses());
+    };
+    connect(this, &ColorLogicCoordinator::bindingViewChanged, page, render);
     const auto changed = [this] {
         // Withdraw sampling before the event loop can dispatch another batch.
         refreshBindings(false, true);
         emit bindingsEdited();
     };
-    connect(logicListPage_, &LogicListPage::addForSourcesRequested, this,
+    connect(page, &LogicListPage::addForSourcesRequested, this,
         [this, changed](int number, const QList<WindowInfo>& sources) {
             const auto before = config_.logicBindings.size();
             auto owners = logicBindingOwners(config_.logicBindings);
@@ -37,10 +40,10 @@ QWidget* ColorLogicCoordinator::buildLogicListPage()
             }
             if (config_.logicBindings.size() != before) { changed(); }
         });
-    connect(logicListPage_, &LogicListPage::removeRequested, this, [this, changed](const QString& id) {
+    connect(page, &LogicListPage::removeRequested, this, [this, changed](const QString& id) {
         config_.logicBindings.removeIf([&](const auto& binding) { return binding.id == id; }); changed();
     });
-    connect(logicListPage_, &LogicListPage::sourceChanged, this,
+    connect(page, &LogicListPage::sourceChanged, this,
         [this, changed](const QString& id, const WindowInfo& source) {
             const auto owners = logicBindingOwners(config_.logicBindings);
             for (auto& binding : config_.logicBindings) {
@@ -53,13 +56,14 @@ QWidget* ColorLogicCoordinator::buildLogicListPage()
                 return;
             }
         });
-    connect(logicListPage_, &LogicListPage::enabledChanged, this,
+    connect(page, &LogicListPage::enabledChanged, this,
         [this, changed](const QString& id, bool enabled) {
             for (auto& binding : config_.logicBindings) { if (binding.id == id) { binding.enabled = enabled; break; } }
             changed();
         });
-    connect(logicListPage_, &LogicListPage::refreshRequested, this, [this] { refreshBindings(true); });
-    return logicListPage_;
+    connect(page, &LogicListPage::refreshRequested, this, [this] { refreshBindings(true); });
+    render();
+    return page;
 }
 
 void ColorLogicCoordinator::setAccountEnabled(const QString& title, bool enabled)
@@ -86,12 +90,13 @@ void ColorLogicCoordinator::applyShortcut(int fromRule, int toRule, quintptr sou
     if (result == Transition::Ignored) { return; }
 
     bool bindingsChanged = false;
+    std::optional<WindowSnapshot> snapshot;
     if (result == Transition::MissingTarget) {
         // Starting an independent rule uses the same binding and window setup
         // as the logic list. Keep the source running until the target is ready.
-        QList<WindowInfo> sources;
-        try { sources = catalog_.windows(true); }
-        catch (const NativeException&) { return; }
+        snapshot = catalog_.snapshot(true);
+        if (!snapshot->available) { return; }
+        const auto& sources = snapshot->windows;
         const auto account = std::ranges::find(sources, source, &WindowInfo::hwnd);
         if (account == sources.end() || account->title.isEmpty()
             || disabledAccounts_.contains(account->title)) { return; }
@@ -107,11 +112,11 @@ void ColorLogicCoordinator::applyShortcut(int fromRule, int toRule, quintptr sou
         const int existing = logicBindingOwners(previous).value(logicBindingKey(target), -1);
         if (existing >= 0) { config_.logicBindings[existing].enabled = true; }
         else { config_.logicBindings.append(target); }
-        refreshBindings(false, true);
+        applySnapshot(*snapshot, true);
         result = bindings_.transition(fromRule, toRule, source, allowedSources, ended);
         if (result != Transition::Applied) {
             config_.logicBindings = previous;
-            refreshBindings();
+            applySnapshot(*snapshot);
             return;
         }
         bindingsChanged = true;
@@ -123,7 +128,8 @@ void ColorLogicCoordinator::applyShortcut(int fromRule, int toRule, quintptr sou
         for (auto& binding : config_.logicBindings) {
             if (ended.contains(binding.id)) { binding.enabled = false; }
         }
-        refreshBindings();
+        if (snapshot) { applySnapshot(*snapshot); }
+        else { refreshBindings(); }
         bindingsChanged = true;
     }
     if (bindingsChanged) {
@@ -133,11 +139,15 @@ void ColorLogicCoordinator::applyShortcut(int fromRule, int toRule, quintptr sou
 
 void ColorLogicCoordinator::refreshBindings(bool force, bool createMissing)
 {
-    if (restore_.inProgress() || refreshing_ || stopped_ || !logicListPage_) { return; }
+    if (restore_.inProgress() || refreshing_ || stopped_) { return; }
+    applySnapshot(catalog_.snapshot(force), createMissing, force);
+}
+
+void ColorLogicCoordinator::applySnapshot(const WindowSnapshot& snapshot, bool createMissing, bool force)
+{
+    if (restore_.inProgress() || refreshing_ || stopped_) { return; }
     const QScopedValueRollback guard(refreshing_, true);
-    QList<WindowInfo> sources;
-    try { sources = catalog_.windows(force); } catch (const NativeException&) {}
-    restore_.synchronizeLiveBindings(createMissing);
+    restore_.synchronizeLiveBindings(snapshot, createMissing);
     QHash<QString, ReplicaWindow*> replicas;
     for (const auto id : replicas_.ids()) {
         auto* window = windows_.value(id, nullptr);
@@ -149,7 +159,7 @@ void ColorLogicCoordinator::refreshBindings(bool force, bool createMissing)
         if (disabledAccounts_.contains(binding.sourceTitle)) { binding.enabled = false; }
     }
     bindings_.configure(config_.colorRules, effectiveBindings,
-        regionTemplates(), sources, replicas, force);
-    logicListPage_->setConfiguration(config_.colorRules, config_.logicBindings, sources,
-        bindings_.statuses());
+        regionTemplates(), snapshot, replicas, force);
+    displayedSources_ = snapshot.windows;
+    emit bindingViewChanged();
 }
