@@ -382,8 +382,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/pages/color_rule/replica_choice_label.h
     src/ui/pages/color_rule/color_rule_dialog.h
     src/ui/pages/color_rule/color_rule_dialog.cpp
-    src/ui/pages/color_rule/color_tolerance_dialog.h
-    src/ui/pages/color_rule/color_tolerance_dialog.cpp
     src/ui/pages/color_rule/color_rule_controller.h
     src/ui/pages/color_rule/color_rule_controller.cpp
     src/ui/pages/home/home_page.h

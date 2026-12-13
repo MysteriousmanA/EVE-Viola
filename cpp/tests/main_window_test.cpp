@@ -685,7 +685,7 @@ private slots:
     {
         QTest::addColumn<int>("editor");
         QTest::newRow("color-rule") << 0;
-        QTest::newRow("statistics-colors") << 1;
+        QTest::newRow("condition-color-picker") << 1;
         QTest::newRow("region-preset-name") << 2;
     }
 
@@ -735,7 +735,9 @@ private slots:
         if (editor == 0) {
             QVERIFY(!promptColorRule(&manager, {}, {}, {}).has_value());
         } else if (editor == 1) {
-            QVERIFY(!promptStatisticsColors(&manager, defaultPixelColorTargets()).has_value());
+            PixelColorEditor picker(QStringLiteral("蓝色"), &manager);
+            picker.findChild<QPushButton*>(QStringLiteral("choosePixelColor"))->click();
+            QCOMPARE(picker.selectedColor(), QStringLiteral("蓝色"));
         } else {
             AppConfig config;
             config.regionPresets = {{QStringLiteral("Original"), QRect(0, 0, 10, 10)}};
@@ -2783,13 +2785,14 @@ private slots:
         QCOMPARE(edited->jumpToRule, 9);
     }
 
-    void centralColorToleranceSettingsPersistAndCancel()
+    void savedColorTolerancesSurviveRemovalOfSettingsDialog()
     {
         const QString path = freshConfigPath();
         JsonConfigStore store(path);
         AppConfig initial;
         initial.colorTolerances = {{QStringLiteral("#123456"), 12}};
-        initial.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 20, 10)}};
+        const QList<PixelColorTarget> expected{{QStringLiteral("#ffaa00"), 7}};
+        initial.regionPresets = {{QStringLiteral("护盾"), QRect(0, 0, 20, 10), 1500, expected}};
         ReplicaConfig replica;
         replica.statisticsIntervalMs = 0;
         replica.capturedRegion = initial.regionPresets.first().region;
@@ -2798,45 +2801,15 @@ private slots:
         QString error;
         QVERIFY2(store.save(initial, &error), qPrintable(error));
         NativeGateway gateway(functions());
-        const QList<PixelColorTarget> expected{{QStringLiteral("#ffaa00"), 7}};
         {
             MainWindow manager(gateway, path);
             for (auto* row : manager.replicaRows()) {
                 QVERIFY(row->statisticsColors().isEmpty());
                 QVERIFY(!row->findChild<QPushButton*>(QStringLiteral("statisticsColors")));
             }
-            auto* settings = manager.findChild<QPushButton*>(QStringLiteral("colorToleranceSettings"));
-            QVERIFY(settings); QVERIFY(settings->isEnabled());
-            for (bool save : {false, true}) {
-                QTimer::singleShot(0, [save] {
-                    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-                    QVERIFY(dialog);
-                    auto* scope = dialog->findChild<QComboBox*>(QStringLiteral("colorToleranceScope"));
-                    QCOMPARE(scope->count(), 2);
-                    scope->setCurrentIndex(1);
-                    auto* inherit = dialog->findChild<QCheckBox*>(QStringLiteral("inheritColorTolerances"));
-                    QVERIFY(inherit->isChecked());
-                    inherit->click();
-                    QTimer::singleShot(0, [] {
-                        auto* editorDialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-                        QVERIFY(editorDialog);
-                        auto* table = editorDialog->findChild<QTableWidget*>(QStringLiteral("statisticsColorsTable"));
-                        QVERIFY(table); QCOMPARE(table->rowCount(), 1);
-                        auto* editor = static_cast<PixelColorEditor*>(table->cellWidget(0, 0));
-                        editor->combo()->setCurrentText(QStringLiteral("#ffaa00"));
-                        editor->tolerance()->setValue(7);
-                        editorDialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
-                    });
-                    dialog->findChild<QPushButton*>(QStringLiteral("editColorTolerances"))->click();
-                    dialog->findChild<QDialogButtonBox*>()->button(save ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
-                });
-                settings->click();
-                for (auto* row : manager.replicaRows()) {
-                    QVERIFY(row->statisticsColors().isEmpty());
-                }
-                for (auto* window : manager.replicaWindows()) {
-                    QCOMPARE(window->statisticsColors(), save ? expected : initial.colorTolerances);
-                }
+            QVERIFY(!manager.findChild<QPushButton*>(QStringLiteral("colorToleranceSettings")));
+            for (auto* window : manager.replicaWindows()) {
+                QCOMPARE(window->statisticsColors(), expected);
             }
             manager.close();
         }
@@ -2921,14 +2894,12 @@ private slots:
         QCOMPARE(restored->windowSwitches, initial.windowSwitches);
     }
 
-    void colorEditorSupportsExactCustomRgbAndRuleDialogPreservesIt()
+    void conditionColorEditorValidatesAndSavesCustomRgb()
     {
-        PixelColorEditor editor({QStringLiteral("#abcdef"), 0}, false);
-        QVERIFY(editor.target().has_value());
-        QCOMPARE(editor.target()->tolerance, 0);
-        QCOMPARE(editor.tolerance()->text(), QStringLiteral("0"));
+        PixelColorEditor editor(QStringLiteral("#AbCdEf"));
+        QCOMPARE(editor.selectedColor(), QStringLiteral("#abcdef"));
         editor.combo()->setCurrentText(QStringLiteral("bad color"));
-        QVERIFY(!editor.target().has_value());
+        QVERIFY(editor.selectedColor().isEmpty());
         ColorRule initial;
         initial.number = 3;
         initial.triggerCondition1 = {QStringLiteral("#123456"), QStringLiteral(">=2"), 12};
@@ -2936,14 +2907,9 @@ private slots:
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             QVERIFY(dialog);
             auto* color = dialog->findChild<QComboBox*>(QStringLiteral("triggerCondition1Pixel"));
-            auto* tolerance = dialog->findChild<QSpinBox*>(QStringLiteral("triggerCondition1Tolerance"));
             QVERIFY(color);
-            QVERIFY(tolerance);
             QCOMPARE(color->currentText(), QStringLiteral("#123456"));
-            QCOMPARE(tolerance->value(), 12);
-            QVERIFY(!tolerance->isVisible());
             color->setCurrentText(QStringLiteral("#00ff00"));
-            tolerance->setValue(20);
             auto* buttons = dialog->findChild<QDialogButtonBox*>();
             buttons->button(QDialogButtonBox::Save)->click();
         });
@@ -5250,6 +5216,58 @@ private slots:
         QVERIFY(!QApplication::activeModalWidget());
         QCOMPARE(preview.size(), 2);
         QCOMPARE(preview.last().first().value<RegionPreset>(), expanded);
+    }
+
+    void regionPresetGeometryCellsEditTheirOwnField_data()
+    {
+        QTest::addColumn<int>("column");
+        QTest::addColumn<int>("value");
+        QTest::addColumn<bool>("accept");
+        QTest::addColumn<QRect>("expected");
+        QTest::newRow("move X") << 1 << 70 << true << QRect(70, 23, 60, 40);
+        QTest::newRow("move Y") << 2 << 0 << true << QRect(12, 0, 60, 40);
+        QTest::newRow("grow width") << 3 << 95 << true << QRect(12, 23, 95, 40);
+        QTest::newRow("shrink height") << 4 << 1 << true << QRect(12, 23, 60, 1);
+        QTest::newRow("cancel") << 3 << 95 << false << QRect(12, 23, 60, 40);
+    }
+
+    void regionPresetGeometryCellsEditTheirOwnField()
+    {
+        QFETCH(int, column);
+        QFETCH(int, value);
+        QFETCH(bool, accept);
+        QFETCH(QRect, expected);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        JsonConfigStore store(directory.path());
+        AppConfig config;
+        config.regionPresets = {{QStringLiteral("第一行"), QRect(5, 6, 7, 8)},
+            {QStringLiteral("第二行"), QRect(12, 23, 60, 40), 2500, {}, QMargins(1, 2, 3, 4)}};
+        QString error;
+        QVERIFY2(store.save(config, &error), qPrintable(error));
+        NativeGateway gateway(functions());
+        MainWindow manager(gateway, directory.path());
+        auto* table = manager.findChild<QTableWidget*>(QStringLiteral("regionPresetTable"));
+        QVERIFY(table);
+        const QString label = table->horizontalHeaderItem(column)->text();
+        const int previous = table->item(1, column)->text().toInt();
+        bool correctEditor = false;
+        QTimer::singleShot(0, &manager, [&] {
+            auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+            if (!dialog) { return; }
+            correctEditor = dialog->inputMode() == QInputDialog::IntInput
+                && dialog->labelText() == label && dialog->intValue() == previous;
+            dialog->setIntValue(value);
+            if (accept) { dialog->accept(); }
+            else { dialog->reject(); }
+        });
+        table->cellDoubleClicked(1, column);
+        QVERIFY(correctEditor);
+        QCOMPARE(table->item(1, column)->text().toInt(), accept ? value : previous);
+        AppConfig saved;
+        QVERIFY2(store.load(saved, &error), qPrintable(error));
+        config.regionPresets[1].region = expected;
+        QCOMPARE(saved.regionPresets, config.regionPresets);
     }
 
     void regionPresetColumnsShareAvailableWidth()

@@ -27,7 +27,6 @@ class ColorRulePage final : public QWidget
 
   signals:
     void addRequested();
-    void colorTolerancesRequested();
     void editRequested(int number);
     void deleteRequested(int number);
 

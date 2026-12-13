@@ -48,10 +48,6 @@ ColorRulePage::ColorRulePage(QWidget *parent) : QWidget(parent)
     actions->addWidget(editButton_);
     actions->addWidget(deleteButton_);
     actions->addStretch(1);
-    auto* tolerances = new QPushButton(QStringLiteral("颜色容差设置"));
-    tolerances->setObjectName(QStringLiteral("colorToleranceSettings"));
-    actions->addWidget(tolerances);
-    connect(tolerances, &QPushButton::clicked, this, &ColorRulePage::colorTolerancesRequested);
     layout->addLayout(actions);
 
     table_ = new QTableWidget(0, 7);

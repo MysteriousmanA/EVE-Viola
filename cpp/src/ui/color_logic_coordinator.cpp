@@ -10,7 +10,6 @@
 #include "runtime/window_color_logic_runtime.h"
 #include "ui/pages/color_rule/color_rule_controller.h"
 #include "ui/pages/color_rule/color_rule_page.h"
-#include "ui/pages/color_rule/color_tolerance_dialog.h"
 #include "ui/replica_registry.h"
 #include "ui/replica_row.h"
 #include "ui/replica_window.h"
@@ -49,11 +48,6 @@ QWidget* ColorLogicCoordinator::buildRulePage(QWidget* host)
         page->setRules(config_.colorRules);
     };
     connect(this, &ColorLogicCoordinator::ruleViewChanged, page, render);
-    connect(page, &ColorRulePage::colorTolerancesRequested, this, [this, host] {
-        if (!editColorTolerances(host, config_.colorTolerances, config_.regionPresets)) { return; }
-        refreshWindows();
-        emit persistRequested();
-    });
     auto* controller = new ColorRuleController(config_.colorRules, config_.nextColorRuleNumber,
         config_.regionPresets, config_.colorTolerances, host);
     controller->setParent(page);

@@ -18,10 +18,12 @@ class RegionPresetPage final : public QWidget
   signals:
     void previewRequested(const RegionPreset& preset);
     void renameRequested(int row);
+    void regionEdited(const RegionPreset &original, const QRect &monitor, const QMargins &margins);
     void deleteRequested(int row);
     void statisticsIntervalChanged(int row, int milliseconds);
 
   private:
+    void editCell(int row, int column);
     QLabel *emptyState_{};
     RegionPresetTable *table_{};
 };

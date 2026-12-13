@@ -21,6 +21,8 @@ QWidget* MainWindow::buildRegionPresetPage()
         });
     connect(&services_.capture, &RegionCaptureController::regionsAccepted,
         regionPresetController_, &RegionPresetController::updateRegions);
+    connect(regionPresetPage_, &RegionPresetPage::regionEdited,
+        regionPresetController_, &RegionPresetController::updateRegions);
     connect(regionPresetController_, &RegionPresetController::presetEdited,
         this, &MainWindow::applyPresetEdit);
     connect(regionPresetController_, &RegionPresetController::presetRenamed, this,

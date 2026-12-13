@@ -80,7 +80,7 @@
 | 首页 | `ui/pages/home/HomePage`、`HomeController` | 通用 `PresetService`、配置值类型 |
 | 小窗列表 | `ui/pages/replica_list/ReplicaListPage`，拥有筛选、分组、折叠与列表布局 | `features/replica_list` 统计负载估算；通用 `ReplicaController` 拥有小窗身份与顺序 |
 | 区域预设 | `ui/pages/region_preset/RegionPresetPage`、`RegionPresetController` | 配置中的预设值类型与增删改函数 |
-| 图色逻辑 | `ui/pages/color_rule/ColorRulePage`、`ColorRuleController`、规则和颜色容差编辑对话框 | 通用图色状态机与规则配置 |
+| 图色逻辑 | `ui/pages/color_rule/ColorRulePage`、`ColorRuleController`、规则编辑对话框 | 通用图色状态机与规则配置 |
 | 逻辑列表 | `ui/pages/logic_list/LogicListPage`、`ColorLogicCoordinator` | 账号绑定计划、`LogicBindingRuntime` 与共享图色运行时 |
 | 多开管理 | `ui/pages/quick_switch/QuickSwitchPage`、`QuickSwitchController` | 前后切换按键、账号昵称、循环组及顺序 |
 | 快捷功能键 | `ui/pages/quick_switch/QuickFunctionKeysPage`、`QuickSwitchController` | “自动切屏”管理自动激活和长按切号。“图色逻辑控制快捷键”按起始和目标规则控制前台账号的逻辑 |
@@ -102,7 +102,7 @@ Windows 快捷键运行时模块编入 `eve_viola_cpp_core`，与编入 domain �
 `PixelColorTarget` 用颜色名称或 `#RRGGBB` 与容差标识一个统计目标；默认目标为红、白、蓝。
 小窗列表从 `WindowColorLogicEngine::activeColors` 获取当前生效条件在各小窗使用的颜色和容差。折叠时按筛选后的成员分别展示计数。
 统计注册仍合并 `ReplicaConfig::statisticsColors` 与规则所需目标，保留跳转和中键切换可能需要的颜色。同源批次再合并目标集合，每个区域只扫描一次。
-修改颜色或容差会更新注册版本，丢弃旧任务的结果。`ui/pixel_color_editor.cpp` 为小窗颜色设置和规则编辑共享选色、色值输入与容差控件。
+修改颜色或容差会更新注册版本，丢弃旧任务的结果。`ui/pixel_color_editor.cpp` 为区域条件槽提供预设颜色、取色和 RGB 色值输入。
 `NativeGateway` 截图后调用计算器，`StatisticsCoordinator` 负责调度，图色状态机负责
 消费结果；计算器不依赖这三者或任何 QWidget。
 
@@ -279,8 +279,7 @@ JSON 字段和迁移顺序。软件选项与快捷键仍写入 `replicas.json`�
 页面和协调器只接收所需字段。长期持有的引用指向配置成员，避免保留列表元素的引用，
 这样整体重新赋值或加载预设后仍能看到最新数据。引用的生命周期必须短于主配置。
 `PresetWorkspace` 允许修改预设、默认栏、小窗和绑定，仅读取规则与区域。
-区域预设改名通过回调更新跨章节引用。颜色容差对话框仅复制通用颜色和区域列表，
-确认后按区域名称写回容差，保留编辑期间发生的其他变化。
+区域预设改名通过回调更新跨章节引用。
 多开管理和快捷功能键共用 `QuickSwitchConfig`。
 读取旧配置时保留昵称、长按键和排除秒数，忽略旧位置。两页通过 `KeyCapturePage`
 监听按键，离开当前页时取消监听。

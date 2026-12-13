@@ -1,7 +1,9 @@
 #include "ui/pages/region_preset/region_preset_page.h"
 #include "config/config_validation.h"
+#include "ui/common/editor_dialogs.h"
 
 #include <algorithm>
+#include <limits>
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -83,7 +85,7 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     layout->setSpacing(10);
     layout->addWidget(makeHeading(QStringLiteral("区域预设")));
     layout->addWidget(makeDescription(QStringLiteral(
-        "表格列出监测范围。点击“调整区域”，可在定格小窗中调整橙色监测框和蓝色显示框。双击预设可改名。")));
+        "双击名称、X、Y、宽或高可修改对应值。修改宽高时固定左上角。点击“调整区域”可拖动调整监测框和显示框。")));
 
     table_ = new RegionPresetTable(0, 7);
     table_->setObjectName(QStringLiteral("regionPresetTable"));
@@ -99,8 +101,34 @@ RegionPresetPage::RegionPresetPage(QWidget *parent) : QWidget(parent)
     layout->addWidget(emptyState_);
     layout->addWidget(table_, 1);
 
-    connect(table_, &QTableWidget::cellDoubleClicked, this,
-            [this](int row, int) { emit renameRequested(row); });
+    connect(table_, &QTableWidget::cellDoubleClicked, this, &RegionPresetPage::editCell);
+}
+
+void RegionPresetPage::editCell(int row, int column)
+{
+    if (column == 0) {
+        emit renameRequested(row);
+        return;
+    }
+    if (column < 1 || column > 4) { return; }
+
+    const auto original = table_->item(row, 0)->data(Qt::UserRole).value<RegionPreset>();
+    QPoint origin = original.region.topLeft();
+    QSize size = original.region.size();
+    const bool horizontal = column == 1 || column == 3;
+    int &coordinate = horizontal ? origin.rx() : origin.ry();
+    int &extent = horizontal ? size.rwidth() : size.rheight();
+    const bool editSize = column >= 3;
+    int &value = editSize ? extent : coordinate;
+    constexpr int limit = std::numeric_limits<int>::max();
+    const int maximum = editSize ? limit - qMax(0, coordinate) : limit - extent;
+    bool accepted = false;
+    value = EditorDialogs::getInt(this, QStringLiteral("修改区域预设"),
+        table_->horizontalHeaderItem(column)->text(), value,
+        editSize ? 1 : std::numeric_limits<int>::min(), maximum, 1, &accepted);
+    if (accepted) {
+        emit regionEdited(original, QRect(origin, size), original.displayMargins);
+    }
 }
 
 void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
@@ -110,6 +138,7 @@ void RegionPresetPage::setPresets(const QList<RegionPreset> &presets)
     for (int row = 0; row < presets.size(); ++row) {
         const auto &preset = presets[row];
         table_->setItem(row, 0, item(preset.name));
+        table_->item(row, 0)->setData(Qt::UserRole, QVariant::fromValue(preset));
         table_->setItem(row, 1, item(QString::number(preset.region.x())));
         table_->setItem(row, 2, item(QString::number(preset.region.y())));
         table_->setItem(row, 3, item(QString::number(preset.region.width())));

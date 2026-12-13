@@ -76,16 +76,9 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         editor.widget = new QGroupBox(QStringLiteral("区域条件槽"));
         editor.widget->setObjectName(QStringLiteral("colorRuleConditionGroup"));
         editor.widget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-        editor.color = new PixelColorEditor({initialCondition.pixel, initialCondition.tolerance}, true);
+        editor.color = new PixelColorEditor(initialCondition.pixel);
         editor.pixel = editor.color->combo();
         editor.pixel->setObjectName(QStringLiteral("triggerCondition%1Pixel").arg(index));
-        editor.color->tolerance()->setObjectName(QStringLiteral("triggerCondition%1Tolerance").arg(index));
-        // Tolerance belongs to the region preset, never to an individual condition.
-        editor.color->tolerance()->hide();
-        for (auto* label : editor.color->findChildren<QLabel*>()) {
-            if (label->text() == QStringLiteral("容差")) { label->hide(); }
-        }
-        editor.color->setToolTip(QStringLiteral("颜色容差由图色逻辑页面的“颜色容差设置”统一管理。"));
 
         editor.lowerOp = new QComboBox;
         editor.lowerOp->setObjectName(QStringLiteral("triggerCondition%1LowerOperator").arg(index));
@@ -396,8 +389,7 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
         int active = 0;
         for (const auto& editor : conditionEditors) {
             if (editor.widget->property("removed").toBool()) { continue; }
-            const auto color = editor.color->target();
-            if (!color || color->color.isEmpty()
+            if (editor.color->selectedColor().isEmpty()
                 || (editor.lowerOp->currentData().toString().isEmpty()
                     && editor.upperOp->currentData().toString().isEmpty())
                 || editor.window->currentData().toString().isEmpty()) {
@@ -437,8 +429,7 @@ std::optional<ColorRule> promptColorRule(QWidget *parent, const ColorRule &initi
     }
 
     const auto readCondition = [](const ConditionEditor &editor) {
-        const auto target = editor.color->target().value();
-        const QString pixel = target.color;
+        const QString pixel = editor.color->selectedColor();
         if (pixel.isEmpty()) {
             return ColorRuleCondition{};
         }

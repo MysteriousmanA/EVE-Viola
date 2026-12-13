@@ -12,7 +12,6 @@
 #include "config/config_validation.h"
 #include "features/replica/pixel_statistics.h"
 #include "ui/replica_row/scroll_passthrough_controls.h"
-#include "ui/pixel_color_editor.h"
 
 using namespace ReplicaRowUi;
 
