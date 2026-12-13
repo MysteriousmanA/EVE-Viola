@@ -232,7 +232,7 @@ bool options(const Field& root)
         && root.optional(number, {"defaultPresetSlot", "automaticActivationCooldownMs",
                                   "automaticActivationMouseQuietPeriodMs", "triggerSwitchRecentSeconds",
                                   "radialSwitchRecentSeconds", "activeCycleGroup"})
-        && root.optional(text, {"triggerSwitchKey", "radialSwitchKey", "previousClientKey", "nextClientKey"})
+        && root.optional(text, {"theme", "triggerSwitchKey", "radialSwitchKey", "previousClientKey", "nextClientKey"})
         && root["lockedReplicaSizeIds"].strings()
         && root["previousClientKeys"].strings() && root["nextClientKeys"].strings()
         && root["logicShortcuts"].objects(shortcut)

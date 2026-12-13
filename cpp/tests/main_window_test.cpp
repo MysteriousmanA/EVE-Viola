@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QAction>
 #include <QCheckBox>
+#include <QStyleOptionButton>
 #include <QCalendarWidget>
 #include <QColorDialog>
 #include <QDateTimeEdit>
@@ -773,6 +774,40 @@ private slots:
         QVERIFY(!resolveLogicBindingSource(binding, sources)); // Matching title in another process is insufficient.
     }
 
+    void whiteThemeCheckBoxMarks()
+    {
+        QCheckBox check(QStringLiteral("保留到托盘"));
+        check.setStyleSheet(appStyleSheet(AppTheme::White));
+        check.ensurePolished();
+        check.resize(check.sizeHint());
+        QStyleOptionButton option;
+        option.initFrom(&check);
+        const QRect indicator = check.style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, &check);
+        QVERIFY(indicator.width() >= 16 && indicator.height() >= 16);
+        for (bool enabled : {true, false}) {
+            check.setEnabled(enabled);
+            for (auto state : {Qt::Unchecked, Qt::Checked, Qt::PartiallyChecked}) {
+                check.setCheckState(state);
+                QImage image(check.size(), QImage::Format_RGB32);
+                check.render(&image);
+                const auto sample = [&](int x, int y) {
+                    return image.pixelColor(indicator.left() + x * indicator.width() / 16,
+                                            indicator.top() + y * indicator.height() / 16);
+                };
+                if (state == Qt::Unchecked) {
+                    QCOMPARE(sample(8, 8), QColor(enabled ? "#FFFFFF" : "#EDF1F5"));
+                    QCOMPARE(sample(0, 8), QColor(enabled ? "#536579" : "#AABAC8"));
+                } else {
+                    const QColor fill(enabled ? "#126496" : "#536579");
+                    QCOMPARE(sample(4, 4), fill);
+                    // The tick dips below the centre line. The partial mark stays horizontal.
+                    QCOMPARE(sample(6, 11).lightness() > 220, state == Qt::Checked);
+                    QCOMPARE(sample(12, 8).lightness() > 220, state == Qt::PartiallyChecked);
+                }
+            }
+        }
+    }
+
     void dialogContrast_data()
     {
         QTest::addColumn<Qt::ColorScheme>("scheme");
@@ -784,22 +819,13 @@ private slots:
     {
         QFETCH(Qt::ColorScheme, scheme);
         auto* hints = QGuiApplication::styleHints();
-        hints->setColorScheme(scheme);
+        const bool light = scheme == Qt::ColorScheme::Light;
+        applyAppTheme(light ? AppTheme::White : AppTheme::Black);
         const auto resetScheme = qScopeGuard([hints] { hints->unsetColorScheme(); });
         if (QGuiApplication::platformName() == QStringLiteral("windows")) {
             QTRY_COMPARE(hints->colorScheme(), scheme);
         }
         QWidget host;
-        const bool light = scheme == Qt::ColorScheme::Light;
-        auto base = host.palette();
-        for (auto role : {QPalette::Window, QPalette::Base, QPalette::Button}) {
-            base.setColor(role, light ? Qt::white : Qt::black);
-        }
-        for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
-            base.setColor(role, light ? Qt::black : Qt::white);
-        }
-        host.setPalette(base);
-        host.setStyleSheet(kAppStyle);
 
         QInputDialog input(&host);
         input.setLabelText(QStringLiteral("预设名称"));
@@ -812,10 +838,11 @@ private slots:
         file.setOption(QFileDialog::DontUseNativeDialog);
         for (QDialog* dialog : QList<QDialog*>{&input, &message, &color, &file}) {
             dialog->ensurePolished();
-            QCOMPARE(dialog->grab().toImage().pixelColor(1, 1), QColor("#0C151D"));
+            QVERIFY2(dialog->grab().toImage().pixelColor(1, 1) == QColor(light ? "#F3F6FA" : "#0C151D"),
+                     dialog->metaObject()->className());
             for (auto* label : dialog->findChildren<QLabel*>()) {
                 if (!label->text().isEmpty()) {
-                    QCOMPARE(label->palette().color(QPalette::WindowText), QColor("#E8F0F5"));
+                    QCOMPARE(label->palette().color(QPalette::WindowText), QColor(light ? "#243446" : "#E8F0F5"));
                 }
             }
         }
@@ -837,10 +864,10 @@ private slots:
                            calendar.findChild<QAbstractItemView*>()}) {
             QVERIFY(view);
             const auto colors = view->viewport()->palette();
-            QCOMPARE(colors.color(QPalette::Base), QColor("#0F1B24"));
-            QCOMPARE(colors.color(QPalette::Text), QColor("#E8F0F5"));
-            QCOMPARE(colors.color(QPalette::Highlight), QColor("#1D5C76"));
-            QCOMPARE(colors.color(QPalette::HighlightedText), QColor("#F4F8FA"));
+            QCOMPARE(colors.color(QPalette::Base), QColor(light ? "#FFFFFF" : "#0F1B24"));
+            QCOMPARE(colors.color(QPalette::Text), QColor(light ? "#243446" : "#E8F0F5"));
+            QCOMPARE(colors.color(QPalette::Highlight), QColor(light ? "#C5E2F4" : "#1D5C76"));
+            QCOMPARE(colors.color(QPalette::HighlightedText), QColor(light ? "#14263A" : "#F4F8FA"));
         }
         combo.hidePopup();
     }
@@ -861,7 +888,7 @@ private slots:
         light.setColor(QPalette::Window, Qt::white);
         light.setColor(QPalette::Base, Qt::white);
         page.setPalette(light);
-        page.setStyleSheet(kAppStyle);
+        page.setStyleSheet(appStyleSheet(AppTheme::Black));
         ColorRule first; first.number = 7; first.note = QStringLiteral("告警");
         ColorRule second; second.number = 8;
         const QList<WindowInfo> sources{{123, "EVE - A"}, {456, "EVE - B"}};
@@ -2677,7 +2704,7 @@ private slots:
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             QVERIFY(dialog);
             const auto close = qScopeGuard([dialog] { dialog->reject(); });
-            dialog->setStyleSheet(kAppStyle);
+            dialog->setStyleSheet(appStyleSheet(AppTheme::Black));
             dialog->resize(800, 650);
             auto* tabs = dialog->findChild<QTabWidget*>(QStringLiteral("colorRuleEditorTabs"));
             QVERIFY(tabs);
@@ -3573,7 +3600,7 @@ private slots:
     void replicaRowOffersDisabledOrAtLeastOneAndAHalfSecondStatisticsIntervals()
     {
         ReplicaRow row(1);
-        row.setStyleSheet(kAppStyle);
+        row.setStyleSheet(appStyleSheet(AppTheme::Black));
         row.show();
         auto* interval = row.findChild<QComboBox*>(QStringLiteral("statisticsInterval"));
         QVERIFY(interval != nullptr);
@@ -3676,7 +3703,7 @@ private slots:
         auto palette = host.palette();
         palette.setColor(QPalette::Window, Qt::white);
         host.setPalette(palette);
-        host.setStyleSheet(kAppStyle);
+        host.setStyleSheet(appStyleSheet(AppTheme::Black));
         RuntimePolicy policy;
         const QList<WindowInfo> sources{{123, QStringLiteral("EVE - Alpha")},
             {125, QStringLiteral("EVE - Beta")}, {127, QStringLiteral("EVE - Small")},
@@ -4900,7 +4927,7 @@ private slots:
     void multiAccountMembershipBackgroundFollowsEditedGroup()
     {
         QuickSwitchPage page;
-        page.setStyleSheet(kAppStyle);
+        page.setStyleSheet(appStyleSheet(AppTheme::Black));
         QuickSwitchConfig config;
         config.cycleGroups[0].members = {QStringLiteral("EVE - B")};
         page.setAccounts({QStringLiteral("EVE - A"), QStringLiteral("EVE - B")}, config);
@@ -5228,7 +5255,7 @@ private slots:
     void regionPresetColumnsShareAvailableWidth()
     {
         RegionPresetPage page;
-        page.setStyleSheet(kAppStyle);
+        page.setStyleSheet(appStyleSheet(AppTheme::Black));
         page.setPresets({{QStringLiteral("扫描窗口"), QRect(1234, 2345, 300, 180),
                           1500, {}, QMargins(1, 2, 3, 4)}});
         page.resize(760, 480);
@@ -7304,6 +7331,40 @@ private slots:
         QCoreApplication::sendPostedEvents(&manager, QEvent::MetaCall);
         QCOMPARE(status->text(), QStringLiteral("等待下一次采样"));
         scheduler.remove(1);
+    }
+
+    void homeThemeUpdatesOpenWindowsAndPersists()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NativeGateway gateway(functions());
+        const auto checkTheme = [](QWidget& window, AppTheme expected) {
+            auto* box = window.findChild<QComboBox*>(QStringLiteral("themeChoice"));
+            QVERIFY(box);
+            QCOMPARE(box->currentData().value<AppTheme>(), expected);
+            QCOMPARE(qApp->styleSheet(), appStyleSheet(expected));
+        };
+        {
+            MainWindow window(gateway, directory.path());
+            checkTheme(window, AppTheme::Black);
+            QDialog dialog(&window);
+            dialog.show();
+            auto* box = window.findChild<QComboBox*>(QStringLiteral("themeChoice"));
+            QVERIFY(box);
+            box->setCurrentText(QStringLiteral("白色"));
+            checkTheme(window, AppTheme::White);
+            QCOMPARE(dialog.grab().toImage().pixelColor(1, 1), QColor("#F3F6FA"));
+        }
+        {
+            MainWindow window(gateway, directory.path());
+            checkTheme(window, AppTheme::White);
+            auto* box = window.findChild<QComboBox*>(QStringLiteral("themeChoice"));
+            QVERIFY(box);
+            box->setCurrentText(QStringLiteral("黑色"));
+            checkTheme(window, AppTheme::Black);
+        }
+        MainWindow reopened(gateway, directory.path());
+        checkTheme(reopened, AppTheme::Black);
     }
 
     void captureBackendSwitchPersistsWithoutRecreatingReplicas()

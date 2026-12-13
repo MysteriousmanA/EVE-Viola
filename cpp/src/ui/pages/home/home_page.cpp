@@ -57,7 +57,7 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
 
     auto *managementDivider = new QFrame;
     managementDivider->setFrameShape(QFrame::HLine);
-    managementDivider->setStyleSheet(QStringLiteral("color: #263D49;"));
+    managementDivider->setObjectName(QStringLiteral("homeDivider"));
     layout->addWidget(managementDivider);
 
     auto *softwareOptionsTitle = new QLabel(QStringLiteral("软件选项"));
@@ -90,6 +90,21 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
     connect(raiseReplicaOnClickCheckBox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit raiseOnClickChanged(checked); });
 
+    auto *themeRow = new QHBoxLayout;
+    auto *themeLabel = new QLabel(QStringLiteral("主题设置"));
+    themeChoice_ = new QComboBox;
+    themeChoice_->setObjectName(QStringLiteral("themeChoice"));
+    themeChoice_->addItem(QStringLiteral("黑色"), QVariant::fromValue(AppTheme::Black));
+    themeChoice_->addItem(QStringLiteral("白色"), QVariant::fromValue(AppTheme::White));
+    themeLabel->setBuddy(themeChoice_);
+    themeChoice_->setAccessibleName(themeLabel->text());
+    themeRow->addWidget(themeLabel);
+    themeRow->addWidget(themeChoice_);
+    themeRow->addStretch();
+    options->addLayout(themeRow);
+    connect(themeChoice_, &QComboBox::currentIndexChanged, this, [this] {
+        emit themeChanged(themeChoice_->currentData().value<AppTheme>());
+    });
     options->addWidget(keepInTrayCheckBox_);
     options->addWidget(restoreWindowsWithGameCheckBox_);
     options->addWidget(raiseReplicaOnClickCheckBox_);
@@ -139,7 +154,7 @@ HomePage::HomePage(QWidget *parent) : QWidget(parent)
 
     auto *divider = new QFrame;
     divider->setFrameShape(QFrame::HLine);
-    divider->setStyleSheet(QStringLiteral("color: #263D49;"));
+    divider->setObjectName(QStringLiteral("homeDivider"));
     layout->addWidget(divider);
     layout->addWidget(softwareOptionsTitle);
     layout->addWidget(softwareOptionsDescription);
@@ -243,6 +258,10 @@ void HomePage::refreshCaptureStatus()
 
 void HomePage::setOptions(HomeOptions options)
 {
+    {
+        const QSignalBlocker blocker(themeChoice_);
+        themeChoice_->setCurrentIndex(themeChoice_->findData(QVariant::fromValue(options.theme)));
+    }
     if (captureBackend_->currentData().toBool() != options.useGraphicsCapture) {
         const QSignalBlocker blocker(captureBackend_);
         captureBackend_->setCurrentIndex(captureBackend_->findData(options.useGraphicsCapture));

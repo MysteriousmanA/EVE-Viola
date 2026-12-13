@@ -205,7 +205,7 @@ void MainWindow::buildWindowLayout()
     setWindowTitle(QStringLiteral("EVE-Viola"));
     resize(980, 680);
     setMinimumSize(720, 480);
-    setStyleSheet(kAppStyle);
+    applyAppTheme(services_.config.theme);
 
 #ifdef Q_OS_WIN
     if (QGuiApplication::platformName() == QStringLiteral("windows")) {

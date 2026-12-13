@@ -18,20 +18,12 @@ void FloatingPetWindow::initializeMessageBubble()
     bubble_->setTextFormat(Qt::PlainText);
     bubble_->setMargin(0);
     bubble_->setAttribute(Qt::WA_TransparentForMouseEvents);
-    bubble_->setStyleSheet(QStringLiteral(
-        "QLabel#desktopPetSpeechBubble {"
-        "color: #F4F8FA; background: #142B36; border: 1px solid #62C4E8;"
-        "border-radius: 10px; padding: 8px 12px; font-size: 13px; }"));
     bubble_->hide();
     historyBubble_ = new QTextBrowser(this);
     historyBubble_->setObjectName(QStringLiteral("desktopPetHistoryBubble"));
     historyBubble_->setFocusPolicy(Qt::NoFocus);
     historyBubble_->setOpenLinks(false);
     historyBubble_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    historyBubble_->setStyleSheet(QStringLiteral(
-        "QTextBrowser#desktopPetHistoryBubble {"
-        "color: #F4F8FA; background: #142B36; border: 1px solid #62C4E8;"
-        "border-radius: 10px; padding: 8px 12px; font-size: 13px; }"));
     historyBubble_->hide();
     messageTimer_ = new QTimer(this);
     messageTimer_->setSingleShot(true);

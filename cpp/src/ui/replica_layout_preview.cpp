@@ -94,12 +94,6 @@ public:
 
         auto* controls = controls_;
         controls->setObjectName(QStringLiteral("replicaLayoutControls"));
-        controls->setStyleSheet(QStringLiteral(
-            "QFrame#replicaLayoutControls { background: #14232e; border: 1px solid #70828d; border-radius: 8px; }"
-            "QLabel { color: white; background: transparent; border: none; }"
-            "QPushButton { color: white; background: #374b59; border: none; border-radius: 4px; padding: 7px 14px; }"
-            "QPushButton#replicaLayoutPreviewAccept { background: #087766; }"
-            "QPushButton:hover, QPushButton#replicaLayoutPreviewAccept:hover { background: #236a87; }"));
         auto* layout = new QHBoxLayout(controls);
         auto* hint = new QLabel(QStringLiteral("拖动框内可移动整组，拖动边框或四角可等比缩放\n相邻时自动贴边。此提示栏也可拖动。"), controls);
         hint->setAttribute(Qt::WA_TransparentForMouseEvents);

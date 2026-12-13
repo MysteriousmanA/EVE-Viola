@@ -440,6 +440,7 @@ add_library(eve_viola_cpp_ui STATIC
     src/app/application_shutdown.cpp
     src/app/application_shutdown.h
     src/ui/main_window.cpp
+    src/ui/theme.cpp
     src/ui/main_window/main_window_home.cpp
     src/ui/main_window/main_window_region_presets.cpp
     src/ui/main_window/main_window_page_partition.cpp
@@ -502,6 +503,11 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/replica_window.h
 )
 set_target_properties(eve_viola_cpp_ui PROPERTIES AUTOMOC ON)
+qt_add_resources(eve_viola_cpp_ui checkbox_marks
+    PREFIX "/theme"
+    BASE "src/ui/icons"
+    FILES src/ui/icons/checked.svg src/ui/icons/partially-checked.svg
+)
 target_compile_features(eve_viola_cpp_ui PUBLIC cxx_std_20)
 target_include_directories(eve_viola_cpp_ui PUBLIC src)
 target_link_libraries(eve_viola_cpp_ui PUBLIC

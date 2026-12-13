@@ -14,6 +14,7 @@ struct HomeOptions
     bool keepInTray;
     bool restoreWindowsWithGame;
     bool raiseReplicaOnClick;
+    AppTheme theme{AppTheme::Black};
 };
 
 class HomePage final : public QWidget
@@ -32,6 +33,7 @@ class HomePage final : public QWidget
     void closeAllRequested();
     void keepInTrayChanged(bool checked);
     void graphicsCaptureChanged(bool enabled);
+    void themeChanged(AppTheme theme);
     void restoreWithGameChanged(bool checked);
     void raiseOnClickChanged(bool checked);
     void renamePresetRequested(int slot);
@@ -49,6 +51,7 @@ class HomePage final : public QWidget
     QLabel *presetNameLabel_[kPresetCount]{};
     QCheckBox *keepInTrayCheckBox_{};
     QComboBox *captureBackend_{};
+    QComboBox *themeChoice_{};
     QLabel *captureStatus_{};
     bool samplingActive_{};
     QString lastCaptureStatus_;

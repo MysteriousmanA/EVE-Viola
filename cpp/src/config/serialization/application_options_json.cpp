@@ -7,6 +7,8 @@ namespace ConfigSerialization
 {
 void parseApplicationOptions(const QJsonObject& object, AppConfig& config)
 {
+    config.theme = object.value(QStringLiteral("theme")).toString() == QStringLiteral("white")
+        ? AppTheme::White : AppTheme::Black;
     config.defaultPresetSlot =
         qBound(0, object.value(QStringLiteral("defaultPresetSlot")).toInt(0), kPresetCount);
     config.restoreWindowsWithGame =
@@ -47,6 +49,7 @@ QJsonObject applicationOptionsToJson(const AppConfig& config)
     QStringList lockedIds = config.lockedReplicaSizeIds.values();
     lockedIds.sort();
     return {
+        {QStringLiteral("theme"), config.theme == AppTheme::White ? QStringLiteral("white") : QStringLiteral("black")},
         {QStringLiteral("defaultPresetSlot"), config.defaultPresetSlot},
         {QStringLiteral("restoreWindowsWithGame"), config.restoreWindowsWithGame},
         {QStringLiteral("keepInTray"), config.keepInTray},

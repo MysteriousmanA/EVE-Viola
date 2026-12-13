@@ -4,6 +4,7 @@
 #include "features/region_preset/preset_service.h"
 #include "ui/pages/home/home_page.h"
 #include "ui/pages/home/home_controller.h"
+#include "ui/theme.h"
 #include "ui/replica_window.h"
 
 QLabel* MainWindow::countLabel() const noexcept
@@ -25,6 +26,7 @@ void MainWindow::refreshHomePage()
         .keepInTray = services_.config.keepInTray,
         .restoreWindowsWithGame = services_.config.restoreWindowsWithGame,
         .raiseReplicaOnClick = services_.config.raiseReplicaOnClick,
+        .theme = services_.config.theme,
     });
     homeController_->refreshPresets();
 }
@@ -32,6 +34,11 @@ void MainWindow::refreshHomePage()
 QWidget* MainWindow::buildHomePage()
 {
     homePage_ = new HomePage;
+    connect(homePage_, &HomePage::themeChanged, this, [this](AppTheme theme) {
+        services_.config.theme = theme;
+        applyAppTheme(theme);
+        persistConfiguration();
+    });
     homeController_ = new HomeController(*homePage_, presetWorkspace(services_.config), this);
     const auto refreshSampling = [this] {
         homePage_->setSamplingActive(services_.statistics.hasActiveSampling());

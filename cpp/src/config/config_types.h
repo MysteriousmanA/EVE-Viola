@@ -250,6 +250,8 @@ struct PresetConfig {
     }
 };
 
+enum class AppTheme { Black, White };
+
 struct AppConfig {
     static constexpr bool kDefaultUseGraphicsCapture = true;
     QList<PixelColorTarget> colorTolerances{defaultPixelColorTargets()};
@@ -262,6 +264,7 @@ struct AppConfig {
     std::array<PresetConfig, kPresetCount> presets;
     int defaultPresetSlot{0};
     bool restoreWindowsWithGame{false};
+    AppTheme theme{AppTheme::Black};
     bool keepInTray{false};
     bool useGraphicsCapture{kDefaultUseGraphicsCapture};
     bool raiseReplicaOnClick{true};
