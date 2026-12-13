@@ -384,6 +384,8 @@ ReplicaWindow* ReplicaRestoreCoordinator::restoreReplica(
         if (const auto* candidate = findReplicaRestoreSource(
                 availableWindows, config.sourceTitle)) {
             window->selectSource(*candidate);
+        } else {
+            row->setSourceTitle(config.sourceTitle);
         }
     }
     if (config.capturedRegion.isValid() && !config.capturedRegion.isEmpty()) {

@@ -129,9 +129,8 @@ Windows 快捷键运行时模块编入 `eve_viola_cpp_core`，与编入 domain �
 | `replica_row_visibility.cpp` | 显示小窗开关 |
 | `replica_row_grouping.cpp` | 关闭/复制/折叠/同步动作、组代表呈现和性能估算文字 |
 | `replica_row_drag_drop.cpp` | 拖动手柄、MIME 数据与拖放排序请求 |
-| `replica_row_layout.cpp` | 内容面板、来源单元格和整行布局 |
+| `replica_row_layout.cpp` | 角色组头、紧凑行摘要和可展开的详情面板 |
 | `scroll_passthrough_controls.h` | 下拉框/缩放框忽略滚轮，让事件交给列表滚动；来源弹出刷新回调 |
-| `replica_row_constants.h` | 来源单元格与折叠摘要的共享宽度 |
 
 所有实现使用同一个 `ReplicaRow` 的状态和接口。文本解析、来源匹配等仅供
 单个功能使用的工具留在对应 `.cpp` 内；业务状态仍由 `ReplicaController` 与绑定层

@@ -468,7 +468,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/replica_row.cpp
     src/ui/pixel_color_editor.cpp
     src/ui/pixel_color_editor.h
-    src/ui/replica_row/replica_row_constants.h
     src/ui/replica_row/scroll_passthrough_controls.h
     src/ui/replica_row/replica_row_source.cpp
     src/ui/replica_row/replica_row_region.cpp

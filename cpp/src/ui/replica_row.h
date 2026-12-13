@@ -68,7 +68,9 @@ public slots:
     void setStatisticsInterval(int milliseconds);
     void setSamplingActive(bool active);
     void setCollapsed(bool collapsed);
-    void setGroupPresentation(int memberIndex, int memberCount, bool representative);
+    void setGroupPresentation(bool first, int memberCount);
+    [[nodiscard]] QPushButton* groupHeader() const { return collapseButton_; }
+    [[nodiscard]] QString sourceTitle() const { return sourceTitle_; }
 
 signals:
     void closeRequested();
@@ -83,6 +85,7 @@ signals:
     void regionPresetChanged();
     void sourceSelectionRequested(const WindowInfo& window);
     void sourceOptionsRequested();
+    void savedSourceTitleChanged();
     void regionEditRequested(const QRect& region);
     void positionEditRequested(const QPoint& pos);
     void regionPresetSelected(const RegionPreset& preset);
@@ -122,9 +125,9 @@ private:
     ReplicaId replicaId_{};
     QLabel* badge_{};
     QLabel* colorLogicSummary_{};
-    QWidget* sourceCell_{};
-    QWidget* sourceDetails_{};
-    QLabel* groupCountLabel_{};
+    QWidget* compactRow_{};
+    QPushButton* detailsButton_{};
+    QLabel* regionLabel_{};
     QWidget* contentHost_{};
     QComboBox* sourceCombo_{};
     QString sourceTitle_;

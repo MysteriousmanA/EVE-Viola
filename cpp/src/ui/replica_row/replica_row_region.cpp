@@ -4,6 +4,7 @@
 #include <utility>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -145,6 +146,7 @@ void ReplicaRow::setCurrentRegion(const QRect& region)
 {
     currentRegion_ = region;
     matchCurrentRegion();
+    regionLabel_->setText(currentRegionFilterName());
     refreshWindowScale();
 }
 
@@ -221,6 +223,8 @@ void ReplicaRow::selectRegionPreset(const QString& id, const QString& name)
         regionPresetCombo_->addItem(label, id);
     }
     regionPresetCombo_->setCurrentIndex(qMax(0, index));
+    regionLabel_->setText(currentRegionFilterName());
+    regionLabel_->setToolTip(regionLabel_->text());
 }
 
 void ReplicaRow::matchCurrentRegion()

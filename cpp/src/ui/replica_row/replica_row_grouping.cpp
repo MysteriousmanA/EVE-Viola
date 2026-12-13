@@ -4,11 +4,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QStyle>
 #include "features/replica_list/statistics_workload_estimator.h"
-#include "ui/replica_row/replica_row_constants.h"
-
-using namespace ReplicaRowUi;
 
 namespace {
 
@@ -40,7 +36,7 @@ void ReplicaRow::initializeActionControls()
     collapseButton_ = new QPushButton(QStringLiteral("折叠"));
     collapseButton_->setObjectName(QStringLiteral("collapseReplica"));
     collapseButton_->setCheckable(true);
-    collapseButton_->setToolTip(QStringLiteral("折叠/展开同一来源的连续小窗组"));
+    collapseButton_->setToolTip(QStringLiteral("折叠或展开这个角色的小窗"));
     connect(collapseButton_, &QPushButton::toggled, this, &ReplicaRow::setCollapsed);
 
     syncToButton_ = new QPushButton(QStringLiteral("同步到"));
@@ -78,18 +74,15 @@ void ReplicaRow::setCollapsed(bool collapsed)
         return;
     }
     collapsed_ = collapsed;
-    collapseButton_->setText(collapsed ? QStringLiteral("展开") : QStringLiteral("折叠"));
     collapseButton_->setChecked(collapsed);
-    badge_->setVisible(!collapsed);
-    contentHost_->setVisible(!collapsed);
+    compactRow_->setVisible(!collapsed);
+    contentHost_->setVisible(!collapsed && detailsButton_->isChecked());
     collapsedPixelStatistics_->setVisible(collapsed);
     if (collapsed) { updateCollapsedStatus(samplingActive_, 1, statisticsStatus_->toolTip()); }
     collapsedStatisticsStatus_->setVisible(collapsed);
-    closeButton_->setVisible(!collapsed);
-    copyButton_->setVisible(!collapsed);
     syncActionRow_->setVisible(collapsed);
     syncToButton_->setVisible(collapsed);
-    performanceEstimateLabel_->hide();
+    performanceEstimateLabel_->setVisible(collapsed);
     emit collapseChanged(collapsed);
     updateGeometry();
 }
@@ -110,41 +103,11 @@ void ReplicaRow::setCollapsedStatistics(
     }
 }
 
-void ReplicaRow::setGroupPresentation(int memberIndex, int memberCount, bool representative)
+void ReplicaRow::setGroupPresentation(bool first, int memberCount)
 {
-    const int safeCount = qMax(1, memberCount);
-    sourceDetails_->setVisible(representative);
-    groupCountLabel_->setText(QStringLiteral("%1 个小窗").arg(safeCount));
-    groupCountLabel_->setVisible(representative && safeCount > 1);
-    sourceCell_->setProperty("grouped", safeCount > 1);
-    sourceCell_->setProperty("groupPosition",
-        memberIndex == 0 ? QStringLiteral("first")
-        : memberIndex == safeCount - 1 ? QStringLiteral("last")
-                                       : QStringLiteral("middle"));
-
-    const bool collapsedGroupSummary = collapsed_ && safeCount > 1 && representative;
-    syncActionRow_->setVisible(collapsed_ && representative);
-    syncToButton_->setVisible(collapsed_ && representative);
-    performanceEstimateLabel_->setVisible(collapsed_ && representative);
-    if (collapsedGroupSummary) {
-        sourceCell_->setMinimumWidth(0);
-        sourceCell_->setMaximumWidth(QWIDGETSIZE_MAX);
-        sourceCell_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        sourceDetails_->setFixedWidth(kCollapsedGroupSummaryWidth);
-    } else {
-        sourceCell_->setFixedWidth(kSourceCellWidth);
-        sourceCell_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-        sourceDetails_->setMinimumWidth(0);
-        sourceDetails_->setMaximumWidth(QWIDGETSIZE_MAX);
-    }
-
-    if (collapsed_ && representative) {
-        sourceCell_->show();
-        sourceDetails_->show();
-        sourceCombo_->show();
-        collapseButton_->show();
-    }
-    sourceCell_->style()->unpolish(sourceCell_);
-    sourceCell_->style()->polish(sourceCell_);
-    updateGeometry();
+    collapseButton_->setVisible(first);
+    if (!first) { return; }
+    const QString role = sourceTitle_.isEmpty() ? QStringLiteral("未绑定角色") : sourceCombo_->currentText();
+    collapseButton_->setText(QStringLiteral("%1   %2     ·     %3 个小窗")
+        .arg(collapsed_ ? QStringLiteral("▸") : QStringLiteral("▾"), role).arg(memberCount));
 }

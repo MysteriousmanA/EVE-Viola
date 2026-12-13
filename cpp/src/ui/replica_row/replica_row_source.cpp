@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QScopeGuard>
 #include <QVariant>
 #include "ui/replica_row/scroll_passthrough_controls.h"
 
@@ -75,6 +76,10 @@ QComboBox* ReplicaRow::sourceCombo() const noexcept
 
 void ReplicaRow::setSourceTitle(const QString& title)
 {
+    const QString previous = sourceTitle_;
+    const auto notify = qScopeGuard([&] {
+        if (sourceTitle_ != previous) { emit savedSourceTitleChanged(); }
+    });
     sourceTitle_ = title.trimmed();
     syncToButton_->setEnabled(!sourceTitle_.isEmpty());
     const auto currentInfo = sourceCombo_->currentData().value<WindowInfo>();

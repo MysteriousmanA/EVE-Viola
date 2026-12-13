@@ -7,14 +7,13 @@
 #include <QLabel>
 #include <QComboBox>
 #include <QCheckBox>
-#include <QFrame>
+#include <QEvent>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
-#include <QTimer>
 #include <QMap>
 #include <QMessageBox>
 ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *parent)
@@ -53,9 +52,9 @@ ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *par
         QStringLiteral("勾选时锁定已有小窗的滚轮缩放。新生成的小窗仍可用滚轮缩放，列表中的缩放系数仍可手动修改。"));
     actions->addWidget(lockReplicaSizeCheckBox_);
     actions->addStretch(1);
-    auto *collapseAllButton = new QPushButton(QStringLiteral("折叠所有卡片"), page);
+    auto *collapseAllButton = new QPushButton(QStringLiteral("折叠所有角色"), page);
     collapseAllButton->setObjectName(QStringLiteral("collapseAllReplicas"));
-    collapseAllButton->setToolTip(QStringLiteral("将全部小窗列表卡片按源窗口分组折叠"));
+    collapseAllButton->setToolTip(QStringLiteral("折叠所有角色的小窗组"));
     actions->addWidget(collapseAllButton);
     auto *optimizeButton = new QPushButton(QStringLiteral("优化小窗布局"), page);
     optimizeButton->setObjectName(QStringLiteral("optimizeReplicaLayout"));
@@ -126,11 +125,21 @@ ReplicaListPage::ReplicaListPage(EstimateWorkload estimateWorkload, QWidget *par
     auto *listHost = new QWidget;
     listLayout_ = new QVBoxLayout(listHost);
     listLayout_->setContentsMargins(0, 0, 0, 0);
-    listLayout_->setSpacing(9);
+    listLayout_->setSpacing(3);
     listLayout_->setSizeConstraint(QLayout::SetMinAndMaxSize);
     listLayout_->addWidget(emptyState_);
     listLayout_->addStretch(1);
     scroll->setWidget(listHost);
+    stickyHeader_ = new QPushButton(scroll->viewport());
+    stickyHeader_->setObjectName(QStringLiteral("stickyRoleHeader"));
+    stickyHeader_->setProperty("roleHeader", true);
+    stickyHeader_->hide();
+    connect(stickyHeader_, &QPushButton::clicked, this, [this] {
+        if (pinnedHeader_) { pinnedHeader_->click(); }
+    });
+    connect(scroll->verticalScrollBar(), &QScrollBar::valueChanged, this, &ReplicaListPage::updateStickyHeader);
+    scroll->viewport()->installEventFilter(this);
+    listHost->installEventFilter(this);
     layout->addWidget(scroll);
     refreshReplicaFilters();
 }
@@ -139,18 +148,16 @@ QList<QList<ReplicaRow *>> ReplicaListPage::replicaGroups() const
     QList<QList<ReplicaRow *>> groups;
     QHash<QString, qsizetype> groupIndices;
     for (const ReplicaId id : orderedIds_) {
+        auto *row = registry_.row(id);
+        if (!row) { continue; }
         const auto *window = registry_.window(id);
         QString key;
         if (window != nullptr && window->source().has_value()) {
             key = QStringLiteral("source:%1").arg(static_cast<qulonglong>(window->source()->hwnd));
         } else {
-            key = QStringLiteral("unbound:%1").arg(id);
+            key = QStringLiteral("offline:") + row->sourceTitle();
         }
 
-        auto *row = registry_.row(id);
-        if (row == nullptr) {
-            continue;
-        }
         const auto group = groupIndices.constFind(key);
         if (group == groupIndices.cend()) {
             groupIndices.insert(key, groups.size());
@@ -208,6 +215,7 @@ void ReplicaListPage::refreshReplicaGroups()
         return;
     }
     int matchingRowCount = 0;
+    groupHeaders_.clear();
     collapsedGroups_.clear();
     const auto groups = replicaGroups();
     int layoutIndex = 1;
@@ -246,13 +254,13 @@ void ReplicaListPage::refreshReplicaGroups()
             for (const auto id : std::as_const(members)) { collapsedGroups_.insert(id, members); }
             refreshCollapsedStatistics(members);
         }
-        const int representativeIndex = collapsed ? 0 : matchingRows.size() / 2;
+        groupHeaders_.append(matchingRows.first()->groupHeader());
         for (int index = 0; index < matchingRows.size(); ++index) {
             auto *row = matchingRows[index];
-            const bool representative = index == representativeIndex;
+            const bool representative = index == 0;
             row->setCollapsedMembers(collapsed && representative ? matchingRows : QList<ReplicaRow *>{});
             row->setVisible(!collapsed || representative);
-            row->setGroupPresentation(index, matchingRows.size(), representative);
+            row->setGroupPresentation(representative, matchingRows.size());
         }
     }
     synchronizingReplicaGroupCollapse_ = false;
@@ -261,7 +269,7 @@ void ReplicaListPage::refreshReplicaGroups()
                                     : QStringLiteral("没有符合筛选条件的小窗"));
     emptyState_->setVisible(noReplicas || matchingRowCount == 0);
     refreshReplicaListSize();
-    QTimer::singleShot(0, this, &ReplicaListPage::refreshReplicaGroupBars);
+    updateStickyHeader();
 }
 bool ReplicaListPage::matchesCurrentFilters(const ReplicaRow *row) const
 {
@@ -334,43 +342,43 @@ void ReplicaListPage::refreshReplicaFilters()
         selectedRegion.isEmpty() ? 0 : regionFilterCombo_->findData(selectedRegion);
     regionFilterCombo_->setCurrentIndex(regionIndex >= 0 ? regionIndex : 0);
 }
-void ReplicaListPage::refreshReplicaGroupBars()
+bool ReplicaListPage::eventFilter(QObject *watched, QEvent *event)
 {
-    qDeleteAll(replicaGroupBars_);
-    replicaGroupBars_.clear();
-    if (listScroll_ == nullptr || listScroll_->widget() == nullptr) {
+    if (event->type() == QEvent::LayoutRequest && watched == listScroll_->widget()) {
+        listLayout_->activate();
+        updateStickyHeader();
+    } else if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
+        updateStickyHeader();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ReplicaListPage::updateStickyHeader()
+{
+    auto *viewport = listScroll_->viewport();
+    QPushButton *current = nullptr;
+    int top = 0;
+    for (const auto &header : std::as_const(groupHeaders_)) {
+        if (!header || !header->isVisibleTo(viewport)) { continue; }
+        const int y = header->mapTo(viewport, QPoint{}).y();
+        if (y >= 0) {
+            if (current) { top = qMin(0, y - current->height()); }
+            break;
+        }
+        current = header;
+    }
+    pinnedHeader_ = current;
+    if (!current) {
+        stickyHeader_->hide();
         return;
     }
-    auto *host = listScroll_->widget();
-    for (const auto &group : replicaGroups()) {
-        if (group.size() < 2) {
-            continue;
-        }
-        ReplicaRow *firstVisible = nullptr;
-        ReplicaRow *lastVisible = nullptr;
-        for (auto *row : group) {
-            if (!row->isHidden()) {
-                if (firstVisible == nullptr) {
-                    firstVisible = row;
-                }
-                lastVisible = row;
-            }
-        }
-        if (firstVisible == nullptr || lastVisible == nullptr) {
-            continue;
-        }
-        auto *bar = new QFrame(host);
-        bar->setObjectName(QStringLiteral("sourceGroupBar"));
-        bar->setAttribute(Qt::WA_TransparentForMouseEvents);
-        const QRect firstGeometry = firstVisible->geometry();
-        const QRect lastGeometry = lastVisible->geometry();
-        bar->setGeometry(firstGeometry.left() + 15, firstGeometry.top(), 4,
-                         lastGeometry.bottom() - firstGeometry.top() + 1);
-        bar->show();
-        bar->raise();
-        replicaGroupBars_.append(bar);
-    }
+    stickyHeader_->setText(current->text());
+    stickyHeader_->setGeometry(current->mapTo(viewport, QPoint{}).x(), top,
+                               current->width(), current->height());
+    stickyHeader_->show();
+    stickyHeader_->raise();
 }
+
 void ReplicaListPage::synchronizeReplicaGroupCollapse(ReplicaId id, bool collapsed)
 {
     if (synchronizingReplicaGroupCollapse_) {
@@ -425,6 +433,10 @@ QList<ReplicaRow *> ReplicaListPage::orderedRows() const
 }
 void ReplicaListPage::addRow(ReplicaRow *row)
 {
+    connect(row, &ReplicaRow::savedSourceTitleChanged, this, [this] {
+        refreshReplicaFilters();
+        refreshReplicaGroups();
+    });
     connect(row, &ReplicaRow::samplingActiveChanged, this, [this, id = row->replicaId()] {
         refreshCollapsedStatistics(collapsedGroups_.value(id));
     });

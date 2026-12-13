@@ -4,6 +4,7 @@
 
 #include <QWidget>
 #include <QHash>
+#include <QPointer>
 #include "features/replica/replica_manager.h"
 #include "features/replica_list/statistics_workload_estimator.h"
 #include "ui/replica_registry.h"
@@ -11,7 +12,7 @@ class ReplicaRow;
 class QLabel;
 class QComboBox;
 class QCheckBox;
-class QFrame;
+class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 class ReplicaListPage final : public QWidget
@@ -28,7 +29,6 @@ class ReplicaListPage final : public QWidget
     void setSizeLocked(bool locked);
     void refreshReplicaGroups();
     void refreshReplicaFilters();
-    void refreshReplicaGroupBars();
     void refreshReplicaListSize();
     void synchronizeReplicaGroupCollapse(ReplicaId id, bool collapsed);
   signals:
@@ -36,7 +36,11 @@ class ReplicaListPage final : public QWidget
     void sizeLockChanged(bool locked);
     void persistRequested();
 
+  protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
   private:
+    void updateStickyHeader();
     QList<QList<ReplicaRow *>> replicaGroups() const;
     QList<ReplicaRow *> orderedRows() const;
     bool matchesCurrentFilters(const ReplicaRow *row) const;
@@ -51,6 +55,8 @@ class ReplicaListPage final : public QWidget
     QComboBox *sourceFilterCombo_{};
     QComboBox *regionFilterCombo_{};
     QCheckBox *lockReplicaSizeCheckBox_{};
-    QList<QFrame *> replicaGroupBars_;
+    QList<QPointer<QPushButton>> groupHeaders_;
+    QPointer<QPushButton> pinnedHeader_;
+    QPushButton *stickyHeader_{};
     bool synchronizingReplicaGroupCollapse_{};
 };

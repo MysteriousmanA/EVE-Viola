@@ -255,29 +255,21 @@ QFrame#replicaRow {
     border: 1px solid @subtleBorder@;
     border-radius: 7px;
 }
-QWidget#sourceWindowCell {
-    background: @field@;
-    border-radius: 6px;
-}
-QWidget#sourceWindowCell[grouped="true"] {
+QPushButton[roleHeader="true"] {
     background: @tint@;
-}
-QLabel#sourceWindowLabel {
-    color: @accentText@;
+    color: @heading@;
+    border: 1px solid @accentEdge@;
+    border-left: 4px solid @accentEdge@;
+    border-radius: 4px;
+    padding: 5px 10px;
+    text-align: left;
     font-weight: 700;
 }
-QLabel#sourceGroupCount {
-    color: @accentText@;
-    font-size: 12px;
-}
+QPushButton[roleHeader="true"]:hover { background: @selection@; }
+QLabel#replicaRegionName { color: @heading@; font-weight: 650; }
 QLabel#replicaPerformanceEstimate {
     color: @muted@;
     font-size: 12px;
-}
-QFrame#sourceGroupBar {
-    background: @accentEdge@;
-    border: none;
-    border-radius: 2px;
 }
 QLabel#replicaBadge {
     background: @tint@;

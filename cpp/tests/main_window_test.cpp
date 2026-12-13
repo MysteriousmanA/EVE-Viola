@@ -3573,8 +3573,10 @@ private slots:
         auto* status = row.findChild<QLabel*>(QStringLiteral("statisticsStatus"));
         QVERIFY(status && status->isVisible());
         QCOMPARE(status->text(), QStringLiteral("未统计"));
-        QVERIFY(status->geometry().left() > interval->geometry().right());
-        QCOMPARE(status->geometry().center().y(), interval->geometry().center().y());
+        QVERIFY(!interval->isVisible());
+        row.findChild<QPushButton*>(QStringLiteral("replicaDetailsToggle"))->click();
+        QVERIFY(interval->isVisible());
+        QVERIFY(status->isVisible());
         QCOMPARE(interval->count(), 19);
         QCOMPARE(interval->itemText(0), QStringLiteral("不统计"));
         QCOMPARE(interval->itemData(0).toInt(), 0);
@@ -5752,31 +5754,14 @@ private slots:
 
         const auto rows = manager.replicaRows();
         QCOMPARE(rows.size(), 4);
-        int visibleSourceCells = 0;
-        for (int index = 0; index < 2; ++index) {
-            auto* details = rows[index]->findChild<QWidget*>(
-                QStringLiteral("sourceWindowDetails"));
-            QVERIFY(details != nullptr);
-            visibleSourceCells += !details->isHidden();
-        }
-        QCOMPARE(visibleSourceCells, 1);
-        auto* groupCount = rows[1]->findChild<QLabel*>(QStringLiteral("sourceGroupCount"));
-        QVERIFY(groupCount != nullptr);
-        QCOMPARE(groupCount->text(), QStringLiteral("3 个小窗"));
-        QVERIFY(!groupCount->isHidden());
-        QCOMPARE(rows[1]->sourceCombo()->currentText(), QStringLiteral("Alpha"));
-        auto* expandedSourceCell = rows[1]->findChild<QWidget*>(
-            QStringLiteral("sourceWindowCell"));
-        QVERIFY(expandedSourceCell != nullptr);
-        QCOMPARE(expandedSourceCell->minimumWidth(), 190);
-        QCOMPARE(expandedSourceCell->maximumWidth(), 190);
-        QCOMPARE(
-            manager.findChildren<QFrame*>(QStringLiteral("sourceGroupBar")).size(),
-            1);
-
-        auto* collapseButton = rows[1]->findChild<QPushButton*>(
-            QStringLiteral("collapseReplica"));
-        QVERIFY(collapseButton != nullptr);
+        auto* collapseButton = rows[0]->groupHeader();
+        QVERIFY(!collapseButton->isHidden());
+        QVERIFY(collapseButton->text().contains(QStringLiteral("Alpha")));
+        QVERIFY(collapseButton->text().contains(QStringLiteral("3 个小窗")));
+        QVERIFY(rows[1]->groupHeader()->isHidden());
+        QVERIFY(rows[3]->groupHeader()->isHidden());
+        QVERIFY(!rows[2]->groupHeader()->isHidden());
+        QVERIFY(rows[2]->groupHeader()->text().contains(QStringLiteral("Beta")));
         collapseButton->click();
         QCoreApplication::processEvents();
         QVERIFY(rows[0]->collapsed());
@@ -5784,11 +5769,6 @@ private slots:
         QCOMPARE(static_cast<int>(!rows[0]->isHidden()) + static_cast<int>(!rows[1]->isHidden()), 1);
 
         auto* visibleRow = rows[0]->isHidden() ? rows[1] : rows[0];
-        auto* collapsedSummary = visibleRow->findChild<QWidget*>(
-            QStringLiteral("sourceWindowDetails"));
-        QVERIFY(collapsedSummary != nullptr);
-        QCOMPARE(collapsedSummary->minimumWidth(), 380);
-        QCOMPARE(collapsedSummary->maximumWidth(), 380);
         auto* status = visibleRow->findChild<QLabel*>(QStringLiteral("collapsedStatisticsStatus"));
         QVERIFY(status && !status->isHidden());
         QCOMPARE(status->text(), QStringLiteral("未统计"));
@@ -5809,9 +5789,6 @@ private slots:
         QCOMPARE(rows[1]->sourceCombo()->currentText(), QStringLiteral("Alpha"));
         rows[1]->setSourceOptions({});
         QCOMPARE(rows[1]->sourceCombo()->currentText(), QStringLiteral("Alpha"));
-        auto* expandedSummary = rows[1]->findChild<QWidget*>(
-            QStringLiteral("sourceWindowDetails"));
-        QVERIFY(expandedSummary->maximumWidth() > 380);
 
         rows[3]->reorderRequested(fourth->replicaId(), third->replicaId(), false);
         QCoreApplication::processEvents();
@@ -5819,17 +5796,48 @@ private slots:
         QCOMPARE(regrouped[0]->replicaId(), first->replicaId());
         QCOMPARE(regrouped[1]->replicaId(), second->replicaId());
         QCOMPARE(regrouped[2]->replicaId(), fourth->replicaId());
-        int sourceCellsInThreeMemberGroup = 0;
-        for (int index = 0; index < 3; ++index) {
-            auto* details = regrouped[index]->findChild<QWidget*>(
-                QStringLiteral("sourceWindowDetails"));
-            sourceCellsInThreeMemberGroup += !details->isHidden();
-        }
-        QCOMPARE(sourceCellsInThreeMemberGroup, 1);
-        auto* threeCount = regrouped[1]->findChild<QLabel*>(
-            QStringLiteral("sourceGroupCount"));
-        QCOMPARE(threeCount->text(), QStringLiteral("3 个小窗"));
-        QVERIFY(!threeCount->isHidden());
+        QVERIFY(!regrouped[0]->groupHeader()->isHidden());
+        QVERIFY(regrouped[1]->groupHeader()->isHidden());
+        QVERIFY(regrouped[2]->groupHeader()->isHidden());
+        QVERIFY(regrouped[0]->groupHeader()->text().contains(QStringLiteral("3 个小窗")));
+
+        auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("replicaListScroll"));
+        auto* sticky = manager.findChild<QPushButton*>(QStringLiteral("stickyRoleHeader"));
+        QVERIFY(scroll && sticky);
+        manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->setCurrentIndex(1);
+        const RegionPreset shield{QStringLiteral("护盾条"), QRect(12, 28, 120, 16)};
+        const RegionPreset local{QStringLiteral("本地频道"), QRect(200, 60, 140, 80)};
+        const RegionPreset overview{QStringLiteral("总览区"), QRect(80, 10, 160, 60)};
+        for (auto* row : rows) { row->setRegionPresets({shield, local, overview}); }
+        rows[0]->setCurrentRegion(shield.region);
+        rows[1]->setCurrentRegion(local.region);
+        rows[2]->setCurrentRegion(shield.region);
+        rows[3]->setCurrentRegion(overview.region);
+        rows[0]->setSamplingActive(true);
+        rows[0]->setStatisticsColors({{QStringLiteral("红色")}});
+        rows[0]->setPixelStatistics(12, 0);
+        QCOMPARE(rows[0]->findChild<QLabel*>(QStringLiteral("replicaRegionName"))->text(), shield.name);
+        QCOMPARE(rows[2]->findChild<QLabel*>(QStringLiteral("replicaRegionName"))->text(), shield.name);
+        manager.setStyleSheet(appStyleSheet(AppTheme::White));
+        QCoreApplication::processEvents();
+        scroll->setFixedHeight(140);
+        rows[2]->findChild<QPushButton*>(QStringLiteral("replicaDetailsToggle"))->click();
+        QCoreApplication::processEvents();
+        auto* bar = scroll->verticalScrollBar();
+        auto* betaHeader = rows[2]->groupHeader();
+        const int betaTop = betaHeader->mapTo(scroll->widget(), QPoint{}).y();
+        bar->setValue(betaTop - betaHeader->height() / 2);
+        QTRY_VERIFY(sticky->isVisible());
+        QCOMPARE(sticky->text(), collapseButton->text());
+        QCOMPARE(sticky->geometry().bottom() + 1, betaHeader->mapTo(scroll->viewport(), QPoint{}).y());
+        bar->setValue(betaTop + 6);
+        QTRY_COMPARE(sticky->text(), betaHeader->text());
+        QCOMPARE(sticky->y(), 0);
+        sticky->click();
+        QVERIFY(rows[2]->collapsed());
+        QVERIFY(!rows[0]->collapsed());
+        bar->setValue(0);
+        QTRY_VERIFY(!sticky->isVisible());
     }
 
     void replicaRowRenamesSwitchesAndListsPresets()
@@ -6505,6 +6513,7 @@ private slots:
         NativeGateway gateway(functions());
         MainWindow manager(gateway, freshConfigPath());
         manager.show();
+        manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->setCurrentIndex(1);
         auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("replicaListScroll"));
         QVERIFY(scroll != nullptr);
 
@@ -6512,7 +6521,7 @@ private slots:
             static_cast<void>(manager.createReplica());
         }
         QCoreApplication::processEvents();
-        manager.resize(manager.width(), 500);
+        scroll->setFixedHeight(240);
         QCoreApplication::processEvents();
 
         QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
@@ -6536,9 +6545,11 @@ private slots:
 
         auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("replicaListScroll"));
         QVERIFY(scroll != nullptr);
-        QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->setFixedHeight(290);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
 
         auto* row = manager.replicaRows().first();
+        row->findChild<QPushButton*>(QStringLiteral("replicaDetailsToggle"))->click();
         row->setSourceOptions({
             WindowInfo{1, QStringLiteral("EVE - Alpha")},
             WindowInfo{2, QStringLiteral("EVE - Beta")},
@@ -7198,15 +7209,18 @@ private slots:
         NativeGateway gateway(functions());
         MainWindow manager(gateway, freshConfigPath());
         manager.show();
+        manager.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->setCurrentIndex(1);
         for (int index = 0; index < 10; ++index) {
             static_cast<void>(manager.createReplica());
         }
         QCoreApplication::processEvents();
         auto* scroll = manager.findChild<QScrollArea*>(QStringLiteral("replicaListScroll"));
         QVERIFY(scroll != nullptr);
-        QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->setFixedHeight(270);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
 
         auto* firstRow = manager.replicaRows().first();
+        firstRow->findChild<QPushButton*>(QStringLiteral("replicaDetailsToggle"))->click();
         auto* copyButton = firstRow->findChild<QPushButton*>(QStringLiteral("copyReplica"));
         QVERIFY(copyButton != nullptr);
         QTest::mouseClick(copyButton, Qt::LeftButton);
@@ -7234,18 +7248,22 @@ private slots:
         auto* closeButton = row.findChild<QPushButton*>(QStringLiteral("closeButton"));
         QVERIFY(sourceCombo != nullptr && closeButton != nullptr);
         QVERIFY(!row.collapsed());
+        auto* details = row.findChild<QPushButton*>(QStringLiteral("replicaDetailsToggle"));
+        QVERIFY(details);
+        QVERIFY(!sourceCombo->isVisibleTo(&row));
+        const int compactHeight = row.sizeHint().height();
+        details->click();
+        QVERIFY(row.sizeHint().height() > compactHeight);
         QVERIFY(sourceCombo->isVisibleTo(&row));
         QVERIFY(closeButton->isVisibleTo(&row));
 
         QTest::mouseClick(collapseButton, Qt::LeftButton);
         QVERIFY(row.collapsed());
-        QCOMPARE(collapseButton->text(), QStringLiteral("展开"));
-        QVERIFY(sourceCombo->isVisibleTo(&row));
+        QVERIFY(!sourceCombo->isVisibleTo(&row));
         QVERIFY(!closeButton->isVisibleTo(&row));
 
         QTest::mouseClick(collapseButton, Qt::LeftButton);
         QVERIFY(!row.collapsed());
-        QCOMPARE(collapseButton->text(), QStringLiteral("折叠"));
         QVERIFY(sourceCombo->isVisibleTo(&row));
     }
 
@@ -7257,7 +7275,7 @@ private slots:
         JsonConfigStore store(path);
         AppConfig config;
         config.replicas.append({
-            QStringLiteral("EVE - Alpha"),
+            QStringLiteral("EVE - Offline Pilot"),
             QRect{},
             1000,
             {0, 0},
@@ -7280,6 +7298,7 @@ private slots:
 
         QCOMPARE(manager.activeReplicaCount(), std::size_t{1});
         QVERIFY(manager.replicaRows().first()->collapsed());
+        QVERIFY(manager.replicaRows().first()->groupHeader()->text().contains(QStringLiteral("Offline Pilot")));
     }
 
     void keepInTrayOptionPersistsAndRestores()
