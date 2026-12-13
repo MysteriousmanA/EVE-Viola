@@ -16,7 +16,7 @@ void MainWindow::initializeReplicaOverlapOrder()
 
 void MainWindow::scheduleReplicaOverlapOrder()
 {
-    if (!closing_ && replicaOverlapOrderTimer_ != nullptr) {
+    if (!shutdown_.closing() && replicaOverlapOrderTimer_ != nullptr) {
         replicaOverlapOrderTimer_->start();
     }
 }

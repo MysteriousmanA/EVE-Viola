@@ -27,7 +27,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
     const QString sourceTitle = selectedReplica->source()->title;
     QList<WindowInfo> availableWindows;
     try {
-        availableWindows = windowCatalog_->windows();
+        availableWindows = services_.catalog.windows();
     } catch (const NativeException& error) {
         QMessageBox::warning(
             this,
@@ -148,7 +148,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
     }
 
     try {
-        availableWindows = windowCatalog_->windows();
+        availableWindows = services_.catalog.windows();
     } catch (const NativeException& error) {
         QMessageBox::warning(
             this,
@@ -171,7 +171,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
     for (const auto* replica : replicaWindows()) {
         if (const auto& source = replica->source()) {
             const auto replicaId = replica->replicaId();
-            entries.append({replicaId, source->hwnd, replicaController_.desiredConfig(replicaId),
+            entries.append({replicaId, source->hwnd, services_.replicas.desiredConfig(replicaId),
                 replica->capturedRegion()});
         }
     }
@@ -184,7 +184,7 @@ void MainWindow::showSyncReplicasDialog(ReplicaId id)
         closeReplica(replicaId);
     }
     for (const auto& config : plan.replicasToCreate) {
-        replicaRestore_->restoreReplica(config, availableWindows, &*currentTarget, true);
+        services_.restore.restoreReplica(config, availableWindows, &*currentTarget, true);
     }
     refreshReplicaFilters();
     refreshReplicaGroups();

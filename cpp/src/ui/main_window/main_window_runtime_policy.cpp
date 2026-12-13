@@ -7,20 +7,20 @@
 
 void MainWindow::setDesktopPetMode(DesktopPetMode mode)
 {
-    if (!isValidDesktopPetMode(mode) || runtimePolicy_.desktopPetMode == mode) { return; }
-    const auto previous = runtimePolicy_.desktopPetMode;
-    runtimePolicy_.desktopPetMode = mode;
+    if (!isValidDesktopPetMode(mode) || services_.policy.desktopPetMode == mode) { return; }
+    const auto previous = services_.policy.desktopPetMode;
+    services_.policy.desktopPetMode = mode;
     if (previous.showReplicas != mode.showReplicas) {
         applyRuntimePolicy();
     } else if (previous.monitorsRules() != mode.monitorsRules()
                || previous.executesRules() != mode.executesRules()
                || previous.allowsAutomaticActivation() != mode.allowsAutomaticActivation()) {
         // Reapplying saved visibility here could hide a popup still waiting for a click.
-        windowColorLogicRuntime_->setMode(mode);
+        services_.colorRuntime.setMode(mode);
         for (auto* window : registry().windows()) {
             window->setDesktopPetMode(mode);
-            window->setAutomaticActivationEnabled(runtimePolicy_.automaticActivation(
-                config_.activateSourceOnColorLogicTrigger));
+            window->setAutomaticActivationEnabled(services_.policy.automaticActivation(
+                services_.config.activateSourceOnColorLogicTrigger));
         }
     }
     if (previous.id != mode.id) {
@@ -30,25 +30,25 @@ void MainWindow::setDesktopPetMode(DesktopPetMode mode)
 
 void MainWindow::applyRuntimePolicy()
 {
-    windowColorLogicRuntime_->setMode(runtimePolicy_.desktopPetMode);
+    services_.colorRuntime.setMode(services_.policy.desktopPetMode);
     if (pagePartitionPage_) {
-        pagePartitionPage_->setFishModeSuppressed(runtimePolicy_.presentationSuppressed());
-        pagePartitionPage_->setCaptureOverlaySuppressed(runtimePolicy_.regionCapture);
+        pagePartitionPage_->setFishModeSuppressed(services_.policy.presentationSuppressed());
+        pagePartitionPage_->setCaptureOverlaySuppressed(services_.policy.regionCapture);
     }
-    const bool suppressed = runtimePolicy_.presentationSuppressed() || runtimePolicy_.regionCapture;
+    const bool suppressed = services_.policy.presentationSuppressed() || services_.policy.regionCapture;
     for (auto* window : registry().windows()) {
         const auto id = window->replicaId();
         if (suppressed && !suppressedWindowStates_.contains(id)) {
             suppressedWindowStates_.insert(id, window->windowState());
         }
         window->setPresentationSuppressed(suppressed);
-        window->setDesktopPetMode(runtimePolicy_.desktopPetMode);
-        window->setAutomaticActivationEnabled(runtimePolicy_.automaticActivation(
-            config_.activateSourceOnColorLogicTrigger));
+        window->setDesktopPetMode(services_.policy.desktopPetMode);
+        window->setAutomaticActivationEnabled(services_.policy.automaticActivation(
+            services_.config.activateSourceOnColorLogicTrigger));
         if (!suppressed && suppressedWindowStates_.contains(id)) {
             window->setWindowState(suppressedWindowStates_.take(id));
         }
-        if (runtimePolicy_.replicaVisible(replicaController_.desiredConfig(id).visible)) {
+        if (services_.policy.replicaVisible(services_.replicas.desiredConfig(id).visible)) {
             window->show();
         } else {
             window->hide();

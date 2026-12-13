@@ -335,6 +335,11 @@ QFuture<std::optional<NativeException>> NativeGateway::activateWindowAsync(std::
 
 NativeGateway::~NativeGateway() = default;
 
+QSize NativeGateway::clientSize(std::uintptr_t hwnd) const
+{
+    return functions_.clientSize ? functions_.clientSize(hwnd) : QSize{};
+}
+
 QImage NativeGateway::captureWindow(std::uintptr_t hwnd) const
 {
     const PerformanceScope timing("capture.freeze_total", hwnd);

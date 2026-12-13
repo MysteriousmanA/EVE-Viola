@@ -46,11 +46,13 @@ void ReplicaWindow::paintEvent(QPaintEvent* event)
             painter.drawRect(selection.adjusted(0, 0, -1, -1));
         }
 
+        const QString hint = QStringLiteral("拖动框选区域，回车确认，Esc 取消");
+        const QRect area = rect().adjusted(8, 8, -8, -8);
+        const int flags = Qt::AlignTop | Qt::AlignLeft | Qt::TextWordWrap;
+        const QRect textBounds = painter.boundingRect(area, flags, hint).intersected(area);
+        painter.fillRect(textBounds.adjusted(-4, -2, 4, 2), QColor(12, 29, 39, 230));
         painter.setPen(Qt::white);
-        painter.drawText(
-            rect().adjusted(8, 8, -8, -8),
-            Qt::AlignTop | Qt::AlignLeft,
-            QStringLiteral("拖动框选区域，回车确认，Esc 取消"));
+        painter.drawText(area, flags, hint);
     }
 
     QColor border = borderColor_;

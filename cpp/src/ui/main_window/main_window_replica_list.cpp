@@ -33,13 +33,13 @@ QString layoutGroupKey(const ReplicaRow& row, const ReplicaWindow& window)
 
 void MainWindow::previewReplicaLayout()
 {
-    if (replicaRestore_->inProgress()) {
+    if (services_.restore.inProgress()) {
         statusBar()->showMessage(QStringLiteral("请等待小窗恢复完成后再整理。"), 4000);
         return;
     }
     const auto visibleGroups = [this] {
         QHash<QScreen*, QMap<QString, QList<LayoutMember>>> groups;
-        for (const auto id : replicaController_.ids()) {
+        for (const auto id : services_.replicas.ids()) {
             const auto* window = registry().window(id);
             const auto* row = registry().row(id);
             if (!window || !row || window->isClosing() || !window->isVisible() || window->isMinimized()) {
@@ -94,7 +94,7 @@ void MainWindow::previewReplicaLayout()
         }
     }
     const auto apply = [this, visibleGroups, groups, ids](const ReplicaLayout& targets) {
-        if (closing_ || replicaRestore_->inProgress() || visibleGroups() != groups) {
+        if (shutdown_.closing() || services_.restore.inProgress() || visibleGroups() != groups) {
             statusBar()->showMessage(QStringLiteral("小窗已变化，请重新预览布局。"), 4000);
             return;
         }
@@ -114,26 +114,26 @@ void MainWindow::previewReplicaLayout()
 
 void MainWindow::reorderReplicaRow(ReplicaId sourceId, ReplicaId targetId, bool insertAfter)
 {
-    if (!replicaController_.reorder(sourceId, targetId, insertAfter)) { return; }
+    if (!services_.replicas.reorder(sourceId, targetId, insertAfter)) { return; }
     refreshReplicaGroups();
     schedulePersistReplicas();
 }
 
 QWidget* MainWindow::buildReplicaListPage()
 {
-    replicaListPage_ = new ReplicaListPage([statistics = statisticsCoordinator_](std::uintptr_t hwnd) {
+    replicaListPage_ = new ReplicaListPage([statistics = &services_.statistics](std::uintptr_t hwnd) {
         return statistics->estimateSourceWorkload(hwnd);
     });
-    connect(statisticsCoordinator_, &StatisticsCoordinator::workloadChanged,
+    connect(&services_.statistics, &StatisticsCoordinator::workloadChanged,
         replicaListPage_, &ReplicaListPage::refreshSourceWorkload);
     connect(replicaListPage_, &ReplicaListPage::persistRequested, this, &MainWindow::schedulePersistReplicas);
     connect(replicaListPage_, &ReplicaListPage::optimizeLayoutRequested, this, &MainWindow::previewReplicaLayout);
     connect(replicaListPage_, &ReplicaListPage::sizeLockChanged, this, [this](bool locked) {
-        config_.lockReplicaSize = locked;
-        config_.lockedReplicaSizeIds.clear();
+        services_.config.lockReplicaSize = locked;
+        services_.config.lockedReplicaSizeIds.clear();
         if (locked) {
-            for (const auto& replica : replicaController_.snapshot()) {
-                config_.lockedReplicaSizeIds.insert(replica.id);
+            for (const auto& replica : services_.replicas.snapshot()) {
+                services_.config.lockedReplicaSizeIds.insert(replica.id);
             }
         }
         for (auto* window : registry().windows()) { window->setWheelZoomLocked(locked); }
@@ -144,13 +144,13 @@ QWidget* MainWindow::buildReplicaListPage()
 
 void MainWindow::refreshReplicaGroups()
 {
-    replicaListPage_->setEntries(replicaController_.ids(), registry());
+    replicaListPage_->setEntries(services_.replicas.ids(), registry());
     replicaListPage_->refreshReplicaGroups();
 }
 
 void MainWindow::refreshReplicaFilters()
 {
-    replicaListPage_->setEntries(replicaController_.ids(), registry());
+    replicaListPage_->setEntries(services_.replicas.ids(), registry());
     replicaListPage_->refreshReplicaFilters();
 }
 
@@ -158,6 +158,6 @@ void MainWindow::refreshReplicaListSize() { replicaListPage_->refreshReplicaList
 
 void MainWindow::synchronizeReplicaGroupCollapse(ReplicaId id, bool collapsed)
 {
-    replicaListPage_->setEntries(replicaController_.ids(), registry());
+    replicaListPage_->setEntries(services_.replicas.ids(), registry());
     replicaListPage_->synchronizeReplicaGroupCollapse(id, collapsed);
 }

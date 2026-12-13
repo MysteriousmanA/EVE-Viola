@@ -63,6 +63,7 @@ public:
         std::uintptr_t destinationHwnd,
         std::uintptr_t sourceHwnd) const;
     void resumeThumbnailSource(std::uintptr_t hwnd) const;
+    [[nodiscard]] QSize clientSize(std::uintptr_t hwnd) const;
     std::uintptr_t activateWindow(std::uintptr_t hwnd) const;
     [[nodiscard]] QFuture<std::optional<NativeException>> activateWindowAsync(std::uintptr_t hwnd);
     [[nodiscard]] QImage captureWindow(std::uintptr_t hwnd) const;

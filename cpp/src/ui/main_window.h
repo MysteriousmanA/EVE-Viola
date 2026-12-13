@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 
 #include <QHash>
 #include <QJsonObject>
@@ -14,23 +13,9 @@
 #include <QSize>
 #include <QString>
 
-#include "config/app_config.h"
-#include "runtime/audio_feedback_manager.h"
-#include "platform/native_gateway.h"
-#include "features/replica/replica_manager.h"
-#include "features/replica/replica_controller.h"
-#include "runtime/runtime_policy.h"
-#include "features/replica/statistics_coordinator.h"
-#include "ui/configuration_persistence_coordinator.h"
-#include "ui/replica_registry.h"
+#include "app/application_services.h"
+#include "app/application_shutdown.h"
 
-class AccountSwitchController;
-class ActivationCoordinator;
-class RegionCaptureController;
-class ReplicaRestoreCoordinator;
-class ReplicaLifecycleCoordinator;
-class WindowCatalog;
-struct WindowSnapshot;
 class FrontmostWindowMonitor;
 class QLabel;
 class QFrame;
@@ -56,15 +41,12 @@ class ReplicaListPage;
 class RegionPresetPage;
 class RegionPresetController;
 enum class RegionPresetEdit;
-class ColorLogicCoordinator;
-class WindowColorLogicRuntime;
 class QuickSwitchPage;
 class QuickFunctionKeysPage;
 class QuickSwitchController;
 class PagePartitionPage;
 class ExpeditionTimingPage;
 class DesktopPetPage;
-class QuickSwitchService;
 class ScreenRegionCaptureOverlay;
 
 class MainWindow final : public QMainWindow {
@@ -92,18 +74,15 @@ protected:
 
 private:
     void showConfigurationLoadWarning(const QString& loadError);
-    void initializeAccountSwitchController();
-    void initializeRegionCaptureController();
+    void prepareWindow();
     void connectWindowCatalogSignals();
     void connectStatisticsShutdown();
-    void connectQuickSwitchSignals();
     void buildWindowLayout();
     void restoreWindowPlacement();
     void trackPlacementScreen(QScreen* screen);
     void saveWindowPlacement();
     void connectPersistenceWarnings();
     void initializeReplicaOverlapOrder();
-    void startQuickSwitch();
 
     [[nodiscard]] const ReplicaRegistry& registry() const noexcept;
     void presentReplica(ReplicaWindow* window, ReplicaRow* row, const QList<WindowInfo>& sourceOptions);
@@ -111,7 +90,6 @@ private:
     void closeReplica(ReplicaId id);
     void closeAllReplicas();
     void requestQuit();
-    [[noreturn]] void forceQuit();
     void refreshSummary();
     void updateFlashAggregate();
     [[nodiscard]] ReplicaConfig replicaConfigFor(
@@ -133,7 +111,6 @@ private:
     void setupGameRestoreMonitoring();
     void setupPagePartitionEveMonitoring();
     void refreshPagePartitionWindows(const WindowSnapshot& snapshot);
-    void restoreWorkspace(bool rebuild);
     void applyWindowSnapshot(const WindowSnapshot& snapshot);
     [[nodiscard]] QWidget* buildHomePage();
     [[nodiscard]] QWidget* buildReplicaListPage();
@@ -152,19 +129,9 @@ private:
     void applyPresetEdit(const RegionPreset& preset, const QRect& previousMonitor, RegionPresetEdit edit);
     void persistConfiguration();
 
-    NativeGateway& gateway_;
-    std::unique_ptr<ActivationCoordinator> activation_;
-    WindowCatalog* windowCatalog_{};
-    AccountSwitchController* accountSwitchController_{};
-    RegionCaptureController* regionCaptureController_{};
-    StatisticsCoordinator* statisticsCoordinator_{};
-    AudioFeedbackManager* audioFeedbackManager_{};
-    WindowColorLogicRuntime* windowColorLogicRuntime_{};
-    ReplicaController replicaController_;
-    RuntimePolicy runtimePolicy_;
+    ApplicationServices services_;
+    ApplicationShutdown shutdown_;
     QJsonObject savedWindowPlacement_;
-    AppConfig config_;
-    ConfigurationPersistenceCoordinator persistence_;
     QHash<ReplicaId, Qt::WindowStates> suppressedWindowStates_;
     HomePage* homePage_{};
     HomeController* homeController_{};
@@ -175,14 +142,8 @@ private:
     PagePartitionPage* pagePartitionPage_{};
     FrontmostWindowMonitor* partitionWindowMonitor_{};
     DesktopPetPage* desktopPetPage_{};
-    std::unique_ptr<QuickSwitchService> quickSwitchService_;
     QTimer* replicaOverlapOrderTimer_{};
     QTabWidget* mainTabs_{};
     QSystemTrayIcon* trayIcon_{};
     QMenu* trayMenu_{};
-    bool quitRequested_{false};
-    bool closing_{false};
-    std::unique_ptr<ReplicaLifecycleCoordinator> replicaLifecycle_;
-    std::unique_ptr<ReplicaRestoreCoordinator> replicaRestore_;
-    std::unique_ptr<ColorLogicCoordinator> colorLogic_;
 };

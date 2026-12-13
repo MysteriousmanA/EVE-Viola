@@ -227,8 +227,8 @@ void MainWindow::buildWindowLayout()
     tabs->addTab(buildHomePage(), QStringLiteral("首页"));
     tabs->addTab(buildReplicaListPage(), QStringLiteral("小窗列表"));
     tabs->addTab(buildRegionPresetPage(), QStringLiteral("区域预设"));
-    tabs->addTab(colorLogic_->buildRulePage(this), QStringLiteral("图色逻辑"));
-    tabs->addTab(colorLogic_->buildLogicListPage(), QStringLiteral("逻辑列表"));
+    tabs->addTab(services_.colorLogic.buildRulePage(this), QStringLiteral("图色逻辑"));
+    tabs->addTab(services_.colorLogic.buildLogicListPage(), QStringLiteral("逻辑列表"));
     auto* switching = new QuickSwitchPage;
     auto* functions = new QuickFunctionKeysPage;
     connectQuickSwitchPages(*switching, *functions);
@@ -267,7 +267,7 @@ void MainWindow::buildWindowLayout()
     // Mouse activation must not trigger a focused editor's save-on-blur handler.
     forceQuitButton->setFocusPolicy(Qt::TabFocus);
     forceQuitButton->setToolTip(QStringLiteral("按下即结束本程序和所有小窗，不保存配置，不等待后台任务。"));
-    connect(forceQuitButton, &QPushButton::pressed, this, &MainWindow::forceQuit);
+    connect(forceQuitButton, &QPushButton::pressed, this, &ApplicationShutdown::forceQuit);
     bottomLayout->addWidget(forceQuitButton);
     bottomLayout->addStretch(1);
     outer->addWidget(bottomBar, 0);

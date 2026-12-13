@@ -13,17 +13,17 @@
 
 const ReplicaRegistry& MainWindow::registry() const noexcept
 {
-    return replicaLifecycle_->registry();
+    return services_.workspace.registry();
 }
 
 ReplicaWindow* MainWindow::createReplica()
 {
     QList<WindowInfo> sourceOptions;
     try {
-        sourceOptions = windowCatalog_->windows();
+        sourceOptions = services_.catalog.windows();
     } catch (const NativeException&) {
     }
-    return replicaLifecycle_->create(sourceOptions);
+    return services_.workspace.create(sourceOptions);
 }
 
 void MainWindow::presentReplica(ReplicaWindow* createdWindow, ReplicaRow* row,
@@ -31,22 +31,22 @@ void MainWindow::presentReplica(ReplicaWindow* createdWindow, ReplicaRow* row,
 {
     const auto id = createdWindow->replicaId();
     createdWindow->setGlobalColorLogicManaged(true);
-    createdWindow->setDesktopPetMode(runtimePolicy_.desktopPetMode);
+    createdWindow->setDesktopPetMode(services_.policy.desktopPetMode);
     createdWindow->setPresentationSuppressed(
-        runtimePolicy_.presentationSuppressed() || runtimePolicy_.regionCapture);
-    createdWindow->setRegionPresets(config_.regionPresets);
-    createdWindow->setColorRules(config_.colorRules);
+        services_.policy.presentationSuppressed() || services_.policy.regionCapture);
+    createdWindow->setRegionPresets(services_.config.regionPresets);
+    createdWindow->setColorRules(services_.config.colorRules);
     createdWindow->setAutomaticActivationEnabled(
-        runtimePolicy_.automaticActivation(config_.activateSourceOnColorLogicTrigger));
+        services_.policy.automaticActivation(services_.config.activateSourceOnColorLogicTrigger));
     createdWindow->setAutomaticActivationCooldownMs(
-        config_.automaticActivationCooldownMs);
-    createdWindow->setRaiseOnClickEnabled(config_.raiseReplicaOnClick);
+        services_.config.automaticActivationCooldownMs);
+    createdWindow->setRaiseOnClickEnabled(services_.config.raiseReplicaOnClick);
     connect(
         row,
         &ReplicaRow::reorderRequested,
         this,
         &MainWindow::reorderReplicaRow);
-    row->setRegionPresets(config_.regionPresets);
+    row->setRegionPresets(services_.config.regionPresets);
     connect(row, &ReplicaRow::copyRequested, this, [this, id] {
         static_cast<void>(duplicateReplica(id));
     });
@@ -54,25 +54,25 @@ void MainWindow::presentReplica(ReplicaWindow* createdWindow, ReplicaRow* row,
         showSyncReplicasDialog(id);
     });
     connect(row, &ReplicaRow::regionRecaptureRequested, this, [this, id] {
-        regionCaptureController_->beginScreenRegionCapture(id);
+        services_.capture.beginScreenRegionCapture(id);
     });
     connect(row, &ReplicaRow::sourceOptionsRequested, this, [this, id] {
         if (auto* target = registry().row(id)) {
             try {
-                target->setSourceOptions(windowCatalog_->windows(true));
+                target->setSourceOptions(services_.catalog.windows(true));
             } catch (const NativeException&) {
             }
         }
     });
     row->setSourceOptions(sourceOptions);
     connectReplicaSignals(createdWindow, row);
-    ReplicaBinding::attach(replicaController_, *createdWindow, *row, createdWindow,
-        [this] { return replicaRestore_->inProgress(); });
+    ReplicaBinding::attach(services_.replicas, *createdWindow, *row, createdWindow,
+        [this] { return services_.restore.inProgress(); });
     // Resolve logic bindings only after the row and controller agree on the preset.
     const auto refreshRegion = [this] {
         refreshReplicaFilters();
         refreshReplicaGroups();
-        colorLogic_->refreshWindows();
+        services_.colorLogic.refreshWindows();
     };
     connect(row, &ReplicaRow::regionPresetChanged, this, refreshRegion);
     connect(createdWindow, &ReplicaWindow::regionCaptureChanged, this, refreshRegion);
@@ -94,16 +94,16 @@ void MainWindow::presentReplica(ReplicaWindow* createdWindow, ReplicaRow* row,
     updateFlashAggregate();
     schedulePersistReplicas();
     refreshReplicaListSize();
-    if (!replicaRestore_->inProgress()) { colorLogic_->refreshWindows(); }
+    if (!services_.restore.inProgress()) { services_.colorLogic.refreshWindows(); }
 }
 
 ReplicaWindow* MainWindow::duplicateReplica(ReplicaId id)
 {
     if (!registry().window(id)) { return nullptr; }
     QList<WindowInfo> available;
-    try { available = windowCatalog_->windows(); }
+    try { available = services_.catalog.windows(); }
     catch (const NativeException&) {}
-    auto* copy = replicaRestore_->duplicateReplica(id, available);
+    auto* copy = services_.restore.duplicateReplica(id, available);
     if (copy != nullptr && replicaListPage_ != nullptr) {
         const QPointer<ReplicaRow> row(registry().row(copy->replicaId()));
         QTimer::singleShot(0, this, [this, row] {
@@ -116,26 +116,26 @@ ReplicaWindow* MainWindow::duplicateReplica(ReplicaId id)
 
 std::size_t MainWindow::activeReplicaCount() const noexcept
 {
-    return replicaController_.count();
+    return services_.replicas.count();
 }
 
 QList<ReplicaWindow*> MainWindow::replicaWindows() const
 {
-    return replicaLifecycle_->orderedWindows();
+    return services_.workspace.orderedWindows();
 }
 
 QList<ReplicaRow*> MainWindow::replicaRows() const
 {
-    return replicaLifecycle_->orderedRows();
+    return services_.workspace.orderedRows();
 }
 
 void MainWindow::onReplicasRemoved(const QList<ReplicaId>& ids)
 {
     for (const auto id : ids) {
         suppressedWindowStates_.remove(id);
-        if (!closing_) { regionCaptureController_->replicaClosed(id); }
+        if (!shutdown_.closing()) { services_.capture.replicaClosed(id); }
     }
-    if (closing_) { return; }
+    if (shutdown_.closing()) { return; }
     refreshReplicaFilters();
     refreshReplicaGroups();
     refreshSummary();
@@ -143,15 +143,15 @@ void MainWindow::onReplicasRemoved(const QList<ReplicaId>& ids)
     scheduleReplicaOverlapOrder();
     schedulePersistReplicas();
     refreshReplicaListSize();
-    colorLogic_->refreshWindows();
+    services_.colorLogic.refreshWindows();
 }
 
 void MainWindow::closeReplica(ReplicaId id)
 {
-    replicaLifecycle_->closeReplica(id);
+    services_.workspace.closeReplica(id);
 }
 
 void MainWindow::closeAllReplicas()
 {
-    replicaLifecycle_->closeAll();
+    services_.workspace.closeAll();
 }

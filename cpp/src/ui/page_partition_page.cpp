@@ -3,6 +3,7 @@
 #include "ui/replica_row/scroll_passthrough_controls.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <optional>
 
@@ -462,12 +463,23 @@ QLabel* makeDescription(const QString& text)
     return label;
 }
 
+QColor swatchTextColor(const QColor& color)
+{
+    const auto linear = [](double srgb) {
+        return srgb <= 0.04045 ? srgb / 12.92 : std::pow((srgb + 0.055) / 1.055, 2.4);
+    };
+    const double luminance = 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+        + 0.0722 * linear(color.blueF());
+    const double blackContrast = (luminance + 0.05) / 0.05;
+    const double whiteContrast = 1.05 / (luminance + 0.05);
+    return blackContrast >= whiteContrast ? Qt::black : Qt::white;
+}
+
 QString swatchStyle(const QColor& color)
 {
     return QStringLiteral(
                "QPushButton { background: %1; border: 2px solid #6D8A98; color: %2; }")
-        .arg(color.name(), color.lightness() > 140 ? QStringLiteral("#071118")
-                                                  : QStringLiteral("#FFFFFF"));
+        .arg(color.name(), swatchTextColor(color).name());
 }
 
 QColor chooseRgbColor(QWidget* parent, const QColor& initial, const QString& title)
@@ -501,8 +513,7 @@ QColor chooseRgbColor(QWidget* parent, const QColor& initial, const QString& tit
         preview->setText(color.name().toUpper());
         preview->setStyleSheet(QStringLiteral(
             "QLabel { background: %1; color: %2; border: 1px solid #6D8A98; }")
-                .arg(color.name(), color.lightness() > 140 ? QStringLiteral("#071118")
-                                                           : QStringLiteral("#FFFFFF")));
+                .arg(color.name(), swatchTextColor(color).name()));
     };
     QObject::connect(red, &QSpinBox::valueChanged, &dialog, updatePreview);
     QObject::connect(green, &QSpinBox::valueChanged, &dialog, updatePreview);
@@ -1150,7 +1161,7 @@ void PagePartitionPage::refreshTable()
             }
             if (column == 3) {
                 item->setBackground(line.color);
-                item->setForeground(line.color.lightness() > 140 ? Qt::black : Qt::white);
+                item->setForeground(swatchTextColor(line.color));
             }
             table_->setItem(row, column, item);
         }

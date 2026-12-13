@@ -27,6 +27,7 @@ public:
     struct SourceAccess {
         std::function<QList<WindowInfo>()> presetSources;
         std::function<std::optional<WindowCaptureGeometry>(std::uintptr_t)> locate;
+        std::function<QSize(std::uintptr_t)> clientSize;
     };
 
     using Lookup = std::function<ReplicaWindow*(ReplicaId)>;

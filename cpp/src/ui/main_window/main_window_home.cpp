@@ -13,7 +13,7 @@ QLabel* MainWindow::countLabel() const noexcept
 
 void MainWindow::refreshSummary()
 {
-    const auto count = replicaController_.count();
+    const auto count = services_.replicas.count();
     homePage_->setReplicaCount(count);
     homeController_->setReplicaCount(count);
 }
@@ -21,10 +21,10 @@ void MainWindow::refreshSummary()
 void MainWindow::refreshHomePage()
 {
     homePage_->setOptions({
-        .useGraphicsCapture = config_.useGraphicsCapture,
-        .keepInTray = config_.keepInTray,
-        .restoreWindowsWithGame = config_.restoreWindowsWithGame,
-        .raiseReplicaOnClick = config_.raiseReplicaOnClick,
+        .useGraphicsCapture = services_.config.useGraphicsCapture,
+        .keepInTray = services_.config.keepInTray,
+        .restoreWindowsWithGame = services_.config.restoreWindowsWithGame,
+        .raiseReplicaOnClick = services_.config.raiseReplicaOnClick,
     });
     homeController_->refreshPresets();
 }
@@ -32,43 +32,43 @@ void MainWindow::refreshHomePage()
 QWidget* MainWindow::buildHomePage()
 {
     homePage_ = new HomePage;
-    homeController_ = new HomeController(*homePage_, presetWorkspace(config_), this);
+    homeController_ = new HomeController(*homePage_, presetWorkspace(services_.config), this);
     const auto refreshSampling = [this] {
-        homePage_->setSamplingActive(statisticsCoordinator_->hasActiveSampling());
+        homePage_->setSamplingActive(services_.statistics.hasActiveSampling());
     };
-    connect(statisticsCoordinator_, &StatisticsCoordinator::samplingChanged, this, refreshSampling);
+    connect(&services_.statistics, &StatisticsCoordinator::samplingChanged, this, refreshSampling);
     refreshSampling();
-    auto& readback = gateway_.regionReadback();
-    readback.setEnabled(config_.useGraphicsCapture);
+    auto& readback = services_.gateway.regionReadback();
+    readback.setEnabled(services_.config.useGraphicsCapture);
     connect(homePage_, &HomePage::graphicsCaptureChanged, this, [this](bool enabled) {
-        config_.useGraphicsCapture = enabled;
-        gateway_.regionReadback().setEnabled(enabled);
+        services_.config.useGraphicsCapture = enabled;
+        services_.gateway.regionReadback().setEnabled(enabled);
         persistConfiguration();
     });
     connect(&readback, &RegionReadback::statusChanged, this,
         [this](quint64 generation, const QString& message) {
-            if (generation == gateway_.regionReadback().generation()) {
+            if (generation == services_.gateway.regionReadback().generation()) {
                 homePage_->setCaptureStatus(message);
             }
         }, Qt::QueuedConnection);
     connect(homePage_, &HomePage::createRequested, this, [this] { static_cast<void>(createReplica()); });
     connect(homeController_, &HomeController::closeAllRequested, this, &MainWindow::closeAllReplicas);
     connect(homeController_, &HomeController::snapshotRequested,
-        &persistence_, &ConfigurationPersistenceCoordinator::collectReplicaConfigs);
+        &services_.persistence, &ConfigurationPersistenceCoordinator::collectReplicaConfigs);
     connect(homeController_, &HomeController::rebuildRequested, this, &MainWindow::rebuildReplicas);
     connect(homeController_, &HomeController::persistRequested, this, &MainWindow::persistConfiguration);
     connect(homePage_, &HomePage::keepInTrayChanged, this, [this](bool enabled) {
-        config_.keepInTray = enabled;
+        services_.config.keepInTray = enabled;
         setupTray();
         persistConfiguration();
     });
     connect(homePage_, &HomePage::restoreWithGameChanged, this, [this](bool enabled) {
-        config_.restoreWindowsWithGame = enabled;
+        services_.config.restoreWindowsWithGame = enabled;
         setupGameRestoreMonitoring();
         persistConfiguration();
     });
     connect(homePage_, &HomePage::raiseOnClickChanged, this, [this](bool enabled) {
-        config_.raiseReplicaOnClick = enabled;
+        services_.config.raiseReplicaOnClick = enabled;
         for (auto* window : registry().windows()) { window->setRaiseOnClickEnabled(enabled); }
         applyRuntimePolicy();
         persistConfiguration();

@@ -13,10 +13,10 @@
 
 void MainWindow::connectPersistenceWarnings()
 {
-    connect(&persistence_, &ConfigurationPersistenceCoordinator::writeBlocked, this, [this] {
+    connect(&services_.persistence, &ConfigurationPersistenceCoordinator::writeBlocked, this, [this] {
         statusBar()->showMessage(QStringLiteral("配置加载失败，自动保存已暂停；修复配置后请重新启动。"));
     });
-    connect(&persistence_, &ConfigurationPersistenceCoordinator::saveFailed, this,
+    connect(&services_.persistence, &ConfigurationPersistenceCoordinator::saveFailed, this,
         [this](const QString& error) {
             QMessageBox::warning(this, QStringLiteral("配置未保存"), error);
         });
@@ -34,17 +34,17 @@ void MainWindow::showConfigurationLoadWarning(const QString& loadError)
 
 void MainWindow::refreshConfigurationPages()
 {
-    activation_->setAutomaticActivationMouseQuietPeriodMs(
-        config_.automaticActivationMouseQuietPeriodMs);
+    services_.activation.setAutomaticActivationMouseQuietPeriodMs(
+        services_.config.automaticActivationMouseQuietPeriodMs);
     refreshRegionPresets();
-    colorLogic_->refreshRules();
+    services_.colorLogic.refreshRules();
     quickSwitchController_->refresh();
-    pagePartitionPage_->setPartitionConfig(config_.pagePartition);
+    pagePartitionPage_->setPartitionConfig(services_.config.pagePartition);
     for (auto* window : registry().windows()) {
         window->setAutomaticActivationEnabled(
-            runtimePolicy_.automaticActivation(config_.activateSourceOnColorLogicTrigger));
+            services_.policy.automaticActivation(services_.config.activateSourceOnColorLogicTrigger));
         window->setAutomaticActivationCooldownMs(
-            config_.automaticActivationCooldownMs);
+            services_.config.automaticActivationCooldownMs);
     }
     refreshHomePage();
     refreshReplicaFilters();
@@ -53,15 +53,15 @@ void MainWindow::refreshConfigurationPages()
 
 void MainWindow::persistConfiguration()
 {
-    persistence_.saveNow();
+    services_.persistence.saveNow();
 }
 
 ReplicaConfig MainWindow::replicaConfigFor(ReplicaId id, ReplicaConfig config) const
 {
-    return replicaController_.contains(id) ? replicaController_.desiredConfig(id) : config;
+    return services_.replicas.contains(id) ? services_.replicas.desiredConfig(id) : config;
 }
 
 void MainWindow::schedulePersistReplicas()
 {
-    persistence_.schedule(replicaRestore_->inProgress());
+    services_.persistence.schedule(services_.restore.inProgress());
 }

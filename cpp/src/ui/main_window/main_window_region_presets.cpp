@@ -12,25 +12,25 @@
 QWidget* MainWindow::buildRegionPresetPage()
 {
     regionPresetPage_ = new RegionPresetPage;
-    regionPresetController_ = new RegionPresetController(config_.regionPresets,
-        [this](int row, const QString& name) { return renameRegionPreset(config_, row, name); }, this);
+    regionPresetController_ = new RegionPresetController(services_.config.regionPresets,
+        [this](int row, const QString& name) { return renameRegionPreset(services_.config, row, name); }, this);
     connect(regionPresetController_, &RegionPresetController::presetsChanged, this, &MainWindow::refreshRegionPresets);
     connect(regionPresetPage_, &RegionPresetPage::previewRequested, this,
         [this](const RegionPreset& preset) {
-            regionCaptureController_->beginDisplayPreview(preset, *statisticsCoordinator_);
+            services_.capture.beginDisplayPreview(preset, services_.statistics);
         });
-    connect(regionCaptureController_, &RegionCaptureController::regionsAccepted,
+    connect(&services_.capture, &RegionCaptureController::regionsAccepted,
         regionPresetController_, &RegionPresetController::updateRegions);
     connect(regionPresetController_, &RegionPresetController::presetEdited,
         this, &MainWindow::applyPresetEdit);
     connect(regionPresetController_, &RegionPresetController::presetRenamed, this,
         [this](const QString& id, const QString& name) {
-            auto dormant = replicaController_.takeDormantMatching([&](const ReplicaConfig& state) {
+            auto dormant = services_.replicas.takeDormantMatching([&](const ReplicaConfig& state) {
                 return state.regionPresetId == id;
             });
             for (auto& state : dormant) {
                 state.regionPresetName = name;
-                replicaController_.appendDormant(state);
+                services_.replicas.appendDormant(state);
             }
         });
     connect(regionPresetController_, &RegionPresetController::persistRequested, this, &MainWindow::persistConfiguration);
@@ -54,16 +54,16 @@ void MainWindow::applyPresetEdit(const RegionPreset& preset, const QRect& previo
     const bool moveMonitor = edit == RegionPresetEdit::Replace || previousMonitor != preset.region;
     if (!applyInterval) {
         // A display-only edit must preserve custom selections and live samples.
-        regionPresetPage_->setPresets(config_.regionPresets);
-        for (auto* window : registry().windows()) { window->setRegionPresets(config_.regionPresets); }
+        regionPresetPage_->setPresets(services_.config.regionPresets);
+        for (auto* window : registry().windows()) { window->setRegionPresets(services_.config.regionPresets); }
         for (auto* row : registry().rows()) { row->updateRegionPreset(preset); }
     }
     if (!moveMonitor && !applyInterval) {
-        colorLogic_->refreshReplicaPresetSettings(false);
+        services_.colorLogic.refreshReplicaPresetSettings(false);
         return;
     }
 
-    const auto bindings = boundRegionPresetIds(config_.logicBindings, config_.regionPresets);
+    const auto bindings = boundRegionPresetIds(services_.config.logicBindings, services_.config.regionPresets);
     const auto followsPreset = [&](const ReplicaConfig& state, const QHash<QString, QString>& bound) {
         if (state.customRegion) { return false; }
         // A logic window can have a separately fine-tuned monitor. Keep that override.
@@ -80,22 +80,22 @@ void MainWindow::applyPresetEdit(const RegionPreset& preset, const QRect& previo
         }
         if (applyInterval) { state.statisticsIntervalMs = preset.statisticsIntervalMs; }
     };
-    for (auto& slot : config_.presets) {
+    for (auto& slot : services_.config.presets) {
         const auto bound = slot.logicBindings
-            ? boundRegionPresetIds(*slot.logicBindings, config_.regionPresets) : bindings;
+            ? boundRegionPresetIds(*slot.logicBindings, services_.config.regionPresets) : bindings;
         for (auto& state : slot.replicas) {
             if (followsPreset(state, bound)) { updateSaved(state); }
         }
     }
-    auto dormant = replicaController_.takeDormantMatching(
+    auto dormant = services_.replicas.takeDormantMatching(
         [&](const ReplicaConfig& state) { return followsPreset(state, bindings); });
     for (auto& state : dormant) {
         updateSaved(state);
-        replicaController_.appendDormant(state);
+        services_.replicas.appendDormant(state);
     }
-    for (const auto id : replicaController_.ids()) {
+    for (const auto id : services_.replicas.ids()) {
         auto* window = registry().window(id);
-        if (!window || !followsPreset(replicaController_.desiredConfig(id), bindings)) { continue; }
+        if (!window || !followsPreset(services_.replicas.desiredConfig(id), bindings)) { continue; }
         if (moveMonitor) {
             auto updated = preset;
             if (!applyInterval) { updated.statisticsIntervalMs = window->statisticsIntervalMs(); }
@@ -105,7 +105,7 @@ void MainWindow::applyPresetEdit(const RegionPreset& preset, const QRect& previo
         }
     }
     if (applyInterval) { refreshRegionPresets(); }
-    else { colorLogic_->refreshReplicaPresetSettings(false); }
+    else { services_.colorLogic.refreshReplicaPresetSettings(false); }
 }
 
 void MainWindow::saveRegionPresetFromReplica(ReplicaId id)
@@ -120,17 +120,17 @@ void MainWindow::saveRegionPresetFromReplica(ReplicaId id)
 
 void MainWindow::refreshRegionPresets()
 {
-    regionPresetPage_->setPresets(config_.regionPresets);
+    regionPresetPage_->setPresets(services_.config.regionPresets);
     for (auto* window : registry().windows()) {
-        window->setRegionPresets(config_.regionPresets);
+        window->setRegionPresets(services_.config.regionPresets);
     }
     for (auto* row : registry().rows()) {
-        row->setRegionPresets(config_.regionPresets);
-        replicaController_.update(row->replicaId(), [row](ReplicaConfig& state) {
+        row->setRegionPresets(services_.config.regionPresets);
+        services_.replicas.update(row->replicaId(), [row](ReplicaConfig& state) {
             row->writeRegionPreset(state);
         });
     }
     refreshReplicaFilters();
     refreshReplicaGroups();
-    colorLogic_->refreshWindows();
+    services_.colorLogic.refreshWindows();
 }

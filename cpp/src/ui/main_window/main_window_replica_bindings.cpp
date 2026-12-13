@@ -16,8 +16,8 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &ReplicaRow::replicaVisibilityChanged,
         window,
         [this, window, id = window->replicaId()](bool visible) {
-            replicaController_.update(id, [visible](ReplicaConfig& state) { state.visible = visible; });
-            if (runtimePolicy_.replicaVisible(visible)) { window->show(); }
+            services_.replicas.update(id, [visible](ReplicaConfig& state) { state.visible = visible; });
+            if (services_.policy.replicaVisible(visible)) { window->show(); }
             else { window->hide(); }
         });
     connect(
@@ -27,7 +27,7 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         &ReplicaRow::setVisibilityChecked);
     const auto showPetMessage = [this, window](int ruleNumber) {
         const QString sourceTitle = window->source() ? window->source()->title : QString{};
-        desktopPetPage_->showRuleMessage(ruleNumber, sourceTitle, config_.quickSwitch.accounts);
+        desktopPetPage_->showRuleMessage(ruleNumber, sourceTitle, services_.config.quickSwitch.accounts);
     };
     connect(window, &ReplicaWindow::colorLogicTriggered, desktopPetPage_, showPetMessage);
     connect(window, &ReplicaWindow::colorLogicNotificationRequested,
@@ -50,20 +50,20 @@ void MainWindow::connectReplicaSignals(ReplicaWindow* window, ReplicaRow* row)
         [this](const QString&) {
             refreshReplicaFilters();
             refreshReplicaGroups();
-            colorLogic_->refreshWindows();
+            services_.colorLogic.refreshWindows();
         });
     connect(
         window,
         &ReplicaWindow::sourceUnavailable,
         this,
         [this, id = window->replicaId()](const QString& title) {
-            auto desired = replicaController_.desiredConfig(id);
+            auto desired = services_.replicas.desiredConfig(id);
             if (!title.isEmpty()) {
                 desired.sourceTitle = title;
-                replicaController_.setDesiredConfig(id, desired);
+                services_.replicas.setDesiredConfig(id, desired);
             }
-            if (config_.restoreWindowsWithGame) {
-                replicaController_.appendDormant(replicaConfigFor(id, desired));
+            if (services_.config.restoreWindowsWithGame) {
+                services_.replicas.appendDormant(replicaConfigFor(id, desired));
             }
             // Source monitoring already refreshed the shared catalog. Reuse it
             // when closing callbacks refresh or restore the other logic windows.

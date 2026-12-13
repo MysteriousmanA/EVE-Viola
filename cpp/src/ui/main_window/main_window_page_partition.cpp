@@ -7,14 +7,14 @@
 QWidget* MainWindow::buildPagePartitionPage()
 {
     pagePartitionPage_ = new PagePartitionPage;
-    pagePartitionPage_->setFishModeSuppressed(runtimePolicy_.presentationSuppressed());
-    pagePartitionPage_->setPartitionConfig(config_.pagePartition);
+    pagePartitionPage_->setFishModeSuppressed(services_.policy.presentationSuppressed());
+    pagePartitionPage_->setPartitionConfig(services_.config.pagePartition);
     connect(
         pagePartitionPage_, &PagePartitionPage::configurationChanged,
         this, [this] {
-            const bool wasMonitoringEve = config_.pagePartition.needsEveMonitoring();
-            config_.pagePartition = pagePartitionPage_->partitionConfig();
-            if (wasMonitoringEve != config_.pagePartition.needsEveMonitoring()) {
+            const bool wasMonitoringEve = services_.config.pagePartition.needsEveMonitoring();
+            services_.config.pagePartition = pagePartitionPage_->partitionConfig();
+            if (wasMonitoringEve != services_.config.pagePartition.needsEveMonitoring()) {
                 setupPagePartitionEveMonitoring();
             }
             persistConfiguration();
@@ -24,10 +24,10 @@ QWidget* MainWindow::buildPagePartitionPage()
 
 void MainWindow::setupPagePartitionEveMonitoring()
 {
-    windowCatalog_->setMonitoring(config_.restoreWindowsWithGame
-        || config_.pagePartition.needsEveMonitoring() || !config_.logicBindings.isEmpty());
-    refreshPagePartitionWindows(config_.pagePartition.needsEveMonitoring()
-        ? windowCatalog_->snapshot() : WindowSnapshot{});
+    services_.catalog.setMonitoring(services_.config.restoreWindowsWithGame
+        || services_.config.pagePartition.needsEveMonitoring() || !services_.config.logicBindings.isEmpty());
+    refreshPagePartitionWindows(services_.config.pagePartition.needsEveMonitoring()
+        ? services_.catalog.snapshot() : WindowSnapshot{});
 }
 
 void MainWindow::refreshPagePartitionWindows(const WindowSnapshot& snapshot)
@@ -36,7 +36,7 @@ void MainWindow::refreshPagePartitionWindows(const WindowSnapshot& snapshot)
         return;
     }
     QList<WindowInfo> available;
-    if (config_.pagePartition.needsEveMonitoring()) {
+    if (services_.config.pagePartition.needsEveMonitoring()) {
         if (!snapshot.available) { return; }
         available = snapshot.windows;
     }

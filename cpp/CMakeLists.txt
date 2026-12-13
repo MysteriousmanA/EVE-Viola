@@ -433,6 +433,12 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/desktop_pet_page.h
     src/ui/expedition_timing_page.cpp
     src/ui/expedition_timing_page.h
+    src/app/application_services.cpp
+    src/app/application_services.h
+    src/app/application_startup.cpp
+    src/app/application_startup.h
+    src/app/application_shutdown.cpp
+    src/app/application_shutdown.h
     src/ui/main_window.cpp
     src/ui/main_window/main_window_home.cpp
     src/ui/main_window/main_window_region_presets.cpp
@@ -452,7 +458,6 @@ add_library(eve_viola_cpp_ui STATIC
     src/ui/main_window/main_window_shutdown.cpp
     src/ui/main_window/main_window_tray.cpp
     src/ui/main_window/main_window_layout.cpp
-    src/ui/main_window/main_window_region_capture.cpp
     src/ui/main_window/main_window_window_catalog.cpp
     src/ui/main_window.h
     src/ui/page_partition_page.cpp

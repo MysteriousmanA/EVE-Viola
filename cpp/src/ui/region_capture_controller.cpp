@@ -95,11 +95,15 @@ void RegionCaptureController::beginDisplayPreview(const RegionPreset& preset, St
     connect(dialog, &QDialog::finished, this, [this, dialog, preset](int result) {
         preview_ = nullptr;
         if (result != QDialog::Accepted) { return; }
-        // The frozen image uses client pixels, so moving the game window is harmless.
-        const auto current = sourceAccess_.locate(dialog->sourceWindow());
-        if (!current || dialog->sourceFrameSize().isEmpty()
-            || current->nativeClientBounds.size() != dialog->sourceFrameSize()) {
-            showMessage_(QStringLiteral("游戏画面已变化，未保存区域修改"), 5000);
+        const QSize current = sourceAccess_.clientSize(dialog->sourceWindow());
+        if (current.isEmpty()) {
+            showMessage_(QStringLiteral("无法读取所选游戏窗口的客户区尺寸，未保存区域修改。请确认窗口仍打开后重试。"), 8000);
+            return;
+        }
+        const QSize frozen = dialog->sourceFrameSize();
+        if (current != frozen) {
+            showMessage_(QStringLiteral("游戏画面已变化（%1 × %2 → %3 × %4），未保存区域修改。请重新打开调整区域。")
+                .arg(frozen.width()).arg(frozen.height()).arg(current.width()).arg(current.height()), 8000);
             return;
         }
         const QRect monitor = dialog->monitorRegion();

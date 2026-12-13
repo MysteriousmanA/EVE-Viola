@@ -7,7 +7,7 @@
 
 void MainWindow::setupTray()
 {
-    const bool enable = config_.keepInTray && QSystemTrayIcon::isSystemTrayAvailable();
+    const bool enable = services_.config.keepInTray && QSystemTrayIcon::isSystemTrayAvailable();
     if (enable && trayIcon_ == nullptr) {
         trayIcon_ = new QSystemTrayIcon(
             QIcon(QStringLiteral(":/icons/viola.png")), this);

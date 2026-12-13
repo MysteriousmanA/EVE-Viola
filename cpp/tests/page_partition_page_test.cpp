@@ -165,6 +165,7 @@ private slots:
         QVERIFY(redraw != nullptr);
         QVERIFY(visibility != nullptr);
         QCOMPARE(table->rowCount(), 2);
+        QCOMPARE(table->item(1, 3)->foreground().color(), QColor(Qt::black)); // Green swatch.
         QCOMPARE(table->item(0, 1)->text(), QStringLiteral("水平"));
         QCOMPARE(table->item(1, 1)->text(), QStringLiteral("垂直"));
         QCOMPARE(width->value(), 4);

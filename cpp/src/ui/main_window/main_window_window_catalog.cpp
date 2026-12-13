@@ -8,8 +8,8 @@
 
 void MainWindow::connectWindowCatalogSignals()
 {
-    connect(windowCatalog_, &WindowCatalog::refreshed, this, &MainWindow::applyWindowSnapshot);
-    connect(windowCatalog_, &WindowCatalog::refreshFailed, this, [](const QString& message) {
+    connect(&services_.catalog, &WindowCatalog::refreshed, this, &MainWindow::applyWindowSnapshot);
+    connect(&services_.catalog, &WindowCatalog::refreshFailed, this, [](const QString& message) {
         RuntimeLogger::writeEvent(QStringLiteral("window_catalog_failed"),
             QJsonObject{{QStringLiteral("reason"), message}});
     });
@@ -17,8 +17,8 @@ void MainWindow::connectWindowCatalogSignals()
 
 void MainWindow::applyWindowSnapshot(const WindowSnapshot& snapshot)
 {
-    if (closing_ || replicaRestore_->inProgress()) { return; }
+    if (shutdown_.closing() || services_.restore.inProgress()) { return; }
     refreshPagePartitionWindows(snapshot);
-    if (snapshot.available) { replicaRestore_->restorePending(snapshot.windows); }
-    colorLogic_->applySnapshot(snapshot);
+    if (snapshot.available) { services_.restore.restorePending(snapshot.windows); }
+    services_.colorLogic.applySnapshot(snapshot);
 }
